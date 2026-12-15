@@ -32,9 +32,79 @@ can be accelerated; solid **4×** bars can be trimmed or deleted. The output
 clock includes all takes and cards and accounts for acceleration. **Save cut**
 persists changes locally. Stop the server with Ctrl+C.
 
+## Record a take (macOS)
+
+Use installed English-language VS Code in `/Applications`, FFmpeg with
+`libx264` and `ffprobe`. From this worktree's root:
+
+```sh
+mkdir -p .local/demo-smoke
+pnpm --filter @workspace/demo-studio run stage open marketplace "$PWD/.local/demo-smoke"
+pnpm --filter @workspace/demo-studio run stage status
+pnpm --filter @workspace/demo-studio run record scenes/workbench-smoke.json
+pnpm --filter @workspace/demo-studio run stage close marketplace
+```
+
+`stage open` may activate a window. It uses durable, separate `user-data` and
+`extensions` directories under `~/Library/Application Support/vscode-vercel-demo/`
+for each profile. It reapplies the stage settings, including disabled updates
+and sync, and enables Do Not Disturb through the native command palette.
+If a setup dialog appears, resolve it off camera, close and reopen. Only
+`internal` enables proposed APIs for `wycats.vscode-vercel`. `--port` overrides
+9322 (Marketplace) or 9323 (internal). Keep these loopback endpoints private.
+Close the stage when finished; the profile survives. After a crashed runner,
+check the PID in the profile’s `.busy` file before removing a stale lock.
+
+`record` attaches without launching or focusing a window. An optional
+`--cdp http://127.0.0.1:9322` must match the open profile. Keep one workbench
+open per profile, avoid concurrent interaction, and don't resize or move the
+window between displays. Concurrent background work is not qualified. The
+smoke scene opens Quick Access and waits for real command results. It needs
+no sign-in; `modelId: none` and a zero SHA-256 denote a smoke run with no
+model or installed demo VSIX. The command prints a new `scene@take` pin.
+
+### Live scene scaffolding
+
+Use disposable demo folders and accounts, not a personal editor. Supply the
+matching packaged VSIX on first open or to replace a build. Complete GitHub,
+Copilot, Vercel and (for Blob) Kit setup off camera. Use Default Permissions,
+no auto-approvals, an empty draft and the expected Gateway model. These
+host-specific drivers require qualification with your signed-in fixtures.
+
+```sh
+pnpm --filter @workspace/demo-studio run stage open marketplace /absolute/demo-app --vsix /absolute/marketplace.vsix
+pnpm --filter @workspace/demo-studio run record scenes/copilot-gateway.json
+pnpm --filter @workspace/demo-studio run stage close marketplace
+pnpm --filter @workspace/demo-studio run stage open internal /absolute/linked-app --vsix /absolute/internal-preview.vsix
+pnpm --filter @workspace/demo-studio run record scenes/blob-connect.json --rehearse
+pnpm --filter @workspace/demo-studio run stage close internal
+```
+
+Keep local fixture JSON in `.local/demo-takes/fixtures/`. Both drivers need
+`workspace` (absolute directory), `modelId` (public provenance), `modelLabel`
+(exact picker text) and `checks`. For each `requires` entry in the corresponding
+[scene](scenes/), supply a visible, unique workbench probe as
+`"account-active": { "selector": "…", "text": "…" }` within `checks`.
+Use the real UI's selector and exact trimmed text, not credentials. Missing or
+ambiguous evidence aborts the run. See [driver contracts](src/drivers.ts).
+
+- `gateway.json`: add `receipt`, exact visible text expected in the Configure
+  webview. Start with a fresh chat. The driver waits for the requested reply
+  before opening Vercel: Configure.
+- `linked-app-unused-store.json`: run read-only Blob status in the same chat
+  off camera first. Add `team`, `teamId`, `project`, `projectId`, `store`,
+  `storeId` using the full target identity. `--rehearse` chooses **Decline**
+  and records `declined`, never `verified`. Only for a preauthorized final
+  Development write, set `authorizeDevelopmentWrite` to `true` and omit
+  `--rehearse`. The runner requires the matching native confirmation and a
+  visible connected tool receipt for that store and Development. It never
+  resubmits. On timeout or uncertain outcome, inspect current status and the
+  attempt journal before any further action. Reset the fixture, not auth.
+
 ## Edit real takes
 
-Put captures in the worktree's ignored `.local/demo-takes/<scene>/<id>/`.
+Recordings go to the worktree's ignored `.local/demo-takes/takes/<scene>/<id>/`.
+Older imports at `.local/demo-takes/<scene>/<id>/` still open.
 For example, to create `walkthrough` from two takes, then reopen it later:
 
 ```sh
@@ -46,7 +116,7 @@ pnpm --filter @workspace/demo-studio run studio walkthrough
 Names start with an ASCII letter or digit and may contain `-` and `_`.
 `studio@example` is reserved for the sample. The CLI opens one cut at a time.
 Use a browser with the capture codec installed (Chrome for H.264). There is no
-capture or authentication step. The server only serves selected captures on
+capture or authentication step in the editor. The server only serves selected captures on
 loopback. Treat takes as private; review every export before sharing it.
 
 Each take has the same structure as the [example](sample/studio/example/):
@@ -70,8 +140,12 @@ in full with a separate opening card required after the first clip. The
 [timeline](src/timeline.ts) derives output time from card durations and declared
 4× spans. Only uninterrupted latency outside approval through verification is
 eligible. Internal-preview tint and disclosure stay locked through cards.
-Spotlights track movement; punch-ins hold the target's initial framing and
-never enlarge beyond native pixels. Edits go to `.local/demo-takes/cuts/<name>.json`,
+Spotlights track movement; punch-ins ease into the target's initial framing,
+hold it without panning, then ease back out. They never enlarge beyond native
+pixels. Fades, caption glides, press rings and zooms follow the output clock
+in both preview and export. Short intervals shorten the transitions automatically.
+Opening cards stay opaque between takes; only the title and accent fade.
+Edits go to `.local/demo-takes/cuts/<name>.json`,
 not the take. Use one editor at a time; saving replaces the named cut.
 
 ## Export and validate
@@ -95,7 +169,11 @@ checks encoded frame count before publishing.
 ```sh
 pnpm --filter @workspace/demo-studio run test
 pnpm --filter @workspace/demo-studio run test:render
+pnpm --filter @workspace/demo-studio run test:record
 ```
 
 The second command uses a real loopback server, Chromium, FFmpeg and ffprobe to
-exercise editing, save/reopen and a chapter-to-product transition.
+exercise editing, save/reopen and a chapter-to-product transition with an
+eased punch-in and tracked spotlight. The third opens a temporary isolated
+VS Code profile on port 19322, records the smoke scene, closes the window,
+opens the pin and exports it, then removes test data.

@@ -83,6 +83,9 @@ export function ffmpegArgs(
     if (video) {
       const micros = Math.floor(startFrame * 1_000_000 / fps);
       args.push('-ss', `${micros}us`);
+
+      // Each distinct transition crop opens an input. Avoid a decoder pool per single frame.
+      if (frames === 1) args.push('-threads', '1');
     } else {
       args.push('-loop', '1', '-framerate', rate);
     }

@@ -35,6 +35,16 @@ async function file(root: string, ...parts: string[]) {
 
 async function loadTake(root: string, pin: string) {
   const parts = PinSchema.parse(pin).split('@');
+  if (pin !== 'studio@example') {
+    try {
+      await stat(join(root, 'takes', ...parts));
+      parts.unshift('takes');
+    } catch (error) {
+      // Older manually imported takes live directly under the project root.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
   const read = async (name: string) => readFile(await file(root, ...parts, name), 'utf8');
   const rows = async (name: string) => (await read(name)).split(/\r?\n/).filter(Boolean)
     .map((row, index): unknown => {

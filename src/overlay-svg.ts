@@ -18,8 +18,16 @@ function escape(text: string) {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-function path({ x, y, width, height }: Rect) {
-  return `M${x} ${y}h${width}v${height}h-${width}Z`;
+function path({ x, y, width, height }: Rect, radius = 0) {
+  if (!radius) return `M${x} ${y}h${width}v${height}h-${width}Z`;
+
+  const r = Math.min(radius, width / 2, height / 2);
+  const w = width - 2 * r;
+  const h = height - 2 * r;
+  const arc = `a${r} ${r} 0 0 1`;
+
+  return `M${x + r} ${y}h${w}${arc} ${r} ${r}v${h}${arc} ${-r} ${r}` +
+    `h${-w}${arc} ${-r} ${-r}v${-h}${arc} ${r} ${-r}Z`;
 }
 
 function rect({ x, y, width, height }: Rect) {
@@ -41,7 +49,7 @@ export function renderOverlay(frame: TimelineFrameState) {
   const mid = gutter / 2;
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="100%" height="100%" font-family="Geist, sans-serif" font-weight="550" fill="${ink}">`,
-    `<path fill="${paper}" fill-rule="evenodd" d="${page}${chapter ? '' : path(viewport)}"/>`,
+    `<path fill="${paper}" fill-rule="evenodd" d="${page}${chapter ? '' : path(viewport, 10)}"/>`,
   ];
 
   if (boundary) {
@@ -53,25 +61,62 @@ export function renderOverlay(frame: TimelineFrameState) {
   }
 
   if (chapter) {
-    parts.push(`<rect x="600" y="291" width="80" height="4" fill="${accent}"/>`,
-      label(chapter, 640, 360, 54, 1140));
+    parts.push(
+      `<g opacity="${frame.chapterOpacity}">`,
+      `<rect x="600" y="291" width="80" height="4" fill="${accent}"/>`,
+      label(chapter, 640, 360, 54, 1140),
+      '</g>',
+    );
   } else {
     if (frame.accelerated) {
       parts.push(`<g fill="${accent}">${label('4×', 1230, mid, size, 70)}</g>`);
     }
 
-    if (caption) parts.push(label(caption, 640, 720 - mid, size * 1.1, 1190));
+    if (caption) {
+      parts.push(
+        `<g opacity="${frame.captionOpacity}" transform="translate(0 ${frame.captionOffsetY})">`,
+        label(caption, 640, 720 - mid, size * 1.1, 1190),
+        '</g>',
+      );
+    }
 
-    parts.push(`<clipPath id="product"><rect ${rect(viewport)}/></clipPath><g clip-path="url(#product)">`);
+    parts.push(`<clipPath id="product"><rect ${rect(viewport)} rx="10"/></clipPath><g clip-path="url(#product)">`);
     if (spotlight) {
-      parts.push(`<path fill="black" fill-opacity=".35" fill-rule="evenodd" d="${path(viewport)}${path(spotlight)}"/>`);
+      const margin = 6;
+      const minX = viewport.x + margin;
+      const minY = viewport.y + margin;
+      const maxX = viewport.x + viewport.width - margin;
+      const maxY = viewport.y + viewport.height - margin;
+      const left = Math.max(minX, spotlight.x - 4);
+      const top = Math.max(minY, spotlight.y - 4);
+      const right = Math.min(maxX, spotlight.x + spotlight.width + 4);
+      const bottom = Math.min(maxY, spotlight.y + spotlight.height + 4);
+      const focus = {
+        x: left,
+        y: top,
+        width: Math.max(0, right - left),
+        height: Math.max(0, bottom - top),
+      };
+      parts.push(
+        `<g opacity="${frame.spotlightOpacity}">`,
+        `<path fill="black" fill-opacity=".35" fill-rule="evenodd" d="${path(viewport)}${path(focus, 8)}"/>`,
+        `<rect ${rect(focus)} rx="8" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity=".75"/>`,
+        '</g>',
+      );
     }
 
     if (ring) {
-      parts.push(`<circle cx="${ring.x}" cy="${ring.y}" r="${9 + ring.progress * 20}" stroke="#009cff" stroke-width="3" fill="none" opacity="${1 - ring.progress}"/>`);
+      const center = `cx="${ring.x}" cy="${ring.y}"`;
+      parts.push(
+        `<circle ${center} r="${ring.radius}" stroke="${accent}" stroke-width="2" fill="none" opacity="${ring.opacity}"/>`,
+        `<circle ${center} r="4" fill="${accent}" opacity="${ring.dotOpacity}"/>`,
+      );
     }
 
-    parts.push('</g>');
+    parts.push(
+      '</g>',
+      `<rect ${rect(viewport)} rx="10" fill="none" stroke="${ink}" stroke-width="1" stroke-opacity=".18"/>`,
+    );
   }
 
   return parts.join('') + '</svg>';

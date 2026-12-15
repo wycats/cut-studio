@@ -43,7 +43,7 @@ export const TakeEventSchema = z.discriminatedUnion('event', [
   z.strictObject({
     ...event,
     event: z.enum([
-      'prompt-submitted', 'approval-visible', 'approved', 'verification-started',
+      'prompt-submitted', 'approval-visible', 'approved', 'declined', 'verification-started',
       'verified', 'latency-end', 'failure', 'retry', 'state-change',
     ]),
     meta: z.strictObject({}).default({}),

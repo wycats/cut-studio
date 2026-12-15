@@ -19,13 +19,26 @@ it('selects exactly the preview frames across off-grid 4× edits and native punc
   clip.punches = [...clip.spotlights];
 
   const { runs, count } = planFrames(cut, takes);
-  const frames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) =>
-    run.stride ? run.startFrame + i * run.stride : null));
-  expect(frames).toHaveLength(count);
+  expect(count).toBe(171);
+  const frames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) => ({
+    source: run.stride ? run.startFrame + i * run.stride : null,
+    crop: run.crop,
+  })));
   expect(frames).toEqual(Array.from({ length: count }, (_, index) => {
     const state = evaluateCutAt(cut, takes, index * 1000 / fps);
-    return state.chapter ? null : Math.floor(state.sourceMs * fps / 1000);
+    return {
+      source: state.chapter ? null : Math.floor(state.sourceMs * fps / 1000),
+      crop: state.crop,
+    };
   }));
+
+  const punch = runs.filter(run => run.crop.width < take.provenance.width);
+  const hold = punch.filter(run => run.frames > 1);
+  expect(hold).toHaveLength(1);
+  expect(hold[0]?.frames).toBeGreaterThanOrEqual(24);
+  const transitions = punch.filter(run => run.frames === 1);
+  expect(transitions.length).toBeGreaterThanOrEqual(18);
+  expect(transitions.length).toBeLessThanOrEqual(26);
 
   const paths = new Map([[clip.take, '/two words/capture.mp4']]);
   const args = ffmpegArgs(runs, takes, paths, '%d.png', 'out.mp4');

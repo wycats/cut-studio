@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "copilot-gateway",
+  "profile": "marketplace",
+  "fixture": "gateway",
+  "driver": "copilot.gateway",
+  "requires": ["account-active"],
+  "until": "configure-visible"
+}

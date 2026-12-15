@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "blob-connect",
+  "profile": "internal",
+  "fixture": "linked-app-unused-store",
+  "driver": "blob.connect",
+  "requires": ["account-active", "kit-ready", "store-unconnected"],
+  "until": "development-verified"
+}

@@ -24,11 +24,22 @@ export interface TimelineFrameState {
   tint: Clip['tint'];
   boundary: string | null;
   chapter: string | null;
+  chapterOpacity: number;
   caption: string | null;
+  captionOpacity: number;
+  captionOffsetY: number;
   viewport: Rect;
   crop: Rect;
   spotlight: Rect | null;
-  ring: { x: number; y: number; progress: number } | null;
+  spotlightOpacity: number;
+  ring: {
+    x: number;
+    y: number;
+    progress: number;
+    radius: number;
+    opacity: number;
+    dotOpacity: number;
+  } | null;
 }
 
 function contains(span: Interval, t: number) {
@@ -194,7 +205,33 @@ export function project(
   };
 }
 
-function geometry(take: Take, inset: number, focus?: Rect) {
+function easeOutCubic(t: number) {
+  return 1 - (1 - t) ** 3;
+}
+
+function easeInOutCubic(t: number) {
+  return t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+}
+
+function envelope(
+  elapsed: number,
+  duration: number,
+  enterMs: number,
+  exitMs: number,
+  enterEase = easeOutCubic,
+  exitEase = easeOutCubic,
+) {
+  if (elapsed <= 0 || elapsed >= duration) return 0;
+
+  const enter = Math.min(enterMs, duration / 2);
+  const exit = Math.min(exitMs, duration / 2);
+  if (elapsed < enter) return enterEase(elapsed / enter);
+  if (elapsed > duration - exit) return 1 - exitEase((elapsed - duration + exit) / exit);
+
+  return 1;
+}
+
+function geometry(take: Take, inset: number, focus: Rect | undefined, zoom: number) {
   const { width, height, deviceScaleFactor: d } = take.provenance;
   const fit = Math.min(1, canvas.width * d * inset / width, canvas.height * d * inset / height);
   const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
@@ -207,20 +244,30 @@ function geometry(take: Take, inset: number, focus?: Rect) {
     height: h / d,
   };
 
-  if (!focus) return { viewport, crop: { x: 0, y: 0, width, height } };
+  const full = { x: 0, y: 0, width: even(width), height: even(height) };
+  if (!focus || !zoom) return { viewport, crop: full };
 
   // Pin the crop at attachment time: subsequent scrolling must not pan editor text.
   const ratio = Math.min(1, Math.max(fit, 1 / 1.35, focus.width, focus.height));
-  const cw = Math.max(w, even(width * ratio));
-  const ch = Math.max(h, even(height * ratio));
-  const origin = (center: number, size: number, cropped: number) =>
-    Math.max(0, Math.min(size - cropped, Math.round(center * size - cropped / 2)));
+  const mix = (from: number, to: number) => 2 * Math.round((from + (to - from) * zoom) / 2);
 
+  function axis(size: number, center: number) {
+    const source = even(size);
+    const target = even(size * ratio);
+    const origin = Math.max(0, Math.min(source - target, center * size - target / 2));
+    const length = mix(source, target);
+    const start = Math.min(source - length, mix(0, origin));
+
+    return { start, length };
+  }
+
+  const horizontal = axis(width, focus.x + focus.width / 2);
+  const vertical = axis(height, focus.y + focus.height / 2);
   const crop = {
-    x: origin(focus.x + focus.width / 2, width, cw),
-    y: origin(focus.y + focus.height / 2, height, ch),
-    width: cw,
-    height: ch,
+    x: horizontal.start,
+    y: vertical.start,
+    width: horizontal.length,
+    height: vertical.length,
   };
 
   return { viewport, crop };
@@ -236,21 +283,50 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
   expect(active, 'Empty cut');
 
   const { clip, clipIndex, take, offset } = active;
-  const time = outputToSource(clip, outputTimeMs - offset);
+  const localMs = outputTimeMs - offset;
+  const time = outputToSource(clip, localMs);
   const { sourceMs, chapter } = time;
   const current = (span: Interval) => !chapter && contains(span, sourceMs);
+
+  // Measure transitions on the output clock, even across a 4× edit.
+  function motion(
+    span: Interval,
+    enterMs: number,
+    exitMs: number,
+    enterEase = easeOutCubic,
+    exitEase = easeOutCubic,
+  ) {
+    const start = sourceToOutput(clip, span.startMs);
+    const end = sourceToOutput(clip, span.endMs);
+
+    return envelope(localMs - start, end - start, enterMs, exitMs, enterEase, exitEase);
+  }
+
   const punch = clip.punches.find(current);
   const focus = punch && boxAt(take.bounds, punch.target, punch.startMs);
-  const view = geometry(take, cut.inset, focus);
+  const zoom = punch ? motion(punch, 420, 360, easeInOutCubic, easeInOutCubic) : 0;
+  const view = geometry(take, cut.inset, focus, zoom);
 
   const spotlight = clip.spotlights.find(current);
   const box = spotlight && boxAt(take.bounds, spotlight.target, sourceMs);
+  const caption = clip.captions.find(current);
+  const captionOpacity = caption ? motion(caption, 160, 140) : 0;
+
   const click = take.events.findLast(e => e.event === 'cdp-click' && e.tMs <= sourceMs);
   let ring = null;
   if (clip.pressRings && !chapter && click?.event === 'cdp-click') {
-    const progress = (outputTimeMs - offset - sourceToOutput(clip, click.tMs)) / 360;
-    const { x, y } = project({ ...click.meta, width: 0, height: 0 }, take, view);
-    if (progress < 1) ring = { x, y, progress };
+    const progress = (localMs - sourceToOutput(clip, click.tMs)) / 360;
+    if (progress >= 0 && progress < 1) {
+      const { x, y } = project({ ...click.meta, width: 0, height: 0 }, take, view);
+      ring = {
+        x,
+        y,
+        progress,
+        radius: 9 + 20 * easeOutCubic(progress),
+        opacity: 1 - progress,
+        dotOpacity: 0.75 * (1 - progress) ** 3,
+      };
+    }
   }
 
   return {
@@ -262,8 +338,12 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
     inset: cut.inset,
     tint: clip.tint,
     boundary: clip.boundary,
-    caption: clip.captions.find(current)?.text ?? null,
+    chapterOpacity: chapter && clip.chapter ? envelope(localMs, clip.chapter.durationMs, 200, 180) : 0,
+    caption: caption?.text ?? null,
+    captionOpacity,
+    captionOffsetY: 4 * (1 - captionOpacity),
     spotlight: box ? project(box, take, view) : null,
+    spotlightOpacity: spotlight && box ? motion(spotlight, 180, 160) : 0,
     ring,
   };
 }

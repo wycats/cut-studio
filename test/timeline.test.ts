@@ -99,6 +99,69 @@ describe('deterministic timeline', () => {
     expect(() => at(-1)).toThrow(RangeError);
   });
 
+  it('eases from full frame to a pinned crop and back on the even pixel grid', async () => {
+    const { clip, at } = await fixture();
+    clip.punches = [...clip.spotlights];
+
+    const full = at(0).crop;
+    const hold = at(1920).crop;
+    expect(at(1500).crop).toEqual(full);
+    const entryWidth = (full.width + hold.width) / 2;
+    expect(Math.abs(at(1710).crop.width - entryWidth)).toBeLessThanOrEqual(1);
+    expect(hold.width).toBeLessThan(full.width);
+    expect(at(2840).crop).toEqual(hold);
+    const exitWidth = (full.width + hold.width) / 2;
+    expect(Math.abs(at(3020).crop.width - exitWidth)).toBeLessThanOrEqual(1);
+    expect(at(3200).crop).toEqual(full);
+
+    for (let t = 1500; t <= 3200; t += 10) {
+      const crop = at(t).crop;
+      for (const n of Object.values(crop)) {
+        expect(n % 2).toBe(0);
+        expect(n).toBeGreaterThanOrEqual(0);
+      }
+
+      expect(crop.x + crop.width).toBeLessThanOrEqual(full.width);
+      expect(crop.y + crop.height).toBeLessThanOrEqual(full.height);
+    }
+  });
+
+  it('reaches full strength halfway through a short 4× interval without overshooting', async () => {
+    const { clip, at } = await fixture();
+    const short = { startMs: 900, endMs: 1300, target: 'confirm' };
+    clip.punches = [short, { ...short, startMs: 3000, endMs: 4700 }];
+    clip.spotlights = [short];
+    clip.captions = [{ startMs: 900, endMs: 1300, text: 'Brief' }];
+
+    const full = at(900).crop;
+    const hold = at(2000).crop;
+    expect(at(925).crop.width).toBeLessThan(full.width);
+    expect(at(950)).toMatchObject({ crop: hold, spotlightOpacity: 1, captionOpacity: 1 });
+    expect(at(975).crop.width).toBeGreaterThan(hold.width);
+    expect(at(1000)).toMatchObject({ crop: full, spotlightOpacity: 0, captionOpacity: 0 });
+  });
+
+  it('fades the title, tracked spotlight and gliding caption in output milliseconds', async () => {
+    const { clip, at } = await fixture();
+    clip.chapter = { title: 'Review', durationMs: 600 };
+    clip.spotlights = [{ startMs: 900, endMs: 2900, target: 'review' }];
+    clip.captions = [{ startMs: 900, endMs: 2900, text: 'Check the details.' }];
+
+    expect(at(0).chapterOpacity).toBe(0);
+    expect(at(100).chapterOpacity).toBeCloseTo(0.875);
+    expect(at(200).chapterOpacity).toBe(1);
+    expect(at(510).chapterOpacity).toBeCloseTo(0.125);
+    expect(at(600).chapter).toBeNull();
+
+    expect(at(1500)).toMatchObject({ spotlightOpacity: 0, captionOpacity: 0, captionOffsetY: 4 });
+    expect(at(1580)).toMatchObject({ captionOpacity: 0.875, captionOffsetY: 0.5 });
+    expect(at(1590).spotlightOpacity).toBeCloseTo(0.875);
+    expect(at(1680)).toMatchObject({ spotlightOpacity: 1, captionOpacity: 1, captionOffsetY: 0 });
+    expect(at(1920).spotlightOpacity).toBeCloseTo(0.125);
+    expect(at(1930)).toMatchObject({ captionOpacity: 0.125, captionOffsetY: 3.5 });
+    expect(at(2000)).toMatchObject({ spotlight: null, caption: null });
+  });
+
   it('tracks scrolling without drifting the crop or magnifying past native pixels', async () => {
     const { clip, take, at } = await fixture();
     const first = take.bounds[0];
@@ -116,7 +179,7 @@ describe('deterministic timeline', () => {
     take.provenance.width = 2560;
     take.provenance.height = 1440;
 
-    const start = at(1500);
+    const start = at(1920);
     const end = at(2500);
     expect(boxAt(take.bounds, 'review', 2000)?.y).toBeCloseTo(0.26);
     requireValue(start.spotlight, 'Missing start spotlight');
@@ -126,8 +189,21 @@ describe('deterministic timeline', () => {
     expect(start.crop.width).toBeGreaterThanOrEqual(start.viewport.width * 2);
     expect(start.crop.width).toBeLessThan(2560);
     expect(at(3000).spotlight).toBeNull();
-    expect(at(2700).ring?.progress).toBe(0);
+  });
+
+  it('expands a ripple while its tap dot fades faster, only for enabled CDP clicks', async () => {
+    const { clip, at } = await fixture();
+    expect(at(2699).ring).toBeNull();
+    expect(at(2700).ring).toMatchObject({ progress: 0, radius: 9, opacity: 1 });
+
+    const ripple = at(2880).ring;
+    requireValue(ripple, 'Missing press ring');
+    expect(ripple.radius).toBeCloseTo(26.5);
+    expect(ripple.dotOpacity).toBeLessThan(ripple.opacity);
     expect(at(3060).ring).toBeNull();
+
+    clip.pressRings = false;
+    expect(at(2880).ring).toBeNull();
   });
 
   it('renders the preview disclosure through opening cards and escapes both caption formats', async () => {

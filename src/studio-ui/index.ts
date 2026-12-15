@@ -542,7 +542,7 @@ function thumbnail() {
   const show = element<HTMLButtonElement>('show');
   show.disabled = !title;
   if (title) {
-    show.innerHTML = renderOverlay({ ...frame, chapter: title });
+    show.innerHTML = renderOverlay({ ...frame, chapter: title, chapterOpacity: 1 });
   } else {
     show.textContent = 'No opening';
   }

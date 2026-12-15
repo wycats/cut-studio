@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "workbench-smoke",
+  "profile": "marketplace",
+  "fixture": "empty-folder",
+  "driver": "workbench.smoke",
+  "requires": ["workbench-ready"],
+  "until": "quick-input-closed"
+}

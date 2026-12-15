@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { expect } from '@workspace/utils/expect';
 import { exportCut } from '../src/exporter.ts';
@@ -66,6 +68,10 @@ test('target on the full take, cancel back to the selection, and retarget withou
     await punch.click();
     await page.getByLabel('Boundary text').fill('Edited disclosure');
     await page.getByRole('button', { name: 'confirm', exact: true }).click();
+    assert.deepEqual(await media.boundingBox(), full);
+    for (let step = 0; step < 3; step += 1) {
+      await page.keyboard.press('ArrowRight');
+    }
     const crop = await media.boundingBox();
     assert.notDeepEqual(crop, full);
     await punch.click();
@@ -179,7 +185,7 @@ test('scrub across lanes, type and remove captions, and restore editing context 
   }, ['studio@example', 'studio@example']);
 });
 
-test('edit in Chromium, reopen and encode an opaque card followed by transparent overlays', async t => {
+test('edit in Chromium, reopen and encode an opaque card followed by an eased punch-in', async t => {
   const root = await inStudio(t, async page => {
     await page.getByRole('button', { name: /Caption · Choose/ }).click();
     const end = page.getByLabel('End in seconds');
@@ -255,8 +261,11 @@ test('edit in Chromium, reopen and encode an opaque card followed by transparent
     await page.getByRole('button', { name: 'Punch in' }).click();
     await page.getByRole('button', { name: 'confirm', exact: true }).click();
     await page.getByLabel('Chapter title').fill('Opening');
-    await page.getByRole('button', { name: 'View opening' }).click();
+    const opening = page.getByRole('button', { name: 'View opening' });
+    await opening.click();
     await page.locator('#overlay').getByText('Opening').waitFor();
+    assert.equal(await opening.locator('svg g').getAttribute('opacity'), '1');
+    assert.equal(await page.locator('#overlay svg g').getAttribute('opacity'), '0');
     await page.getByRole('button', { name: 'Save cut' }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     await page.keyboard.press('Control+z');
@@ -276,13 +285,13 @@ test('edit in Chromium, reopen and encode an opaque card followed by transparent
   assert.equal(clip.punches[0]?.startMs, 3000);
 
   const take = takeFor(takes, clip.take);
-  take.provenance.durationMs = 200;
+  take.provenance.durationMs = 900;
   take.events = [];
   clip.chapter.durationMs = 100;
   clip.compression = [];
-  clip.spotlights = [];
-  clip.punches = [];
-  clip.captions = [{ startMs: 0, endMs: 200, text: 'Preview' }];
+  clip.spotlights = [{ startMs: 100, endMs: 800, target: 'review' }];
+  clip.punches = [{ startMs: 100, endMs: 800, target: 'confirm' }];
+  clip.captions = [{ startMs: 0, endMs: 900, text: 'Preview' }];
 
   const host = await openExportHost(reopened);
   try {
@@ -292,9 +301,16 @@ test('edit in Chromium, reopen and encode an opaque card followed by transparent
     assert.equal(card[25], 6);
     assert.equal(overlay[25], 6);
 
-    await exportCut(host, cut, takes, join(root, 'test.mp4'));
+    const movie = join(root, 'test.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0', '-count_frames',
+      '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', movie,
+    ]);
+    assert.equal(Number(stdout), 30);
+
     const captions = await readFile(join(root, 'test.vtt'), 'utf8');
-    assert.match(captions, /00:00:00.100 --> 00:00:00.300/);
+    assert.match(captions, /00:00:00.100 --> 00:00:01.000/);
   } finally {
     await host.close();
   }
