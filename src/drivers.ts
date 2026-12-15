@@ -24,9 +24,9 @@ export interface SceneDriver {
 
 const command = '.command-center :is([aria-label="Open Quick Access"], .command-center-quick-pick)';
 const quick = '.quick-input-widget';
-const chat = '.chat-input-container';
+const chat = '.interactive-input-part';
 const response = '.interactive-response';
-const confirmation = '.chat-confirmation-widget';
+const confirmation = ':is(.chat-confirmation-widget2, .chat-confirmation-widget)';
 const tool = '.chat-tool-invocation-part';
 
 async function click(target: Locator, evidence: Evidence) {
@@ -114,6 +114,7 @@ const blobFixture = fixture.extend({
 type BlobFixture = z.infer<typeof blobFixture>;
 
 async function submit(page: Page, evidence: Evidence, prompt: string) {
+  await page.mouse.move(0, 0);
   const input = page.locator(`${chat}:visible .monaco-editor`);
   await click(input, evidence);
   await input.locator(':focus').waitFor({ state: 'attached' });
@@ -208,11 +209,17 @@ export async function performBlob(
 
 async function blob(page: Page, evidence: Evidence, target: BlobFixture, rehearse: boolean) {
   const card = page.locator(`${tool} ${confirmation}:visible`).filter({
-    hasText: 'Connect this Blob store?',
+    hasText: /Connect (?:this )?Blob store/i,
   });
-  // Keep the complete identity constraint on the click, even after a re-render.
-  const message = page.getByText(approvalMessage(target), { exact: true });
-  const confirmed = card.filter({ has: message });
+  // Verify the full target identity on the confirmation card before clicking.
+  const confirmed = card
+    .filter({ hasText: target.store })
+    .filter({ hasText: target.project })
+    .filter({ hasText: target.team })
+    .filter({ hasText: target.projectId })
+    .filter({ hasText: target.teamId })
+    .filter({ hasText: target.storeId })
+    .filter({ hasText: 'Development' });
   const controls: BlobControls = {
     async request() {
       await submit(page, evidence,
@@ -220,14 +227,24 @@ async function blob(page: Page, evidence: Evidence, target: BlobFixture, rehears
         `to ${target.project} for Development only. Do not retry or use other tools.`);
     },
     async review() {
-      await card.waitFor({ timeout: 90_000 });
-      await card.locator(message).waitFor();
+      const deadline = performance.now() + 90_000;
+      while (performance.now() < deadline) {
+        evidence.check();
+        if (await card.isVisible().catch(() => false)) break;
+        const expand = page.locator(`${response}:visible`).last()
+          .locator('button, a[role=button]').filter({ hasText: /unfinished tool call/i }).first();
+        if (await expand.isVisible().catch(() => false)) {
+          await expand.click().catch(() => {});
+        }
+        await delay(250);
+      }
+      await confirmed.first().waitFor({ timeout: 10_000 });
       evidence.mark('approval-visible');
       await delay(3500);
     },
     async decide(action) {
-      const name = action === 'Decline' ? /^Decline$/ : /^Allow(?: [Oo]nce)?$/;
-      await click(confirmed.getByRole('button', { name }), evidence);
+      const name = action === 'Decline' ? /^(?:Decline|Skip)$/ : /^Allow(?: (?:[Oo]nce|in this Session))?$/;
+      await click(confirmed.first().locator('a[role=button], button').filter({ hasText: name }).first(), evidence);
       await card.waitFor({ state: 'hidden' });
     },
     async result() {
@@ -266,8 +283,12 @@ async function chatDriver({ page, root, scene, handle, rehearse }: DriverOptions
     trackedSelectors: { chat, response, confirmation, tool },
     async preflight() {
       const input = page.locator(`${chat}:visible`);
-      await input.getByText(target.modelLabel, { exact: true }).waitFor();
-      await input.getByRole('button', { name: /Default (Permissions|Approvals)/i }).waitFor();
+      const modelByText = input.getByText(target.modelLabel, { exact: true });
+      const modelByAria = input.locator(`[aria-label="Models, ${target.modelLabel}"]`);
+      await modelByText.or(modelByAria).first().waitFor();
+      await input.locator(
+        '[aria-label*="Default Permissions" i], [aria-label*="Default Approvals" i], [aria-label*="Manual permissions" i]',
+      ).first().waitFor();
       const draft = await input.locator('.monaco-editor .view-line').allTextContents();
       if (await page.locator(`${confirmation}:visible`).count() || draft.join('').trim()) {
         throw new Error('Start with no pending confirmations or draft');
