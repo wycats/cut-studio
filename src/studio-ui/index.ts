@@ -55,8 +55,16 @@ let cut = projectData.cut;
 validateCut(cut, takes);
 element('name').textContent = name;
 
-const builds = new Set(Object.values(takes).map(take => take.provenance.vsixSha256));
-if (builds.size > 1) element('builds').textContent = 'This cut includes multiple VSIX builds.';
+const buildsByTarget = new Map<string, Set<string>>();
+for (const take of Object.values(takes)) {
+  const { buildTarget, vsixSha256 } = take.provenance;
+  const set = buildsByTarget.get(buildTarget) ?? new Set<string>();
+  set.add(vsixSha256);
+  buildsByTarget.set(buildTarget, set);
+}
+if ([...buildsByTarget.values()].some(set => set.size > 1)) {
+  element('builds').textContent = 'This cut includes multiple VSIX builds.';
+}
 
 let timeline = layout(cut, takes);
 let frame = evaluateCutAt(cut, takes, 0);
@@ -633,28 +641,106 @@ function showInset() {
   }
 }
 
-const sceneCounts = new Map<string, number>();
-for (const { clip } of timeline.clips) {
-  const scene = clip.take.split('@')[0] ?? clip.take;
-  sceneCounts.set(scene, (sceneCounts.get(scene) ?? 0) + 1);
+function sceneTitle(takePin: string) {
+  const raw = takePin.split('@')[0] ?? takePin;
+  return raw.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 60);
 }
 
-const clipButtons = timeline.clips.map(({ clip, clipIndex }) => {
-  const [scene = clip.take, id = ''] = clip.take.split('@');
-  const label = (sceneCounts.get(scene) ?? 0) > 1 && id ? `${scene} · ${id.slice(0, 6)}` : scene;
-  const node = button(element('clips'), label, () => {
-    const part = timeline.clips[clipIndex];
-    expect(part, 'Missing take');
-    jump(part.offset);
-  });
-  node.title = clip.take;
-  return node;
-});
+function reorderClips(from: number, to: number) {
+  if (from === to || from < 0 || to < 0 || from >= cut.clips.length || to >= cut.clips.length) return;
+
+  editor.blur();
+  pause();
+  const draft = structuredClone(cut);
+  const [moved] = draft.clips.splice(from, 1);
+  if (!moved) return;
+
+  draft.clips.splice(to, 0, moved);
+  // RFC 0002: every clip after index 0 must open with a chapter card.
+  for (let i = 1; i < draft.clips.length; i += 1) {
+    const item = draft.clips[i];
+    if (item && !item.chapter) {
+      item.chapter = { title: sceneTitle(item.take), durationMs: openingDuration };
+    }
+  }
+
+  try {
+    const parsed = CutManifestSchema.safeParse(draft);
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message);
+
+    validateCut(parsed.data, takes);
+    publish(parsed.data);
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Could not reorder clips';
+    return;
+  }
+
+  selection = null;
+  displayedClip = -1;
+  timeline = layout(cut, takes);
+  const part = timeline.clips[to];
+  expect(part, 'Missing reordered take');
+  seek(part.offset, true);
+}
+
+let draggedClip: number | null = null;
+
+function renderClips() {
+  const container = element('clips');
+  container.replaceChildren();
+  const sceneCounts = new Map<string, number>();
+  for (const { clip } of timeline.clips) {
+    const scene = clip.take.split('@')[0] ?? clip.take;
+    sceneCounts.set(scene, (sceneCounts.get(scene) ?? 0) + 1);
+  }
+
+  for (const { clip, clipIndex } of timeline.clips) {
+    const [scene = clip.take, id = ''] = clip.take.split('@');
+    const label = (sceneCounts.get(scene) ?? 0) > 1 && id ? `${scene} · ${id.slice(0, 6)}` : scene;
+    const node = button(container, label, () => {
+      const part = timeline.clips[clipIndex];
+      expect(part, 'Missing take');
+      jump(part.offset);
+    });
+    node.title = `${clip.take} · Drag to reorder`;
+    node.setAttribute('aria-pressed', String(clipIndex === frame.clipIndex));
+    if (timeline.clips.length > 1) {
+      node.draggable = true;
+      node.ondragstart = event => {
+        draggedClip = clipIndex;
+        node.classList.add('dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', String(clipIndex));
+        }
+      };
+      node.ondragover = event => {
+        if (draggedClip === null || draggedClip === clipIndex) return;
+
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        node.classList.add('drop-target');
+      };
+      node.ondragleave = () => node.classList.remove('drop-target');
+      node.ondrop = event => {
+        event.preventDefault();
+        node.classList.remove('drop-target');
+        const from = draggedClip;
+        draggedClip = null;
+        if (from !== null && from !== clipIndex) reorderClips(from, clipIndex);
+      };
+      node.ondragend = () => {
+        draggedClip = null;
+        for (const child of Array.from(container.querySelectorAll('.dragging, .drop-target'))) {
+          child.classList.remove('dragging', 'drop-target');
+        }
+      };
+    }
+  }
+}
 
 function navigation() {
-  for (const [index, chip] of clipButtons.entries()) {
-    chip.setAttribute('aria-pressed', String(index === frame.clipIndex));
-  }
+  renderClips();
 
   const group = element('anchors');
   group.replaceChildren();

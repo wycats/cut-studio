@@ -103,6 +103,9 @@ main {
   flex: none;
 }
 #clips button[aria-pressed=true] { color: #ededed; background: #2a2a2a; }
+#clips button[draggable=true] { cursor: grab; }
+#clips button.dragging { opacity: .45; cursor: grabbing; }
+#clips button.drop-target { outline: 1px solid var(--mint); outline-offset: -1px; color: #ededed; }
 #hint {
   position: absolute;
   bottom: 100%;
