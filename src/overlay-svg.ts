@@ -35,17 +35,35 @@ function rect({ x, y, width, height }: Rect) {
 }
 
 function label(text: string, x: number, y: number, size: number, width: number) {
-  const fit = Math.min(size, width / Array.from(text).length);
+  const fit = Math.min(size, width / Math.max(1, Array.from(text).length));
 
-  return `<text x="${x}" y="${y}" font-size="${fit}" text-anchor="middle" dominant-baseline="central">${escape(text)}</text>`;
+  return { text, x, y, size: fit, width };
 }
 
-export function renderOverlay(frame: TimelineFrameState) {
+function textElement({ text, x, y, size }: ReturnType<typeof label>) {
+  return `<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${escape(text)}</text>`;
+}
+
+export function overlayLayout(frame: TimelineFrameState) {
+  const gutter = Math.min(48, frame.viewport.y);
+  const size = Math.min(18, gutter * 0.58);
+  const mid = gutter / 2;
+  const boundary = frame.boundary ?? '';
+  const width = Math.min(960, size * (Array.from(boundary).length * 0.68 + 2));
+
+  return {
+    gutter, size, width,
+    boundary: label(boundary, 24 + width / 2, mid, size, width - size),
+    chapter: label(frame.chapter ?? '', 640, 360, 54, 1140),
+    caption: label(frame.caption ?? '', 640, 720 - mid + frame.captionOffsetY, size * 1.1, 1190),
+  };
+}
+
+export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(frame)) {
   const { viewport, boundary, chapter, spotlight, ring, caption } = frame;
   const { paper, ink, chip, accent } = palettes[frame.tint];
   const page = path({ x: 0, y: 0, ...canvas });
-  const gutter = Math.min(48, viewport.y);
-  const size = Math.min(18, gutter * 0.58);
+  const { gutter, size, width } = labels;
   const mid = gutter / 2;
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="100%" height="100%" font-family="Geist, sans-serif" font-weight="550" fill="${ink}">`,
@@ -53,29 +71,30 @@ export function renderOverlay(frame: TimelineFrameState) {
   ];
 
   if (boundary) {
-    const width = Math.min(960, size * (Array.from(boundary).length * 0.68 + 2));
     parts.push(
+      '<g data-field="boundary">',
       `<rect x="24" y="${gutter * 0.09}" width="${width}" height="${gutter * 0.82}" rx="${mid}" fill="${chip}"/>`,
-      label(boundary, 24 + width / 2, mid, size, width - size),
+      textElement(labels.boundary),
+      '</g>',
     );
   }
 
   if (chapter) {
     parts.push(
-      `<g opacity="${frame.chapterOpacity}">`,
+      `<g data-field="chapter" opacity="${frame.chapterOpacity}">`,
       `<rect x="600" y="291" width="80" height="4" fill="${accent}"/>`,
-      label(chapter, 640, 360, 54, 1140),
+      textElement(labels.chapter),
       '</g>',
     );
   } else {
     if (frame.accelerated) {
-      parts.push(`<g fill="${accent}">${label('4×', 1230, mid, size, 70)}</g>`);
+      parts.push(`<g fill="${accent}">${textElement(label('4×', 1230, mid, size, 70))}</g>`);
     }
 
     if (caption) {
       parts.push(
-        `<g opacity="${frame.captionOpacity}" transform="translate(0 ${frame.captionOffsetY})">`,
-        label(caption, 640, 720 - mid, size * 1.1, 1190),
+        `<g data-field="caption" opacity="${frame.captionOpacity}">`,
+        textElement(labels.caption),
         '</g>',
       );
     }

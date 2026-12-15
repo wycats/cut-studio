@@ -10,14 +10,28 @@ import { expect } from '@workspace/utils/expect';
 import { exportCut } from '../src/exporter.ts';
 import { openExportHost } from '../src/playwright-host.ts';
 import { openProject } from '../src/project.ts';
+import { previewLabel } from '../src/schema.ts';
 import { startStudio } from '../src/studio-server.ts';
 import { takeFor } from '../src/timeline.ts';
 
-async function inStudio(t: TestContext, run: (page: Page) => Promise<void>, pins: string[] = []) {
+async function inStudio(
+  t: TestContext,
+  run: (page: Page) => Promise<void>,
+  { pins = [], preview = false }: { pins?: string[]; preview?: boolean } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'studio-smoke-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const store = await openProject(root, 'smoke', pins);
+  if (preview) {
+    const { takes, cut } = store.project;
+    const clip = cut.clips[0];
+    expect(clip, 'Missing sample clip');
+    takeFor(takes, clip.take).provenance.buildTarget = 'internal-preview';
+    clip.tint = 'preview';
+    clip.boundary = previewLabel;
+  }
+
   const server = await startStudio(store);
   const browser = await chromium.launch();
   try {
@@ -182,7 +196,168 @@ test('scrub across lanes, type and remove captions, and restore editing context 
     assert.equal(await page.locator('#clips button').first().getAttribute('aria-pressed'), 'true');
     assert.equal(await position(), 5900);
     assert.equal(await caption.inputValue(), 'New text');
-  }, ['studio@example', 'studio@example']);
+  }, { pins: ['studio@example', 'studio@example'] });
+});
+
+async function assertAligned(page: Page) {
+  const label = await page.locator('#overlay .editing text').evaluate(node => {
+    if (!(node instanceof SVGTextElement)) throw new Error('Missing stage label');
+
+    const transform = node.getScreenCTM();
+    if (!transform) throw new Error('Missing stage transform');
+
+    const anchor = new DOMPoint(node.x.baseVal.getItem(0).value, node.y.baseVal.getItem(0).value);
+    const { x, y } = anchor.matrixTransform(transform);
+    const style = getComputedStyle(node);
+
+    return { x, y, size: parseFloat(style.fontSize) * transform.a, weight: style.fontWeight };
+  });
+  const editor = page.locator('#stage-text');
+  const box = await editor.boundingBox();
+  expect(box, 'Missing editor');
+  const font = await editor.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { size: parseFloat(style.fontSize), weight: style.fontWeight };
+  });
+
+  assert.ok(Math.abs(box.x + box.width / 2 - label.x) < 1);
+  assert.ok(Math.abs(box.y + box.height / 2 - label.y) < 1);
+  assert.ok(Math.abs(font.size - label.size) < 0.1);
+  assert.equal(font.weight, label.weight);
+}
+
+test('stage text follows the playhead and edits the selected caption as one change', async t => {
+  await inStudio(t, async page => {
+    const caption = page.getByLabel('Caption text');
+    const bar = page.locator('#lanes [data-track=captions] .bar[aria-pressed=true]');
+    const editor = page.getByRole('textbox', { name: 'Caption on stage' });
+    const label = page.locator('#overlay').getByText(/Choose a tracked/);
+    const original = await label.textContent();
+    await page.getByRole('button', { name: /^prompt-submitted ·/ }).click();
+    const position = await page.locator('#scrub').inputValue();
+
+    await label.click();
+    await page.keyboard.type('Review this!');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Backspace');
+    assert.equal(await caption.inputValue(), 'Review this');
+    assert.equal(await bar.textContent(), 'Review this');
+    assert.equal(await page.locator('#scrub').inputValue(), position);
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play');
+
+    await editor.press('Escape');
+    assert.equal(await editor.isVisible(), false);
+    assert.equal(await label.textContent(), original);
+    assert.ok(await page.locator('#undo').isDisabled());
+
+    await label.click();
+    await page.keyboard.type('Review the change');
+    await editor.press('Enter');
+    assert.equal(await bar.textContent(), 'Review the change');
+    await page.keyboard.press('Meta+z');
+    assert.equal(await label.textContent(), original);
+    assert.equal(await caption.inputValue(), original);
+    assert.ok(await page.locator('#undo').isDisabled());
+    await page.keyboard.press('Meta+Shift+z');
+    assert.equal(await caption.inputValue(), 'Review the change');
+
+    await page.locator('#overlay').getByText('Review the change').click();
+    await page.keyboard.type('Another draft');
+    await editor.press('ControlOrMeta+z');
+    assert.notEqual(await editor.inputValue(), 'Another draft');
+    assert.ok(await editor.isVisible());
+    await editor.press('Escape');
+    assert.equal(await caption.inputValue(), 'Review the change');
+
+    await page.locator('#overlay').getByText('Review the change').click();
+    await editor.fill('Committed before targeting');
+    await page.locator('#punches').click();
+    assert.equal(await editor.isVisible(), false);
+    assert.equal(await page.locator('#punches').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await caption.inputValue(), 'Committed before targeting');
+  });
+});
+
+test('the empty gutter previews a new caption and commits creation with its text on blur', async t => {
+  await inStudio(t, async page => {
+    const gutter = page.getByRole('button', { name: 'Click to add caption' });
+    const bars = page.locator('#lanes [data-track=captions] .bar');
+    const editor = page.getByRole('textbox', { name: 'Caption on stage' });
+    await page.getByRole('button', { name: /^verified ·/ }).click();
+    await gutter.click();
+    await editor.fill('Discard me');
+    await assertAligned(page);
+    assert.equal(await bars.count(), 2);
+    assert.equal(await page.locator('#startMs').inputValue(), '5.90');
+    assert.equal(await page.locator('#endMs').inputValue(), '7.00');
+    await editor.press('Escape');
+    assert.equal(await bars.count(), 1);
+    assert.ok(await page.locator('#undo').isDisabled());
+
+    await gutter.click();
+    await page.keyboard.type('Done');
+    await page.locator('#spotlights').click();
+    assert.equal(await editor.isVisible(), false);
+    assert.equal(await page.locator('#spotlights').getAttribute('aria-pressed'), 'true');
+    assert.equal(await gutter.isVisible(), false);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByLabel('Caption text').inputValue(), 'Done');
+    await page.locator('#undo').click();
+    assert.equal(await bars.count(), 1);
+    assert.ok(await gutter.isVisible());
+  });
+});
+
+test('edit a fitted opening title and boundary directly on the card, then play', async t => {
+  await inStudio(t, async page => {
+    await page.locator('#clips button').last().click();
+    const title = page.getByLabel('Chapter title');
+    const editor = page.locator('#stage-text');
+    const original = await title.inputValue();
+    const opening = page.locator('#overlay').getByText(original);
+    assert.equal(await page.locator('#add-on-stage').isVisible(), false);
+
+    await opening.click();
+    await editor.fill('Canceled');
+    assert.equal(await title.inputValue(), 'Canceled');
+    await editor.press('Escape');
+    assert.equal(await title.inputValue(), original);
+    await opening.click();
+    const revised = 'A longer opening title that shrinks to fit';
+    await page.keyboard.type(revised);
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await assertAligned(page);
+    await editor.press('Enter');
+    assert.equal(await title.inputValue(), revised);
+    await page.locator('#undo').click();
+    assert.equal(await title.inputValue(), original);
+
+    await page.locator('#overlay').getByText('Synthetic example').click();
+    await editor.fill('Reviewed');
+    await assertAligned(page);
+    assert.equal(await page.getByLabel('Boundary text').inputValue(), 'Reviewed');
+    await page.locator('#play').click();
+    assert.equal(await editor.isVisible(), false);
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause');
+    await page.keyboard.press('Space');
+    await page.locator('#overlay').getByText('Reviewed').waitFor();
+    await page.locator('#undo').click();
+    assert.equal(await page.getByLabel('Boundary text').inputValue(), 'Synthetic example');
+  }, { pins: ['studio@example', 'studio@example'] });
+});
+
+test('the internal preview disclosure stays locked on stage', async t => {
+  await inStudio(t, async page => {
+    await page.locator('#overlay').getByText(previewLabel).click();
+    assert.equal(await page.locator('#stage-text').isVisible(), false);
+    assert.ok(await page.getByLabel('Boundary text').isDisabled());
+
+    await page.locator('#overlay').getByText(/Choose a tracked/).click();
+    assert.ok(await page.locator('#stage-text').isVisible());
+  }, { preview: true });
 });
 
 test('edit in Chromium, reopen and encode an opaque card followed by an eased punch-in', async t => {
@@ -264,8 +439,8 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     const opening = page.getByRole('button', { name: 'View opening' });
     await opening.click();
     await page.locator('#overlay').getByText('Opening').waitFor();
-    assert.equal(await opening.locator('svg g').getAttribute('opacity'), '1');
-    assert.equal(await page.locator('#overlay svg g').getAttribute('opacity'), '0');
+    assert.equal(await opening.locator('[data-field=chapter]').getAttribute('opacity'), '1');
+    assert.equal(await page.locator('#overlay [data-field=chapter]').getAttribute('opacity'), '0');
     await page.getByRole('button', { name: 'Save cut' }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     await page.keyboard.press('Control+z');

@@ -1,6 +1,6 @@
 import './browser-validation.ts';
 import { expect } from '@workspace/utils/expect';
-import { palettes, renderOverlay, typography } from '../overlay-svg.ts';
+import { overlayLayout, palettes, renderOverlay, typography } from '../overlay-svg.ts';
 import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect } from '../schema.ts';
 import {
   boxAt,
@@ -40,6 +40,10 @@ const rail = element('rail');
 const play = element('play');
 const viewport = element('viewport');
 const targets = element('targets');
+const stage = element('stage');
+const overlay = element('overlay');
+const editor = input('stage-text');
+const addOnStage = element('add-on-stage');
 const font = document.createElement('style');
 font.textContent = typography;
 document.head.append(font);
@@ -74,11 +78,24 @@ let displayedClip = -1;
 let displayedOpening = 0;
 let openingDuration = 1400;
 
+const stageFields = { caption: 'Caption', chapter: 'Opening title', boundary: 'Boundary pill' };
+type StageField = keyof typeof stageFields;
+
+interface TextDraft {
+  field: StageField;
+  clip: Clip;
+  selection: Selection | null;
+  edge: Edge;
+}
+
+let textDraft: TextDraft | undefined;
+
 function entry() {
   const current = timeline.clips[frame.clipIndex];
   expect(current, 'Missing active clip');
 
-  return current;
+  // Preview the draft in the Inspector and lanes without publishing partial text to history.
+  return textDraft ? { ...current, clip: textDraft.clip } : current;
 }
 
 function place(node: HTMLElement, rect: Rect, parent: Pick<Rect, 'width' | 'height'>) {
@@ -167,9 +184,55 @@ function renderStage() {
     ...frame, crop: { x: 0, y: 0, width, height }, spotlight: null, ring: null,
   } : frame;
 
-  element('overlay').innerHTML = renderOverlay(view);
+  renderText(view);
   renderMedia(view.crop);
   renderTargets(view);
+}
+
+function renderText(view: typeof frame) {
+  // Keep the label's geometry (including the pill background) while its input is empty.
+  if (textDraft) view = { ...view, [textDraft.field]: editor.value || ' ' };
+
+  const labels = overlayLayout(view);
+  overlay.innerHTML = renderOverlay(view, labels);
+  addOnStage.hidden = !!tool || playing || !!view.chapter || !!view.caption ||
+    frame.sourceMs >= entry().take.provenance.durationMs;
+  if (tool || playing) return;
+
+  const { ink, accent } = palettes[view.tint];
+  stage.style.setProperty('--ink', ink);
+  stage.style.setProperty('--accent', accent);
+  addOnStage.style.height = `${labels.gutter / canvas.height * 100}%`;
+  addOnStage.style.fontSize = `${labels.caption.size / canvas.width * 100}cqw`;
+
+  for (const [name, title] of Object.entries(stageFields)) {
+    const field = name as StageField;
+    const group = overlay.querySelector<SVGGElement>(`[data-field=${field}]`);
+    if (!group || input(field).disabled) continue;
+
+    if (textDraft?.field === field) {
+      group.classList.add('editing');
+      const { x, y, size, width } = labels[field];
+      editor.style.left = `${x / canvas.width * 100}%`;
+      editor.style.top = `${y / canvas.height * 100}%`;
+      editor.style.fontSize = `${size / canvas.width * 100}cqw`;
+      editor.style.maxWidth = `${width / canvas.width * 100}%`;
+      continue;
+    }
+
+    group.setAttribute('role', 'button');
+    group.setAttribute('aria-label', `Edit ${title.toLowerCase()} on stage`);
+    group.setAttribute('tabindex', '0');
+    // Blur can replace the SVG between mousedown and click. Commit inside the click instead.
+    group.onmousedown = event => event.preventDefault();
+    group.onclick = () => startText(field);
+    group.onkeydown = event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+
+      event.preventDefault();
+      startText(field);
+    };
+  }
 }
 
 function pause() {
@@ -196,11 +259,13 @@ function go(ms: number) {
 }
 
 function togglePlayback() {
+  editor.blur();
   if (playing) return jump(frame.outputMs);
   if (frame.outputMs >= timeline.durationMs) seek(0);
 
   setTool(null);
   playing = true;
+  renderText(frame);
   play.setAttribute('aria-label', 'Pause');
   const start = performance.now() - frame.outputMs;
   function tick(now: number) {
@@ -316,7 +381,7 @@ function restore(from: Snapshot[], to: Snapshot[]) {
 undo.onclick = () => restore(past, future);
 redo.onclick = () => restore(future, past);
 
-function edit(change: (clip: Clip) => void, next = selection, previewMs?: number) {
+function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
   pause();
   const draft = structuredClone(cut);
   const clip = draft.clips[frame.clipIndex];
@@ -337,7 +402,13 @@ function edit(change: (clip: Clip) => void, next = selection, previewMs?: number
   }
 
   timeline = layout(cut, takes);
-  const { offset } = entry();
+  return true;
+}
+
+function edit(change: (clip: Clip) => void, next = selection, previewMs?: number) {
+  if (!applyEdit(change, next)) return false;
+
+  const { offset, clip } = entry();
   const local = frame.chapter && previewMs === undefined ? 0 : sourceToOutput(clip, previewMs ?? frame.sourceMs);
   seek(offset + local, true);
   return true;
@@ -352,6 +423,7 @@ function interval(track: Interval[]) {
 }
 
 function setTool(next: typeof tool) {
+  editor.blur();
   if (tool === next) return;
 
   tool = next;
@@ -542,7 +614,7 @@ function thumbnail() {
   const show = element<HTMLButtonElement>('show');
   show.disabled = !title;
   if (title) {
-    show.innerHTML = renderOverlay({ ...frame, chapter: title, chapterOpacity: 1 });
+    show.innerHTML = renderOverlay({ ...frame, boundary: entry().clip.boundary, chapter: title, chapterOpacity: 1 });
   } else {
     show.textContent = 'No opening';
   }
@@ -688,15 +760,100 @@ document.addEventListener('keydown', event => {
   }
 });
 
-element('add').onclick = () => {
-  setTool(null);
+function captionAtPlayhead() {
   const items = entry().clip.captions;
   const index = items.filter(item => item.endMs <= frame.sourceMs).length;
   const next = { track: 'captions', index } as const;
   const item = items[index];
-  if (!item || item.startMs > frame.sourceMs) {
+  const span = !item || item.startMs > frame.sourceMs ? interval(items) : null;
+
+  return { next, span };
+}
+
+function startText(field: StageField) {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (tool || playing || gesture || input(field).disabled) return;
+
+  const clip = structuredClone(entry().clip);
+  textDraft = { field, clip, selection, edge };
+  if (field === 'caption') {
+    const { next, span } = captionAtPlayhead();
+    if (span) {
+      clip.captions.splice(next.index, 0, { ...span, text: '' });
+    } else {
+      // Existing bars stay selected on cancel or undo; a new bar has no prior selection of its own.
+      textDraft.selection = next;
+      textDraft.edge = 'startMs';
+    }
+
+    selection = next;
+    updateBars(clip);
+    revealSelection();
+  }
+
+  editor.value = frame[field] ?? '';
+  editor.maxLength = input(field).maxLength;
+  editor.setAttribute('aria-label', `${stageFields[field]} on stage`);
+  editor.hidden = false;
+  renderText(frame);
+  editor.focus({ preventScroll: true });
+  editor.select();
+}
+
+function finishText(commit: boolean) {
+  if (!textDraft) return;
+
+  const draft = textDraft;
+  const next = selection;
+  textDraft = undefined;
+  editor.blur();
+  editor.hidden = true;
+  selection = draft.selection;
+  edge = draft.edge;
+
+  if (commit && editor.value.trim()) {
+    const saved = applyEdit(clip => Object.assign(clip, draft.clip), next);
+    if (saved && draft.field === 'caption') edge = 'startMs';
+  }
+
+  seek(frame.outputMs, true);
+}
+
+addOnStage.onclick = () => startText('caption');
+editor.oninput = () => {
+  if (!textDraft) return;
+
+  const { field, clip } = textDraft;
+  input(field).value = editor.value;
+  if (field === 'caption' && selection) {
+    const caption = clip.captions[selection.index];
+    expect(caption, 'Missing stage caption');
+    caption.text = editor.value;
+    updateBars(clip);
+  } else if (field === 'chapter' && clip.chapter) {
+    clip.chapter.title = editor.value;
+    thumbnail();
+  } else if (field === 'boundary') {
+    clip.boundary = editor.value;
+    thumbnail();
+  }
+
+  renderText(frame);
+};
+editor.onblur = () => finishText(true);
+editor.onkeydown = event => {
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+
+  event.preventDefault();
+  finishText(event.key === 'Enter');
+};
+
+element('add').onclick = () => {
+  setTool(null);
+  const { next, span } = captionAtPlayhead();
+  if (span) {
     const added = edit(clip => {
-      clip.captions.splice(index, 0, { ...interval(items), text: 'New caption' });
+      clip.captions.splice(next.index, 0, { ...span, text: 'New caption' });
     }, next);
     if (!added) return;
   }

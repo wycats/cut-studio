@@ -130,6 +130,7 @@ main {
   #hint { font-size: 11px; padding: 3px 6px; }
 }
 #stage {
+  container-type: inline-size;
   position: relative;
   width: min(100%, 177.7778cqh);
   aspect-ratio: 16/9;
@@ -139,6 +140,37 @@ main {
 body[data-tool] #stage { outline: 2px solid var(--tool); }
 #stage div, #stage img, #stage video { position: absolute; overflow: hidden; }
 #overlay, #targets { inset: 0; }
+body:not([data-tool]) #targets { pointer-events: none; }
+#overlay [role=button], #add-on-stage { cursor: text; }
+#overlay [role=button] { pointer-events: bounding-box; }
+#overlay [role=button]:is(:hover, :focus-visible) {
+  opacity: 1;
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+#overlay .editing text { visibility: hidden; }
+#add-on-stage, #stage-text {
+  position: absolute;
+  text-align: center;
+  color: var(--ink);
+  font-weight: 550;
+  line-height: 1.2;
+}
+#add-on-stage {
+  inset: auto 0 0;
+  opacity: 0;
+  transition: opacity .12s;
+}
+#add-on-stage:is(:hover, :focus-visible) { opacity: .7; }
+#stage-text {
+  transform: translate(-50%, -50%);
+  field-sizing: content;
+  min-width: 1em;
+  border-radius: .2em;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  caret-color: var(--accent);
+}
 #targets button {
   position: absolute;
   background: color-mix(in srgb, var(--tool) 14%, transparent);
