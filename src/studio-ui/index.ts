@@ -633,12 +633,23 @@ function showInset() {
   }
 }
 
-const clipButtons = timeline.clips.map(({ clip, clipIndex }) =>
-  button(element('clips'), clip.take, () => {
+const sceneCounts = new Map<string, number>();
+for (const { clip } of timeline.clips) {
+  const scene = clip.take.split('@')[0] ?? clip.take;
+  sceneCounts.set(scene, (sceneCounts.get(scene) ?? 0) + 1);
+}
+
+const clipButtons = timeline.clips.map(({ clip, clipIndex }) => {
+  const [scene = clip.take, id = ''] = clip.take.split('@');
+  const label = (sceneCounts.get(scene) ?? 0) > 1 && id ? `${scene} · ${id.slice(0, 6)}` : scene;
+  const node = button(element('clips'), label, () => {
     const part = timeline.clips[clipIndex];
     expect(part, 'Missing take');
     jump(part.offset);
-  }));
+  });
+  node.title = clip.take;
+  return node;
+});
 
 function navigation() {
   for (const [index, chip] of clipButtons.entries()) {
