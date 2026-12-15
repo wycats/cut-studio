@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cut Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="spot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></symbol>
+    <symbol id="punch" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
+    <symbol id="captions-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 11h4m4 0h4M6 15h12"/></symbol>
+    <symbol id="speed" viewBox="0 0 24 24"><path d="m4 5 8 7-8 7zm9 0 8 7-8 7z"/></symbol>
+    <symbol id="press" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></symbol>
+  </svg>
+  <header>
+    <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h11L6 20H2zm20 0h-4l-7 16h11z"/></svg>
+    <strong>Cut Studio</strong><span id="name"></span>
+    <output id="status" role="status"></output>
+    <button id="undo" disabled aria-label="Undo" title="Undo (⌘/Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/></svg></button>
+    <button id="redo" disabled aria-label="Redo" title="Redo (⌘/Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H9a6 6 0 0 0-6 6v2"/></svg></button>
+    <button id="save">Save cut</button>
+  </header>
+  <main>
+    <section class="workspace" aria-label="Cut preview and timeline">
+      <div class="take-strip row">
+        <nav id="clips" aria-label="Takes"></nav>
+        <span id="builds"></span>
+      </div>
+      <div class="monitor">
+        <div id="stage">
+          <div id="viewport"></div>
+          <div id="overlay"></div>
+          <div id="targets"></div>
+          <span id="hint" role="status" hidden></span>
+        </div>
+      </div>
+      <div class="timeline">
+        <div class="transport row">
+          <button id="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z"/><path d="M5 3h4v14H5zm7 0h4v14h-4z"/></svg></button>
+          <span class="clock"><span id="time"></span> <small>output</small></span>
+          <span class="muted" aria-hidden="true">·</span>
+          <span class="clock"><span id="source"></span> <small>source</small></span>
+          <span id="current-event"></span>
+          <span id="trim-feedback" role="status"></span>
+        </div>
+        <div id="tracks">
+          <div class="labels" aria-hidden="true">
+            <span>Events</span>
+            <span><svg><use href="#captions-icon"/></svg>Captions</span>
+            <span><svg><use href="#spot"/></svg>Spotlights</span>
+            <span><svg><use href="#punch"/></svg>Punch-ins</span>
+            <span><svg><use href="#speed"/></svg>4× Latency</span>
+          </div>
+          <div id="rail" tabindex="-1" role="group" aria-label="Timeline">
+            <input id="scrub" aria-label="Take playhead" type="range" min="0" step="1">
+            <div id="scale"></div>
+            <nav id="events" aria-label="Events"></nav>
+            <div id="lanes"></div>
+            <div id="playhead"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <aside>
+      <section aria-label="Tool palette">
+        <h2>Tools <small>At playhead</small></h2>
+        <div class="palette" role="group" aria-label="Tools">
+          <button id="spotlights" aria-pressed="false"><svg><use href="#spot"/></svg>Spotlight</button>
+          <button id="punches" aria-pressed="false"><svg><use href="#punch"/></svg>Punch in</button>
+          <button id="add"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Caption</button>
+        </div>
+      </section>
+      <section id="selection" aria-label="Selected item">
+        <h2><span id="item-name">Inspector</span><button id="delete" aria-label="Delete selected item" title="Delete selected item" hidden><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></h2>
+        <p id="empty"></p>
+        <div id="inspector" hidden>
+          <input id="caption" aria-label="Caption text" maxlength="86">
+          <div id="detail"></div>
+          <div class="timing">
+            <label>Start <span class="seconds"><input id="startMs" aria-label="Start in seconds" type="number" min="0" step="0.001">s</span></label>
+            <span>→</span>
+            <label>End <span class="seconds"><input id="endMs" aria-label="End in seconds" type="number" min="0" step="0.001">s</span></label>
+          </div>
+          <div id="anchors" role="group"></div>
+        </div>
+      </section>
+      <section aria-label="Canvas">
+        <h2>Canvas</h2>
+        <div id="tint" class="tiles" role="group" aria-label="Tint">
+          <button value="light"><span></span>Light</button>
+          <button value="dark"><span></span>Dark</button>
+          <button value="preview"><span></span>Preview</button>
+        </div>
+        <div class="row inset">
+          <label for="inset">Inset</label>
+          <input type="range" id="inset" min="82" max="96" step="0.1">
+          <output id="percent" for="inset"></output>
+        </div>
+        <div id="presets" role="group" aria-label="Inset presets">
+          <button value="84">84%</button>
+          <button value="88">88%</button>
+          <button value="92">92%</button>
+        </div>
+        <div class="row boundary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h7l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>
+          <input id="boundary" aria-label="Boundary text" maxlength="48" placeholder="Boundary pill">
+          <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
+        </div>
+        <label class="row"><svg><use href="#press"/></svg>CDP press rings<input type="checkbox" role="switch" id="rings"></label>
+      </section>
+      <section aria-label="Opening card">
+        <h2>Opening card</h2>
+        <div class="opening">
+          <button id="show" aria-label="View opening" title="Jump to opening"></button>
+          <input id="chapter" aria-label="Chapter title" placeholder="Chapter title" maxlength="60">
+          <label class="row">Duration <span class="seconds"><input id="length" aria-label="Opening duration in seconds" type="number" min="0.034" step="0.001">s</span></label>
+        </div>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

@@ -1,0 +1,111 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect as requireValue } from '@workspace/utils/expect';
+import { expect, it } from 'vitest';
+import { exportCut, ffmpegArgs, planFrames, type ExportHost } from '../src/exporter.ts';
+import { openProject } from '../src/project.ts';
+import { evaluateCutAt, fps, takeFor } from '../src/timeline.ts';
+
+it('selects exactly the preview frames across off-grid 4× edits and native punch-ins', async () => {
+  const { project: { cut, takes } } = await openProject(import.meta.dirname, 'video');
+  const clip = cut.clips[0];
+  requireValue(clip, 'Missing sample clip');
+
+  const take = takeFor(takes, clip.take);
+  take.provenance.media = 'capture.mp4';
+  clip.chapter = { title: 'Test', durationMs: 150 };
+  clip.compression = [{ startMs: 927, endMs: 2875, rate: 4 }];
+  clip.punches = [...clip.spotlights];
+
+  const { runs, count } = planFrames(cut, takes);
+  const frames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) =>
+    run.stride ? run.startFrame + i * run.stride : null));
+  expect(frames).toHaveLength(count);
+  expect(frames).toEqual(Array.from({ length: count }, (_, index) => {
+    const state = evaluateCutAt(cut, takes, index * 1000 / fps);
+    return state.chapter ? null : Math.floor(state.sourceMs * fps / 1000);
+  }));
+
+  const paths = new Map([[clip.take, '/two words/capture.mp4']]);
+  const args = ffmpegArgs(runs, takes, paths, '%d.png', 'out.mp4');
+  const graph = args[args.indexOf('-filter_complex') + 1];
+  expect(args).toContain('/two words/capture.mp4');
+  expect(graph).toMatch(/select='not\(mod\(n,4\)\)'/);
+  expect(graph).toMatch(/crop=\d+:\d+:\d+:\d+:exact=1,scale=/);
+  expect(graph).toMatch(/concat=.*overlay=0:0.*scale=1280:720/);
+  expect(graph).not.toMatch(/drawtext|zoompan/);
+});
+
+it('handles CFR video durations rounded up or down to integer ms without dropping or overrunning the final frame', async () => {
+  for (const durationMs of [333, 334]) {
+    const { project: { cut, takes } } = await openProject(import.meta.dirname, `rounded-${durationMs}`);
+    const clip = cut.clips[0];
+    requireValue(clip, 'Missing sample clip');
+
+    const take = takeFor(takes, clip.take);
+    take.provenance.media = 'capture.mp4';
+    // 10 frames at 30 fps is 333.333... ms (rounded down to 333 ms or up to 334 ms).
+    take.provenance.durationMs = durationMs;
+    take.events = [];
+    clip.compression = [];
+    clip.spotlights = [];
+    clip.punches = [];
+    clip.captions = [];
+
+    const { runs, count } = planFrames(cut, takes);
+    const sourceFrames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) =>
+      run.stride ? run.startFrame + i * run.stride : null)).filter((n): n is number => n !== null);
+    expect(sourceFrames).toHaveLength(count);
+    expect(Math.max(...sourceFrames)).toBe(9);
+  }
+});
+
+it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder failure', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-export-'));
+  const { project: { cut, takes } } = await openProject(root, 'example');
+  const take = takeFor(takes, 'studio@example');
+  take.provenance.durationMs = 100;
+  take.events = [];
+
+  const clip = cut.clips[0];
+  requireValue(clip, 'Missing sample clip');
+
+  clip.compression = [];
+  clip.spotlights = [];
+  clip.captions = [{ startMs: 20, endMs: 90, text: 'Tiny take' }];
+
+  const steps: number[] = [];
+  const host: ExportHost = {
+    async prepareSource() {
+      return 'still.png';
+    },
+    async seek(ms) {
+      steps.push(ms);
+      return Buffer.from('frame');
+    },
+    async ffmpeg(args) {
+      const pattern = args.find(arg => arg.endsWith('%d.png'));
+      requireValue(pattern, 'Missing overlay input');
+      expect(await readFile(pattern.replace('%d', '2'), 'utf8')).toBe('frame');
+
+      const output = args.at(-1);
+      requireValue(output, 'Missing movie output');
+      await writeFile(output, 'encoded');
+    },
+  };
+
+  try {
+    const output = join(root, 'result.mp4');
+    await exportCut(host, cut, takes, output);
+    expect(steps).toEqual([0, 1000 / 30, 2000 / 30]);
+    expect(await readFile(join(root, 'result.vtt'), 'utf8')).toContain('00:00:00.020 --> 00:00:00.090\nTiny take');
+
+    host.ffmpeg = async () => { throw new Error('Encoding failed'); };
+    await expect(exportCut(host, cut, takes, output)).rejects.toThrow('Encoding failed');
+    expect(await readFile(output, 'utf8')).toBe('encoded');
+    expect((await readdir(root)).sort()).toEqual(['result.mp4', 'result.vtt']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,8 @@
+{"schemaVersion":1,"tMs":400,"event":"prompt-submitted"}
+{"schemaVersion":1,"tMs":900,"event":"latency-start","meta":{"kind":"model"}}
+{"schemaVersion":1,"tMs":2900,"event":"latency-end"}
+{"schemaVersion":1,"tMs":3000,"event":"approval-visible"}
+{"schemaVersion":1,"tMs":4200,"event":"cdp-click","meta":{"x":0.785,"y":0.606}}
+{"schemaVersion":1,"tMs":4200,"event":"approved"}
+{"schemaVersion":1,"tMs":4600,"event":"verification-started"}
+{"schemaVersion":1,"tMs":5900,"event":"verified"}

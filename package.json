@@ -1,0 +1,20 @@
+{
+  "name": "@workspace/demo-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "node src/cli.ts studio",
+    "export": "node src/cli.ts export",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:render": "node --test test/render.smoke.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.0",
+    "@workspace/utils": "workspace:*",
+    "esbuild": "0.27.3",
+    "playwright-core": "1.66.0",
+    "zod": "4.6.7"
+  }
+}

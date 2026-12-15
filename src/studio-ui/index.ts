@@ -1,0 +1,806 @@
+import './browser-validation.ts';
+import { expect } from '@workspace/utils/expect';
+import { palettes, renderOverlay, typography } from '../overlay-svg.ts';
+import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect } from '../schema.ts';
+import {
+  boxAt,
+  canvas,
+  evaluateCutAt,
+  fps,
+  layout,
+  project,
+  sourceToOutput,
+  takeFor,
+  validateCut,
+} from '../timeline.ts';
+import {
+  anchors,
+  button,
+  drawTracks,
+  limits,
+  seconds,
+  selectedItem,
+  time,
+  trackNames,
+  type Edge,
+  type Selection,
+} from './tracks.ts';
+
+function element<T extends HTMLElement = HTMLElement>(id: string) {
+  const node = document.getElementById(id);
+  expect(node, `Missing control: ${id}`);
+
+  return node as T;
+}
+
+const input = (id: string) => element<HTMLInputElement>(id);
+const status = element('status');
+const scrub = input('scrub');
+const rail = element('rail');
+const play = element('play');
+const viewport = element('viewport');
+const targets = element('targets');
+const font = document.createElement('style');
+font.textContent = typography;
+document.head.append(font);
+
+const response = await fetch('/api/project');
+const projectData = StudioProjectSchema.parse(await response.json());
+const { name, takes } = projectData;
+let cut = projectData.cut;
+validateCut(cut, takes);
+element('name').textContent = name;
+
+const builds = new Set(Object.values(takes).map(take => take.provenance.vsixSha256));
+if (builds.size > 1) element('builds').textContent = 'This cut includes multiple VSIX builds.';
+
+let timeline = layout(cut, takes);
+let frame = evaluateCutAt(cut, takes, 0);
+let media: HTMLImageElement | HTMLVideoElement;
+let tool: 'spotlights' | 'punches' | null = null;
+let selection: Selection | null = null;
+let edge: Edge = 'startMs';
+let playing = false;
+let animation = 0;
+const undo = element<HTMLButtonElement>('undo');
+const redo = element<HTMLButtonElement>('redo');
+const past: Snapshot[] = [];
+const future: Snapshot[] = [];
+let gesture: Snapshot | undefined;
+let cleanCut = JSON.stringify(cut);
+let cleanStatus = '';
+let updateBars: ReturnType<typeof drawTracks>;
+let displayedClip = -1;
+let displayedOpening = 0;
+let openingDuration = 1400;
+
+function entry() {
+  const current = timeline.clips[frame.clipIndex];
+  expect(current, 'Missing active clip');
+
+  return current;
+}
+
+function place(node: HTMLElement, rect: Rect, parent: Pick<Rect, 'width' | 'height'>) {
+  Object.assign(node.style, {
+    left: `${rect.x / parent.width * 100}%`,
+    top: `${rect.y / parent.height * 100}%`,
+    width: `${rect.width / parent.width * 100}%`,
+    height: `${rect.height / parent.height * 100}%`,
+  });
+}
+
+function renderMedia(crop: Rect) {
+  const { provenance } = takeFor(takes, frame.take);
+  if (!media || media.dataset.take !== frame.take) {
+    if (media instanceof HTMLVideoElement) media.pause();
+
+    media = provenance.media === 'capture.mp4' ? document.createElement('video') : new Image();
+    media.dataset.take = frame.take;
+    media.onerror = () => { status.textContent = 'Unable to decode capture'; };
+    media.src = `/media/${frame.take}`;
+    viewport.replaceChildren(media);
+  }
+
+  place(viewport, frame.viewport, canvas);
+  place(media, { x: -crop.x, y: -crop.y, width: provenance.width, height: provenance.height }, crop);
+
+  if (media instanceof HTMLVideoElement) {
+    media.muted = true;
+    const running = playing && !frame.chapter;
+    const seconds = frame.sourceMs / 1000;
+    if (!running || media.paused || Math.abs(media.currentTime - seconds) > 0.09) {
+      media.currentTime = seconds;
+    }
+
+    const speed = frame.accelerated ? 4 : 1;
+    if (media.playbackRate !== speed) media.playbackRate = speed;
+    if (running && media.paused) {
+      void media.play().catch(error => {
+        if (error.name !== 'AbortError') status.textContent = error.message;
+      });
+    } else if (!running) {
+      media.pause();
+    }
+  }
+}
+
+function clock(ms: number, total: number) {
+  return `${(ms / 1000).toFixed(2)} / ${time(total)}`;
+}
+
+function seek(t: number, refresh = false) {
+  const previous = frame;
+  frame = evaluateCutAt(cut, takes, t);
+  if (previous.clipIndex !== frame.clipIndex) {
+    selection = null;
+    tool = null;
+    openingDuration = 1400;
+    refresh = true;
+  }
+
+  const { offset, clip, take } = entry();
+  const opening = clip.chapter?.durationMs ?? 0;
+  const position = frame.chapter ? t - offset : opening + frame.sourceMs;
+  scrub.max = String(opening + take.provenance.durationMs);
+  scrub.value = String(position);
+  rail.style.setProperty('--position', `${position / Number(scrub.max) * 100}%`);
+  if (refresh) controls();
+
+  const aligned = anchors(take).find(pin => pin.tMs === frame.sourceMs);
+  const label = frame.chapter ? 'Opening card' : aligned?.event ?? (frame.accelerated ? '4×' : '');
+  element('time').textContent = clock(t, timeline.durationMs);
+  element('source').textContent = clock(frame.sourceMs, take.provenance.durationMs);
+  element('current-event').textContent = label;
+  const elapsed = time(frame.chapter ? position : frame.sourceMs);
+  scrub.setAttribute('aria-valuetext', label ? `${label} · ${elapsed}` : elapsed);
+  markPins();
+
+  element<HTMLButtonElement>('add').disabled = frame.sourceMs >= take.provenance.durationMs;
+  renderStage();
+}
+
+function renderStage() {
+  // Pick regions on the full capture, even inside a punch or a dimmed spotlight.
+  const { width, height } = entry().take.provenance;
+  const view = tool ? {
+    ...frame, crop: { x: 0, y: 0, width, height }, spotlight: null, ring: null,
+  } : frame;
+
+  element('overlay').innerHTML = renderOverlay(view);
+  renderMedia(view.crop);
+  renderTargets(view);
+}
+
+function pause() {
+  cancelAnimationFrame(animation);
+  playing = false;
+  play.setAttribute('aria-label', 'Play');
+  if (media instanceof HTMLVideoElement) media.pause();
+}
+
+function jump(t: number) {
+  pause();
+  seek(t);
+}
+
+function previewTime(ms: number) {
+  // An exact cut boundary belongs to the next card, not the take being trimmed.
+  const last = entry().take.provenance.durationMs;
+  return ms === last && frame.clipIndex < cut.clips.length - 1 ? ms - 1 : ms;
+}
+
+function go(ms: number) {
+  const { offset, clip } = entry();
+  jump(offset + sourceToOutput(clip, previewTime(ms)));
+}
+
+function togglePlayback() {
+  if (playing) return jump(frame.outputMs);
+  if (frame.outputMs >= timeline.durationMs) seek(0);
+
+  setTool(null);
+  playing = true;
+  play.setAttribute('aria-label', 'Pause');
+  const start = performance.now() - frame.outputMs;
+  function tick(now: number) {
+    const t = Math.max(0, now - start);
+    if (t >= timeline.durationMs) return jump(timeline.durationMs);
+
+    seek(t);
+    animation = requestAnimationFrame(tick);
+  }
+
+  animation = requestAnimationFrame(tick);
+}
+
+play.onclick = togglePlayback;
+
+function scrubTo(position: number, snap = 0) {
+  const { clip, take, offset } = entry();
+  const ms = position - (clip.chapter?.durationMs ?? 0);
+  if (ms < 0) return jump(offset + position);
+
+  const nearest = anchors(take).reduce((best, pin) =>
+    Math.abs(ms - pin.tMs) < Math.abs(ms - best) ? pin.tMs : best, Infinity);
+  go(Math.abs(ms - nearest) <= snap ? nearest : ms);
+}
+
+scrub.oninput = () => scrubTo(scrub.valueAsNumber);
+rail.onpointerdown = event => {
+  if (!event.isPrimary || event.button !== 0 || gesture) return;
+  if (event.target instanceof Element && event.target.closest('button')) return;
+
+  event.preventDefault();
+  rail.focus({ preventScroll: true });
+  rail.setPointerCapture(event.pointerId);
+  const { left, width } = rail.getBoundingClientRect();
+  const total = Number(scrub.max);
+  function move(pointer: PointerEvent) {
+    if (pointer.pointerId !== event.pointerId) return;
+
+    const ratio = Math.max(0, Math.min(1, (pointer.clientX - left) / width));
+    scrubTo(Math.round(ratio * total), total * 6 / width);
+  }
+
+  move(event);
+  rail.onpointermove = move;
+  rail.onlostpointercapture = () => {
+    rail.onpointermove = null;
+    rail.onlostpointercapture = null;
+  };
+};
+
+// Published cuts are immutable. History holds just the manifest and editing context, never media.
+function snapshot() {
+  return { cut, selection, edge, outputMs: frame.outputMs };
+}
+
+type Snapshot = ReturnType<typeof snapshot>;
+
+function historyStatus() {
+  undo.disabled = !past.length || !!gesture;
+  redo.disabled = !future.length || !!gesture;
+  status.textContent = JSON.stringify(cut) === cleanCut ? cleanStatus : 'Unsaved';
+}
+
+function remember(before: Snapshot) {
+  if (JSON.stringify(before.cut) === JSON.stringify(cut)) return;
+
+  past.push(before);
+  if (past.length > 100) past.shift();
+  future.length = 0;
+}
+
+function publish(next: typeof cut) {
+  const before = snapshot();
+  cut = next;
+  if (!gesture) remember(before);
+  historyStatus();
+}
+
+function beginGesture() {
+  gesture = snapshot();
+}
+
+function endGesture() {
+  if (!gesture) return;
+
+  const before = gesture;
+  gesture = undefined;
+  if (cut === before.cut) return;
+
+  remember(before);
+  historyStatus();
+}
+
+function restore(from: Snapshot[], to: Snapshot[]) {
+  if (gesture) return;
+
+  const state = from.pop();
+  if (!state) return;
+
+  pause();
+  to.push(snapshot());
+  tool = null;
+  cut = state.cut;
+  timeline = layout(cut, takes);
+  selection = null;
+  seek(state.outputMs, true);
+  selection = state.selection;
+  edge = state.edge;
+  inspect();
+  historyStatus();
+}
+
+undo.onclick = () => restore(past, future);
+redo.onclick = () => restore(future, past);
+
+function edit(change: (clip: Clip) => void, next = selection, previewMs?: number) {
+  pause();
+  const draft = structuredClone(cut);
+  const clip = draft.clips[frame.clipIndex];
+  expect(clip, 'Missing edited clip');
+
+  try {
+    change(clip);
+    const parsed = CutManifestSchema.safeParse(draft);
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message);
+
+    validateCut(parsed.data, takes);
+    publish(parsed.data);
+    selection = next;
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Invalid edit';
+    controls();
+    return false;
+  }
+
+  timeline = layout(cut, takes);
+  const { offset } = entry();
+  const local = frame.chapter && previewMs === undefined ? 0 : sourceToOutput(clip, previewMs ?? frame.sourceMs);
+  seek(offset + local, true);
+  return true;
+}
+
+function interval(track: Interval[]) {
+  const startMs = Math.floor(frame.sourceMs);
+  const next = track.find(item => item.startMs > startMs);
+  const duration = takeFor(takes, frame.take).provenance.durationMs;
+
+  return { startMs, endMs: Math.min(startMs + 1800, next?.startMs ?? duration) };
+}
+
+function setTool(next: typeof tool) {
+  if (tool === next) return;
+
+  tool = next;
+  inspect();
+  if (tool && frame.chapter) return go(0);
+
+  renderStage();
+}
+
+function renderTargets(view: typeof frame) {
+  if (!tool) {
+    if (targets.childElementCount) targets.replaceChildren();
+    return;
+  }
+
+  const hint = element('hint');
+  const { take, clip } = entry();
+  const { bounds } = take;
+  const current = bounds.findLast(row => row.tMs <= frame.sourceMs);
+  hint.textContent = 'No tracked regions here · Scrub to a region or Esc to cancel';
+  if (frame.chapter || !current || frame.sourceMs >= take.provenance.durationMs) {
+    targets.replaceChildren();
+    return;
+  }
+
+  const track = tool;
+  const items = clip[track];
+  const index = items.filter(item => item.endMs <= frame.sourceMs).length;
+  const item = items[index];
+  const replacing = item && item.startMs <= frame.sourceMs;
+  const span = replacing ? item : interval(items);
+  const area = (r: Rect) => r.width * r.height;
+  const boxes = Object.entries(current.boxes).sort((a, b) => area(b[1]) - area(a[1]));
+
+  // An inspector field may commit on blur between pointerdown and click.
+  const buttons = Array.from(targets.querySelectorAll('button'));
+  let count = 0;
+  for (const [target] of boxes) {
+    const box = boxAt(bounds, target, frame.sourceMs);
+    if (!box || !boxAt(bounds, target, span.startMs)) continue;
+
+    const node = buttons[count++] ?? document.createElement('button');
+    node.onclick = () => {
+      const next = { track, index };
+      setTool(null);
+      const saved = edit(draft => {
+        draft[track].splice(index, replacing ? 1 : 0, { ...span, target });
+      }, next);
+      if (saved) revealSelection();
+    };
+    if (!node.parentElement) targets.append(node);
+
+    node.title = target;
+    node.setAttribute('aria-label', target);
+    const region = project(box, take, view);
+    place(node, region, canvas);
+    const topGap = (region.y - frame.viewport.y) / canvas.height * targets.clientHeight;
+    node.classList.toggle('top-region', topGap < 22);
+  }
+
+  for (const extra of buttons.slice(count)) extra.remove();
+  if (count) {
+    const action = replacing ? `Retarget ${trackNames[track]} · ${item.target}` : `Add ${trackNames[track]}`;
+    hint.textContent = `${action} · Click a region or Esc to cancel`;
+  }
+}
+
+function revealSelection(prop: Edge = 'startMs') {
+  edge = prop;
+  inspect();
+  if (!gesture) element('selection').scrollIntoView({ block: 'nearest' });
+}
+
+// Intervals are half-open: preview the last included millisecond, not the next bar.
+function edgePreview(prop: Edge, ms: number) {
+  return prop === 'endMs' ? ms - 1 : ms;
+}
+
+function select(next: Selection, prop: Edge = 'startMs') {
+  tool = null;
+  selection = next;
+  const item = selectedItem(entry().clip, next);
+  go(edgePreview(prop, item[prop]));
+  revealSelection(prop);
+}
+
+function trim(next: Selection, prop: Edge, ms: number) {
+  const item = selectedItem(entry().clip, next);
+  if (item[prop] === ms) return;
+
+  edge = prop;
+  edit(clip => {
+    selectedItem(clip, next)[prop] = ms;
+  }, next, edgePreview(prop, ms));
+}
+
+function accelerate(span: Interval) {
+  setTool(null);
+  const items = entry().clip.compression;
+  const index = items.filter(item => item.endMs <= span.startMs).length;
+  const next = { track: 'compression', index } as const;
+  const changed = edit(clip => {
+    clip.compression.splice(index, 0, { ...span, rate: 4 });
+  }, next);
+  if (changed) select(next);
+}
+
+function markPins() {
+  for (const pin of Array.from(rail.querySelectorAll<HTMLElement>('#events button'))) {
+    pin.setAttribute('aria-current', String(!frame.chapter && Number(pin.dataset.ms) === frame.sourceMs));
+  }
+}
+
+function draw() {
+  const { clip, take } = entry();
+  const opening = clip.chapter?.durationMs ?? 0;
+  updateBars = drawTracks(rail, opening, take, {
+    go, select, trim, accelerate, beginGesture, endGesture,
+    feedback: element('trim-feedback'),
+  });
+  updateBars(clip);
+  markPins();
+  highlight();
+}
+
+function highlight() {
+  for (const bar of Array.from(rail.querySelectorAll<HTMLElement>('.bar'))) {
+    const selected = !tool && selection && bar.parentElement?.dataset.track === selection.track &&
+      Number(bar.dataset.index) === selection.index;
+    bar.setAttribute('aria-pressed', String(!!selected));
+  }
+}
+
+function anchorControls() {
+  if (!selection) return;
+
+  const { clip, take } = entry();
+  const item = selectedItem(clip, selection);
+  const { min, max } = limits(clip, take, selection);
+  const group = element('anchors');
+  const label = edge === 'startMs' ? 'Snap start' : 'Snap end';
+  group.setAttribute('aria-label', label);
+  for (const chip of Array.from(group.querySelectorAll('button'))) {
+    const tMs = Number(chip.dataset.ms);
+    chip.title = `${label} to ${time(tMs)}`;
+    chip.disabled = edge === 'startMs' ? tMs < min || tMs >= item.endMs : tMs <= item.startMs || tMs > max;
+    chip.setAttribute('aria-pressed', String(tMs === item[edge]));
+  }
+}
+
+function inspect() {
+  if (tool) {
+    document.body.dataset.tool = tool;
+  } else {
+    delete document.body.dataset.tool;
+  }
+
+  for (const name of ['spotlights', 'punches']) {
+    element(name).setAttribute('aria-pressed', String(tool === name));
+  }
+
+  element('hint').hidden = !tool;
+  highlight();
+  const active = tool ? null : selection;
+  element('empty').hidden = !!active;
+  element('empty').textContent = tool
+    ? `${trackNames[tool]} — click a region on the stage.`
+    : 'Select a bar to edit it or drag its edges to trim.';
+  element('inspector').hidden = !active;
+  element('delete').hidden = !active;
+  element('item-name').textContent = active ? trackNames[active.track] : 'Inspector';
+  element('selection').dataset.track = active?.track ?? '';
+  if (!active) return;
+
+  const item = selectedItem(entry().clip, active);
+  input('caption').hidden = !('text' in item);
+  if ('text' in item) input('caption').value = item.text;
+
+  element('detail').textContent = 'target' in item ? `Region · ${item.target}` :
+    'rate' in item ? `${time((item.endMs - item.startMs) * 0.75)} saved` : '';
+  input('startMs').value = seconds(item.startMs);
+  input('endMs').value = seconds(item.endMs);
+  anchorControls();
+}
+
+function thumbnail() {
+  const title = input('chapter').value.trim();
+  const show = element<HTMLButtonElement>('show');
+  show.disabled = !title;
+  if (title) {
+    show.innerHTML = renderOverlay({ ...frame, chapter: title });
+  } else {
+    show.textContent = 'No opening';
+  }
+}
+
+const tints = Array.from(document.querySelectorAll<HTMLButtonElement>('#tint button'));
+const presets = Array.from(document.querySelectorAll<HTMLButtonElement>('#presets button'));
+
+function showInset() {
+  const value = Number((cut.inset * 100).toFixed(1));
+  input('inset').value = String(value);
+  element('percent').textContent = `${value}%`;
+  element('tint').style.setProperty('--fit', `${value}%`);
+  for (const preset of presets) {
+    preset.setAttribute('aria-pressed', String(Number(preset.value) === value));
+  }
+}
+
+const clipButtons = timeline.clips.map(({ clip, clipIndex }) =>
+  button(element('clips'), clip.take, () => {
+    const part = timeline.clips[clipIndex];
+    expect(part, 'Missing take');
+    jump(part.offset);
+  }));
+
+function navigation() {
+  for (const [index, chip] of clipButtons.entries()) {
+    chip.setAttribute('aria-pressed', String(index === frame.clipIndex));
+  }
+
+  const group = element('anchors');
+  group.replaceChildren();
+  for (const { event, tMs } of anchors(entry().take)) {
+    const chip = button(group, event, () => {
+      if (selection) trim(selection, edge, tMs);
+    });
+    chip.dataset.ms = String(tMs);
+  }
+}
+
+function controls() {
+  const { clip, take } = entry();
+  const preview = take.provenance.buildTarget === 'internal-preview';
+  const palette = palettes[clip.tint];
+  input('boundary').style.background = palette.chip;
+  input('boundary').style.color = palette.ink;
+  input('boundary').value = clip.boundary ?? '';
+  input('boundary').disabled = preview;
+  input('pill').checked = !!clip.boundary;
+  input('pill').disabled = preview;
+  input('rings').checked = clip.pressRings;
+  for (const tile of tints) {
+    tile.disabled = preview;
+    tile.setAttribute('aria-pressed', String(tile.value === clip.tint));
+  }
+
+  showInset();
+  input('chapter').value = clip.chapter?.title ?? '';
+  openingDuration = clip.chapter?.durationMs ?? openingDuration;
+  input('length').value = String(openingDuration / 1000);
+  thumbnail();
+
+  const opening = clip.chapter?.durationMs ?? 0;
+  if (displayedClip !== frame.clipIndex || displayedOpening !== opening) {
+    displayedClip = frame.clipIndex;
+    displayedOpening = opening;
+    navigation();
+    draw();
+  } else {
+    updateBars(clip);
+  }
+
+  inspect();
+}
+
+for (const key of ['spotlights', 'punches'] as const) {
+  element(key).onclick = () => {
+    pause();
+    setTool(tool === key ? null : key);
+  };
+}
+
+targets.onclick = event => {
+  if (event.target === targets) setTool(null);
+};
+
+function removeSelection() {
+  if (!selection || tool) return;
+
+  const { track, index } = selection;
+  edit(clip => {
+    clip[track].splice(index, 1);
+  }, null);
+}
+
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || gesture || rail.onpointermove) return;
+
+  const { key, target } = event;
+  if (key === 'Escape') {
+    if (event.repeat) return;
+    if (target instanceof HTMLInputElement) target.blur();
+
+    if (tool) {
+      setTool(null);
+    } else {
+      selection = null;
+      inspect();
+    }
+    return;
+  }
+
+  const field = target instanceof HTMLInputElement;
+  if (target instanceof HTMLTextAreaElement || (field && ['text', 'number'].includes(target.type))) return;
+
+  if (event.metaKey || event.ctrlKey) {
+    if (key.toLowerCase() !== 'z') return;
+
+    event.preventDefault();
+    if (event.shiftKey) {
+      restore(future, past);
+    } else {
+      restore(past, future);
+    }
+
+    return;
+  }
+
+  if (field && target !== scrub) return;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    event.preventDefault();
+    // Keep frame steps and 4× quarter-millisecond boundaries exact across repeated presses.
+    const ticksPerMs = fps * 4;
+    const delta = (key === 'ArrowLeft' ? -1 : 1) * 1000 / fps;
+    const next = Math.round((frame.outputMs + delta) * ticksPerMs) / ticksPerMs;
+    jump(Math.max(0, Math.min(timeline.durationMs, next)));
+  } else if (key === ' ' && !field) {
+    event.preventDefault();
+    if (!event.repeat) togglePlayback();
+  } else if ((key === 'Backspace' || key === 'Delete') && selection && !tool) {
+    event.preventDefault();
+    removeSelection();
+  }
+});
+
+element('add').onclick = () => {
+  setTool(null);
+  const items = entry().clip.captions;
+  const index = items.filter(item => item.endMs <= frame.sourceMs).length;
+  const next = { track: 'captions', index } as const;
+  const item = items[index];
+  if (!item || item.startMs > frame.sourceMs) {
+    const added = edit(clip => {
+      clip.captions.splice(index, 0, { ...interval(items), text: 'New caption' });
+    }, next);
+    if (!added) return;
+  }
+
+  select(next);
+  input('caption').focus();
+  input('caption').select();
+};
+
+input('caption').onchange = () => edit(clip => {
+  if (!selection) return;
+
+  const item = selectedItem(clip, selection);
+  if ('text' in item) item.text = input('caption').value;
+});
+
+element('delete').onclick = removeSelection;
+
+for (const prop of ['startMs', 'endMs'] as const) {
+  input(prop).onfocus = () => {
+    edge = prop;
+    anchorControls();
+  };
+  input(prop).onchange = () => {
+    if (selection) trim(selection, prop, Math.round(input(prop).valueAsNumber * 1000));
+  };
+}
+
+function setInset(value: number) {
+  publish({ ...cut, inset: value / 100 });
+  showInset();
+  seek(frame.outputMs);
+  thumbnail();
+}
+
+const inset = input('inset');
+inset.oninput = () => {
+  if (!gesture) beginGesture();
+  setInset(inset.valueAsNumber);
+};
+inset.onchange = endGesture;
+// A range dragged back to its original value releases capture without firing change.
+inset.onlostpointercapture = endGesture;
+for (const preset of presets) {
+  preset.onclick = () => setInset(Number(preset.value));
+}
+
+for (const tile of tints) {
+  const tint = tile.value as Clip['tint'];
+  tile.style.setProperty('--paper', palettes[tint].paper);
+  tile.style.setProperty('--chip', palettes[tint].chip);
+  tile.style.setProperty('--ink', palettes[tint].ink);
+  tile.onclick = () => edit(clip => {
+    clip.tint = tint;
+  });
+}
+
+input('rings').onchange = () => edit(clip => {
+  clip.pressRings = input('rings').checked;
+});
+input('pill').onchange = () => edit(clip => {
+  clip.boundary = input('pill').checked ? input('boundary').value || 'Marketplace' : null;
+});
+input('boundary').onchange = () => edit(clip => {
+  clip.boundary = input('boundary').value || null;
+});
+
+input('chapter').oninput = thumbnail;
+input('chapter').onchange = input('length').onchange = () => {
+  const title = input('chapter').value;
+  const durationMs = Math.round(input('length').valueAsNumber * 1000);
+  if (!title && !entry().clip.chapter) {
+    if (durationMs >= 34) openingDuration = durationMs;
+    input('length').value = String(openingDuration / 1000);
+    return;
+  }
+
+  edit(clip => {
+    clip.chapter = title ? { title, durationMs } : undefined;
+  });
+};
+element('show').onclick = () => jump(entry().offset);
+new ResizeObserver(draw).observe(rail);
+
+const save = element<HTMLButtonElement>('save');
+save.onclick = async () => {
+  const current = JSON.stringify(cut);
+  save.disabled = true;
+  try {
+    const response = await fetch('/api/cut', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: current,
+    });
+    if (!response.ok) throw new Error(await response.text());
+
+    cleanCut = current;
+    cleanStatus = 'Saved';
+    historyStatus();
+  } catch (error) {
+    status.textContent = String(error);
+  } finally {
+    save.disabled = false;
+  }
+};
+
+seek(0, true);
