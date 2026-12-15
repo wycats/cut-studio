@@ -935,7 +935,11 @@ input('chapter').onchange = input('length').onchange = () => {
     clip.chapter = title ? { title, durationMs } : undefined;
   });
 };
-element('show').onclick = () => jump(entry().offset);
+element('show').onclick = () => {
+  const { offset, clip } = entry();
+  const settle = clip.chapter ? Math.min(250, Math.floor(clip.chapter.durationMs / 2)) : 0;
+  jump(offset + settle);
+};
 new ResizeObserver(draw).observe(rail);
 
 const save = element<HTMLButtonElement>('save');

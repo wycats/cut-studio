@@ -440,7 +440,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     await opening.click();
     await page.locator('#overlay').getByText('Opening').waitFor();
     assert.equal(await opening.locator('[data-field=chapter]').getAttribute('opacity'), '1');
-    assert.equal(await page.locator('#overlay [data-field=chapter]').getAttribute('opacity'), '0');
+    assert.equal(await page.locator('#overlay [data-field=chapter]').getAttribute('opacity'), '1');
     await page.getByRole('button', { name: 'Save cut' }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     await page.keyboard.press('Control+z');
