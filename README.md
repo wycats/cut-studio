@@ -21,8 +21,14 @@ Select a bar to inspect it, drag either edge to preview the trim, or focus
 with millisecond precision. **Caption** focuses the new or existing caption
 at the playhead. Click or drag on the ruler or an empty lane to scrub.
 
+Under **Opening card**, enter a chapter title and optionally a short subtitle
+(up to 120 characters). A single chapter gets a centered title. With two or
+more chapters, each opening shows the outline in clip order, checks off
+completed chapters and highlights the current one with its subtitle. Clear the
+**Subtitle** field to remove it.
+
 With playback paused and the targeting tools off, click a caption, opening
-card title or boundary pill on the stage to edit it. Click the empty bottom
+card title, subtitle or boundary pill on the stage to edit it. Click the empty bottom
 gutter to add a caption at the playhead. The Inspector and timeline follow the
 edit. Press Enter or click away to commit one undoable change, or Esc to
 cancel. Leaving the text blank cancels the edit. Internal preview disclosure

@@ -166,7 +166,6 @@ body:not([data-tool]) #targets { pointer-events: none; }
 }
 #add-on-stage:is(:hover, :focus-visible) { opacity: .7; }
 #stage-text {
-  transform: translate(-50%, -50%);
   field-sizing: content;
   min-width: 1em;
   border-radius: .2em;
@@ -510,12 +509,20 @@ aside .row svg { flex: none; }
 [role=switch]:disabled { opacity: .55; }
 .boundary svg, label svg { color: var(--muted); }
 .opening { display: grid; grid-template-columns: 116px 1fr; gap: 7px 12px; }
-#show { grid-row: span 2; overflow: hidden; border: 1px solid #414141; }
+#show {
+  grid-row: span 2;
+  align-self: center;
+  aspect-ratio: 16/9;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #414141;
+}
+#subtitle:disabled { opacity: .55; }
 #show svg { pointer-events: none; }
 #show:disabled { border-style: dashed; color: var(--muted); font-size: 12px; }
 #show:disabled ~ label:not(:focus-within) { opacity: .55; }
 #show:not(:disabled):hover { border-color: #ededed; }
-.opening label { font-size: 12px; justify-content: space-between; color: var(--muted); }
+.opening label { grid-column: 1 / -1; font-size: 12px; justify-content: space-between; color: var(--muted); }
 .seconds { padding: 6px 9px; color: var(--muted); gap: 2px; }
 .seconds input { width: 100%; color: #ededed; appearance: textfield; }
 .seconds input::-webkit-inner-spin-button { appearance: none; }

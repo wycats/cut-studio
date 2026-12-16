@@ -99,6 +99,61 @@ describe('deterministic timeline', () => {
     expect(() => at(-1)).toThrow(RangeError);
   });
 
+  it('counts chapters rather than takes and keeps a lone opening centered', async () => {
+    const { cut, takes, clip, at } = await fixture();
+    const chapter = { title: 'Review', durationMs: 600 };
+    const offset = layout(cut, takes).durationMs;
+    cut.clips.push({ ...clip, chapter });
+
+    expect(at(offset)).toMatchObject({ chapter: 'Review', chapterSubtitle: null, toc: null });
+    expect(renderOverlay(at(offset + 200))).toContain('x="640" y="360"');
+    expect(renderOverlay(at(offset + 200))).not.toContain('data-field="subtitle"');
+
+    const subtitle = 'Check <changes> & approve.';
+    cut.clips[1] = { ...clip, chapter: { ...chapter, subtitle } };
+    expect(at(offset + 200)).toMatchObject({ chapterSubtitle: subtitle, toc: null });
+    expect(renderOverlay(at(offset + 200))).toContain('Check &lt;changes&gt; &amp; approve.');
+    expect(at(offset + 600)).toMatchObject({ chapter: null, chapterSubtitle: null, toc: null });
+  });
+
+  it('marks progress by clip position even with repeated titles and an unchaptered intro', async () => {
+    const { cut, takes, clip, at } = await fixture();
+    const chapter = { title: 'Setup', durationMs: 600 };
+    cut.clips.push(
+      { ...clip, chapter },
+      { ...clip, chapter: { ...chapter, subtitle: 'Choose the second project.' } },
+      { ...clip, chapter: { ...chapter, title: 'Deploy & verify' } },
+    );
+    const { clips } = layout(cut, takes);
+    const middle = clips[2];
+    requireValue(middle, 'Missing second chapter');
+
+    expect(at(0).toc).toBeNull();
+    const card = at(middle.offset + 100);
+    expect(card.toc).toEqual([
+      { title: 'Setup', state: 'done' },
+      { title: 'Setup', state: 'current' },
+      { title: 'Deploy & verify', state: 'upcoming' },
+    ]);
+    expect(card.chapterOpacity).toBeCloseTo(0.875);
+    expect(renderOverlay(card)).toContain('Deploy &amp; verify');
+    expect(at(middle.offset + 600)).toMatchObject({ toc: null, chapterSubtitle: null });
+    expect(at(middle.end)).toMatchObject({ chapter: 'Deploy & verify', chapterSubtitle: null });
+    expect(at(middle.end).toc?.map(item => item.state)).toEqual(['done', 'done', 'current']);
+  });
+
+  it('accepts one trimmed subtitle line of at most 120 characters', async () => {
+    const { clip, cut } = await fixture();
+    const chapter = { title: 'Intro', durationMs: 600, subtitle: ` ${'a'.repeat(120)} ` };
+    clip.chapter = chapter;
+    expect(CutManifestSchema.parse(cut).clips[0]?.chapter?.subtitle).toBe('a'.repeat(120));
+
+    for (const subtitle of ['  ', 'two\nlines', 'a'.repeat(121)]) {
+      chapter.subtitle = subtitle;
+      expect(CutManifestSchema.safeParse(cut).success).toBe(false);
+    }
+  });
+
   it('eases from full frame to a pinned crop and back on the even pixel grid', async () => {
     const { clip, at } = await fixture();
     clip.punches = [...clip.spotlights];

@@ -5,6 +5,7 @@ import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type 
 import {
   boxAt,
   canvas,
+  chapterOutline,
   evaluateCutAt,
   fps,
   layout,
@@ -86,8 +87,18 @@ let displayedClip = -1;
 let displayedOpening = 0;
 let openingDuration = 1400;
 
-const stageFields = { caption: 'Caption', chapter: 'Opening title', boundary: 'Boundary pill' };
+const stageFields = {
+  caption: 'Caption',
+  chapter: 'Opening title',
+  subtitle: 'Subtitle',
+  boundary: 'Boundary pill',
+};
+
 type StageField = keyof typeof stageFields;
+
+function frameField(field: StageField) {
+  return field === 'subtitle' ? 'chapterSubtitle' : field;
+}
 
 interface TextDraft {
   field: StageField;
@@ -199,7 +210,9 @@ function renderStage() {
 
 function renderText(view: typeof frame) {
   // Keep the label's geometry (including the pill background) while its input is empty.
-  if (textDraft) view = { ...view, [textDraft.field]: editor.value || ' ' };
+  if (textDraft) {
+    view = { ...view, [frameField(textDraft.field)]: editor.value || ' ' };
+  }
 
   const labels = overlayLayout(view);
   overlay.innerHTML = renderOverlay(view, labels);
@@ -220,7 +233,10 @@ function renderText(view: typeof frame) {
 
     if (textDraft?.field === field) {
       group.classList.add('editing');
-      const { x, y, size, width } = labels[field];
+      const { x, y, size, width, anchor, weight } = labels[field];
+      editor.style.fontWeight = String(weight);
+      editor.style.textAlign = anchor === 'start' ? 'left' : 'center';
+      editor.style.transform = anchor === 'start' ? 'translateY(-50%)' : 'translate(-50%, -50%)';
       editor.style.left = `${x / canvas.width * 100}%`;
       editor.style.top = `${y / canvas.height * 100}%`;
       editor.style.fontSize = `${size / canvas.width * 100}cqw`;
@@ -413,11 +429,17 @@ function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
   return true;
 }
 
+function openingTime(clip: Clip) {
+  return clip.chapter ? Math.min(250, Math.floor(clip.chapter.durationMs / 2)) : 0;
+}
+
 function edit(change: (clip: Clip) => void, next = selection, previewMs?: number) {
   if (!applyEdit(change, next)) return false;
 
   const { offset, clip } = entry();
-  const local = frame.chapter && previewMs === undefined ? 0 : sourceToOutput(clip, previewMs ?? frame.sourceMs);
+  const local = frame.chapter && previewMs === undefined
+    ? openingTime(clip)
+    : sourceToOutput(clip, previewMs ?? frame.sourceMs);
   seek(offset + local, true);
   return true;
 }
@@ -621,8 +643,16 @@ function thumbnail() {
   const title = input('chapter').value.trim();
   const show = element<HTMLButtonElement>('show');
   show.disabled = !title;
+  input('subtitle').disabled = !title;
   if (title) {
-    show.innerHTML = renderOverlay({ ...frame, boundary: entry().clip.boundary, chapter: title, chapterOpacity: 1 });
+    show.innerHTML = renderOverlay({
+      ...frame,
+      boundary: entry().clip.boundary,
+      chapter: title,
+      chapterSubtitle: input('subtitle').value.trim() || null,
+      toc: chapterOutline(cut, frame.clipIndex, title),
+      chapterOpacity: 1,
+    });
   } else {
     show.textContent = 'No opening';
   }
@@ -770,6 +800,7 @@ function controls() {
 
   showInset();
   input('chapter').value = clip.chapter?.title ?? '';
+  input('subtitle').value = clip.chapter?.subtitle ?? '';
   openingDuration = clip.chapter?.durationMs ?? openingDuration;
   input('length').value = String(openingDuration / 1000);
   thumbnail();
@@ -888,7 +919,7 @@ function startText(field: StageField) {
     revealSelection();
   }
 
-  editor.value = frame[field] ?? '';
+  editor.value = frame[frameField(field)] ?? '';
   editor.maxLength = input(field).maxLength;
   editor.setAttribute('aria-label', `${stageFields[field]} on stage`);
   editor.hidden = false;
@@ -927,8 +958,8 @@ editor.oninput = () => {
     expect(caption, 'Missing stage caption');
     caption.text = editor.value;
     updateBars(clip);
-  } else if (field === 'chapter' && clip.chapter) {
-    clip.chapter.title = editor.value;
+  } else if ((field === 'chapter' || field === 'subtitle') && clip.chapter) {
+    clip.chapter[field === 'chapter' ? 'title' : 'subtitle'] = editor.value;
     thumbnail();
   } else if (field === 'boundary') {
     clip.boundary = editor.value;
@@ -1018,9 +1049,10 @@ input('boundary').onchange = () => edit(clip => {
   clip.boundary = input('boundary').value || null;
 });
 
-input('chapter').oninput = thumbnail;
-input('chapter').onchange = input('length').onchange = () => {
+input('chapter').oninput = input('subtitle').oninput = thumbnail;
+input('chapter').onchange = input('subtitle').onchange = input('length').onchange = () => {
   const title = input('chapter').value;
+  const subtitle = input('subtitle').value.trim() || undefined;
   const durationMs = Math.round(input('length').valueAsNumber * 1000);
   if (!title && !entry().clip.chapter) {
     if (durationMs >= 34) openingDuration = durationMs;
@@ -1029,13 +1061,12 @@ input('chapter').onchange = input('length').onchange = () => {
   }
 
   edit(clip => {
-    clip.chapter = title ? { title, durationMs } : undefined;
+    clip.chapter = title ? { title, subtitle, durationMs } : undefined;
   });
 };
 element('show').onclick = () => {
   const { offset, clip } = entry();
-  const settle = clip.chapter ? Math.min(250, Math.floor(clip.chapter.durationMs / 2)) : 0;
-  jump(offset + settle);
+  jump(offset + openingTime(clip));
 };
 new ResizeObserver(draw).observe(rail);
 

@@ -14,6 +14,11 @@ import {
 export const canvas = { width: 1280, height: 720 };
 export const fps = 30;
 
+interface ChapterItem {
+  readonly title: string;
+  readonly state: 'done' | 'current' | 'upcoming';
+}
+
 export interface TimelineFrameState {
   clipIndex: number;
   take: string;
@@ -24,6 +29,8 @@ export interface TimelineFrameState {
   tint: Clip['tint'];
   boundary: string | null;
   chapter: string | null;
+  chapterSubtitle: string | null;
+  toc: readonly ChapterItem[] | null;
   chapterOpacity: number;
   caption: string | null;
   captionOpacity: number;
@@ -122,6 +129,19 @@ export function sourceToOutput(clip: Clip, sourceMs: number) {
   }
 
   return output + (sourceMs - previous);
+}
+
+export function chapterOutline(cut: CutManifest, current: number, title: string) {
+  const items: ChapterItem[] = [];
+  for (const [index, clip] of cut.clips.entries()) {
+    if (index === current) {
+      items.push({ title, state: 'current' });
+    } else if (clip.chapter) {
+      items.push({ title: clip.chapter.title, state: index < current ? 'done' : 'upcoming' });
+    }
+  }
+
+  return items.length >= 2 ? items : null;
 }
 
 function outputToSource(clip: Clip, localMs: number) {
@@ -338,6 +358,8 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
     inset: cut.inset,
     tint: clip.tint,
     boundary: clip.boundary,
+    chapterSubtitle: chapter ? clip.chapter?.subtitle ?? null : null,
+    toc: chapter ? chapterOutline(cut, clipIndex, chapter) : null,
     chapterOpacity: chapter && clip.chapter ? envelope(localMs, clip.chapter.durationMs, 200, 180) : 0,
     caption: caption?.text ?? null,
     captionOpacity,

@@ -37,11 +37,86 @@ function rect({ x, y, width, height }: Rect) {
 function label(text: string, x: number, y: number, size: number, width: number) {
   const fit = Math.min(size, width / Math.max(1, Array.from(text).length));
 
-  return { text, x, y, size: fit, width };
+  return { text, x, y, size: fit, width, anchor: 'middle', weight: 550 };
 }
 
-function textElement({ text, x, y, size }: ReturnType<typeof label>) {
-  return `<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${escape(text)}</text>`;
+type Label = ReturnType<typeof label>;
+
+function textElement({ text, x, y, size, anchor, weight }: Label, continuation = '') {
+  const second = continuation ? `<tspan x="${x}" dy="1.3em">${escape(continuation)}</tspan>` : '';
+
+  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" dominant-baseline="central">${escape(text)}${second}</text>`;
+}
+
+// Budget advances in em so Node and the browser lay out the same lines without a DOM measurement.
+function lineWidth(text: string) {
+  function advance(char: string) {
+    if (/[ il.,:!|']/.test(char)) return 0.32;
+    if (/[mwMW]/.test(char)) return 1.1;
+    if (/[a-z]/.test(char)) return 0.65;
+    if (/[A-Z0-9]/.test(char)) return 0.82;
+
+    return 1.1;
+  }
+
+  let width = 0;
+  for (const char of text) width += advance(char);
+
+  return Math.max(1, width);
+}
+
+function subtitleLines(text: string, width: number) {
+  if (lineWidth(text) * 24 <= width) return { first: text, second: '' };
+
+  const middle = Math.floor(text.length / 2);
+  const before = text.lastIndexOf(' ', middle);
+  const after = text.indexOf(' ', middle);
+  const split = after < 0 || (before >= 0 && middle - before < after - middle) ? before : after;
+
+  if (split >= 0) return { first: text.slice(0, split + 1), second: text.slice(split + 1) };
+
+  const graphemes = new Intl.Segmenter().segment(text);
+  const index = graphemes.containing(middle)?.index || text.length;
+
+  return { first: text.slice(0, index), second: text.slice(index) };
+}
+
+function openingLayout({ chapter, chapterSubtitle, toc }: TimelineFrameState) {
+  const width = toc ? 920 : 1080;
+  const { first, second } = subtitleLines(chapterSubtitle ?? '', width);
+  const extra = second ? 76 : first ? 44 : 0;
+  const pitch = 96;
+  const height = (toc?.length ?? 0) * pitch + extra;
+  const scale = toc ? Math.min(1, 560 / height) : 1;
+  const rows = toc?.map(({ title, state }, index) => {
+    const current = state === 'current';
+    const text = current ? chapter ?? title : title;
+    const offset = (index + 0.5) * pitch - height / 2 + (state === 'upcoming' ? extra : 0);
+    const titleLabel = {
+      text,
+      x: 232,
+      y: 368 + offset * scale,
+      size: Math.min((current ? 46 : 38) * scale, width / lineWidth(text)),
+      width,
+      anchor: 'start',
+      weight: current ? 630 : 450,
+    };
+
+    return { state, title: titleLabel };
+  });
+
+  const title = rows?.find(row => row.state === 'current')?.title ?? label(chapter ?? '', 640, 360, 54, 1140);
+  const subtitle = {
+    text: first,
+    x: title.x,
+    y: title.y + (toc ? 49 * scale : 60),
+    size: Math.min(24 * scale, width / Math.max(lineWidth(first), lineWidth(second))),
+    width,
+    anchor: title.anchor,
+    weight: 430,
+  };
+
+  return { chapter: title, subtitle, second, rows, scale };
 }
 
 export function overlayLayout(frame: TimelineFrameState) {
@@ -54,9 +129,53 @@ export function overlayLayout(frame: TimelineFrameState) {
   return {
     gutter, size, width,
     boundary: label(boundary, 24 + width / 2, mid, size, width - size),
-    chapter: label(frame.chapter ?? '', 640, 360, 54, 1140),
+    ...openingLayout(frame),
     caption: label(frame.caption ?? '', 640, 720 - mid + frame.captionOffsetY, size * 1.1, 1190),
   };
+}
+
+function openingCard(frame: TimelineFrameState, labels: ReturnType<typeof overlayLayout>) {
+  const { accent } = palettes[frame.tint];
+  const { rows, scale, chapter, subtitle, second } = labels;
+  const detail = frame.chapterSubtitle
+    ? `<g data-field="subtitle" fill-opacity=".74" opacity="${frame.chapterOpacity}">${textElement(subtitle, second)}</g>`
+    : '';
+
+  if (!rows) {
+    return `<g data-field="chapter" opacity="${frame.chapterOpacity}">` +
+      `<rect x="600" y="291" width="80" height="4" fill="${accent}"/>` +
+      `${textElement(chapter)}</g>${detail}`;
+  }
+
+  const parts: string[] = [];
+  for (const [index, { state, title }] of rows.entries()) {
+    const current = state === 'current';
+    parts.push(
+      `<g data-state="${state}">`,
+      `<g transform="translate(182 ${title.y}) scale(${scale})" opacity="${frame.chapterOpacity}">`,
+    );
+    if (current) {
+      parts.push(`<rect x="-46" y="-17" width="4" height="34" rx="2" fill="${accent}"/>`);
+    }
+
+    if (state === 'done') {
+      parts.push(`<path d="M-9 0l6 6L9 -7" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>`);
+    } else {
+      const number = String(index + 1).padStart(2, '0');
+      const color = current ? `fill="${accent}"` : 'opacity=".48"';
+      parts.push(`<text ${color} text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="600" style="font-variant-numeric:tabular-nums">${number}</text>`);
+    }
+
+    const style = current ? 'data-field="chapter"' : `fill-opacity="${state === 'done' ? 0.48 : 0.58}"`;
+    parts.push(
+      '</g>',
+      `<g ${style} opacity="${frame.chapterOpacity}">${textElement(title)}</g>`,
+      current ? detail : '',
+      '</g>',
+    );
+  }
+
+  return parts.join('');
 }
 
 export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(frame)) {
@@ -80,12 +199,7 @@ export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(
   }
 
   if (chapter) {
-    parts.push(
-      `<g data-field="chapter" opacity="${frame.chapterOpacity}">`,
-      `<rect x="600" y="291" width="80" height="4" fill="${accent}"/>`,
-      textElement(labels.chapter),
-      '</g>',
-    );
+    parts.push(openingCard(frame, labels));
   } else {
     if (frame.accelerated) {
       parts.push(`<g fill="${accent}">${textElement(label('4×', 1230, mid, size, 70))}</g>`);

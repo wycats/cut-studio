@@ -132,7 +132,11 @@ export const previewLabel = 'Internal preview · Not in Marketplace';
 
 export const ClipSchema = z.strictObject({
   take: PinSchema,
-  chapter: z.strictObject({ title: line(60), durationMs: duration.min(34) }).optional(),
+  chapter: z.strictObject({
+    title: line(60),
+    subtitle: line(120).optional(),
+    durationMs: duration.min(34),
+  }).optional(),
   boundary: line(48).nullable().default(null),
   tint: z.enum(['light', 'dark', 'preview']).default('dark'),
   spotlights: track(anchor),

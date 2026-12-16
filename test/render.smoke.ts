@@ -10,9 +10,9 @@ import { expect } from '@workspace/utils/expect';
 import { exportCut } from '../src/exporter.ts';
 import { openExportHost } from '../src/playwright-host.ts';
 import { openProject } from '../src/project.ts';
-import { previewLabel } from '../src/schema.ts';
+import { ClipSchema, previewLabel, type Rect } from '../src/schema.ts';
 import { startStudio } from '../src/studio-server.ts';
-import { takeFor } from '../src/timeline.ts';
+import { canvas, takeFor } from '../src/timeline.ts';
 
 async function inStudio(
   t: TestContext,
@@ -210,7 +210,12 @@ async function assertAligned(page: Page) {
     const { x, y } = anchor.matrixTransform(transform);
     const style = getComputedStyle(node);
 
-    return { x, y, size: parseFloat(style.fontSize) * transform.a, weight: style.fontWeight };
+    return {
+      x, y,
+      centered: style.textAnchor === 'middle',
+      size: parseFloat(style.fontSize) * transform.a,
+      weight: style.fontWeight,
+    };
   });
   const editor = page.locator('#stage-text');
   const box = await editor.boundingBox();
@@ -220,7 +225,8 @@ async function assertAligned(page: Page) {
     return { size: parseFloat(style.fontSize), weight: style.fontWeight };
   });
 
-  assert.ok(Math.abs(box.x + box.width / 2 - label.x) < 1);
+  const anchor = label.centered ? box.x + box.width / 2 : box.x;
+  assert.ok(Math.abs(anchor - label.x) < 1);
   assert.ok(Math.abs(box.y + box.height / 2 - label.y) < 1);
   assert.ok(Math.abs(font.size - label.size) < 0.1);
   assert.equal(font.weight, label.weight);
@@ -347,6 +353,96 @@ test('edit a fitted opening title and boundary directly on the card, then play',
     await page.locator('#undo').click();
     assert.equal(await page.getByLabel('Boundary text').inputValue(), 'Synthetic example');
   }, { pins: ['studio@example', 'studio@example'] });
+});
+
+test('edit the active outline on stage, reopen it and encode all three parts', async t => {
+  const original = 'Start with a shared project.';
+  const revised = 'Review the proposed changes together before approving the deployment and verifying it in production.';
+  const regions: Rect[] = [];
+  const root = await inStudio(t, async page => {
+    const title = page.getByLabel('Chapter title');
+    const subtitle = page.locator('#subtitle');
+    const editor = page.locator('#stage-text');
+    const show = page.locator('#show');
+    const stage = page.locator('#overlay');
+    const active = stage.locator('[data-field=chapter]');
+    const sentence = stage.locator('[data-field=subtitle]');
+
+    await title.fill('Connect');
+    await title.blur();
+    assert.equal(await stage.locator('[data-state]').count(), 0);
+    assert.equal(await show.locator('[data-state]').count(), 3);
+    await page.locator('#clips button').nth(1).click();
+    await subtitle.fill(original);
+    await show.click();
+    assert.equal(await stage.locator('[data-state=done]').textContent(), 'Connect');
+    assert.ok(await stage.locator('[data-state=upcoming]').getByText('studio@example').isVisible());
+
+    await active.click();
+    await editor.fill('Review');
+    await assertAligned(page);
+    await editor.press('Enter');
+    assert.equal(await title.inputValue(), 'Review');
+    await sentence.click();
+    await editor.fill('Discard this');
+    await editor.press('Escape');
+    assert.equal(await sentence.textContent(), original);
+    await sentence.click();
+    await page.keyboard.type(revised);
+    await assertAligned(page);
+    assert.equal(await show.locator('[data-field=subtitle]').textContent(), revised);
+    await editor.blur();
+    await page.locator('#undo').click();
+    assert.equal(await sentence.textContent(), original);
+    await page.locator('#redo').click();
+    assert.equal(await sentence.textContent(), revised);
+    assert.equal(await sentence.locator('tspan').count(), 1);
+    assert.equal(await stage.textContent(), await show.textContent());
+
+    await subtitle.fill('');
+    await subtitle.blur();
+    assert.equal(await sentence.count(), 0);
+    await page.locator('#undo').click();
+    await page.getByRole('button', { name: 'Save cut' }).click();
+    await page.getByText('Saved', { exact: true }).waitFor();
+
+    const titles = stage.locator('[data-state] text').filter({ hasText: /\D/ });
+    regions.push(...await titles.evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width, height } = (node as SVGTextElement).getBBox();
+      return { x, y, width, height };
+    })));
+    assert.equal(regions.length, 4);
+  }, { pins: Array(3).fill('studio@example') });
+
+  const store = await openProject(root, 'smoke');
+  const { cut, takes } = store.project;
+  assert.equal(cut.clips[1]?.chapter?.subtitle, revised);
+  takeFor(takes, 'studio@example').provenance.durationMs = 100;
+  cut.clips = cut.clips.map(({ take, chapter }) => ClipSchema.parse({
+    take, chapter: { ...chapter, durationMs: 200 },
+  }));
+
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'outline.mp4');
+    await exportCut(host, cut, takes, movie);
+    // Sample the settled middle card, checking the same text regions as the interactive SVG.
+    const { stdout } = await promisify(execFile)('ffmpeg', [
+      '-v', 'error', '-ss', '0.4', '-i', movie, '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
+    ], { encoding: 'buffer' });
+    for (const { x, y, width, height } of regions) {
+      assert.ok(x >= 0 && y >= 48 && x + width <= canvas.width && y + height <= canvas.height);
+
+      let ink = 0;
+      for (let row = Math.floor(y); row < y + height; row++) {
+        const start = row * canvas.width + Math.floor(x);
+        ink += stdout.subarray(start, start + width).filter(pixel => pixel > 80).length;
+      }
+      assert.ok(ink > 100, `Missing outline text near ${x}, ${y}`);
+    }
+  } finally {
+    await host.close();
+  }
 });
 
 test('the internal preview disclosure stays locked on stage', async t => {
