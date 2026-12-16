@@ -41,15 +41,17 @@ Esc to deselect, and Delete or Backspace to remove a selected bar. Undo with
 ⌘/Ctrl+Z and redo with ⌘/Ctrl+Shift+Z. Each drag counts as one edit. History
 holds up to 100 edits in this tab and resets on reload.
 
-The sequence above the transport shows each clip’s output duration, including
-its opening and any acceleration. Click a clip to jump to its start and show
-its detail lanes. Drag to the mint insertion line to reorder, or hover over a
-clip and click **×** to remove it. The last clip stays in the cut.
+Use **Media** beside the cut name to show or hide recorded takes, newest first.
+Move across a video to skim it. A check marks takes already in the cut; a purple
+dot marks internal previews. Drag a take to a seam in the sequence, or click **+**
+or double-click the take to append it. Studio jumps to the new clip. You can use
+one take more than once. Reopen **Media** to pick up new recordings.
 
-Open **Library** to browse recorded takes, newest first. Reopen it to pick up
-new recordings without restarting Studio. Click **+** to append a take and
-jump to its opening. **In cut** marks takes already used; you can add the same
-take again. Adding, reordering and removing clips all support undo and redo.
+The filmstrip below the transport shows each clip’s output duration, including
+its opening segment and any acceleration. Click a clip to jump to its start and
+show its detail lanes. Drag to the mint insertion line to reorder, or hover over
+a clip and click **×** to remove it. The last clip stays in the cut. Adding,
+reordering and removing clips all support undo and redo.
 
 The ruler follows the current take’s source time, with the opening card hatched
 at the left. Click the card thumbnail to jump to it. Dashed latency windows

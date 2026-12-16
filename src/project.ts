@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { initialClip } from './clips.ts';
+import { initialClip, sceneTitle } from './clips.ts';
 import {
   CutManifestSchema,
   NameSchema,
@@ -31,12 +31,18 @@ export class CutConflictError extends Error {
   }
 }
 
+interface TakeMedia {
+  path: string;
+  media: TakeSummary['media'];
+}
+
 export interface ProjectStore {
   project: StudioProject;
   revision: string;
   listTakes(): Promise<TakeSummary[]>;
   loadTake(pin: string): Promise<Take>;
   mediaPath(pin: string): string;
+  mediaFor(pin: string): Promise<TakeMedia>;
   reload(): Promise<{ project: StudioProject; revision: string }>;
   save(input: unknown, expectedRevision?: string): Promise<{ cut: CutManifest; revision: string }>;
 }
@@ -103,12 +109,12 @@ async function listTakes(root: string, sample: boolean) {
     try {
       const path = await file(source, ...parts, scene, id, 'provenance.json');
       const provenance = TakeProvenanceSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-      const { durationMs, buildTarget } = provenance;
+      const { durationMs, buildTarget, media } = provenance;
       const recordedAt = (await stat(path)).mtime.toISOString();
 
-      results.push({ pin: `${scene}@${id}`, scene, durationMs, buildTarget, recordedAt });
+      results.push({ pin: `${scene}@${id}`, scene, durationMs, buildTarget, media, recordedAt });
     } catch {
-      // A recording can be incomplete or malformed. Validate the full take only on Add.
+      // Skip incomplete recordings. Validate the full take when previewing or adding it.
     }
   }
 
@@ -144,18 +150,25 @@ export async function openProject(root: string, name: string, pins: string[] = [
 
   const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
   const takes: Record<string, Take> = {};
-  const media = new Map<string, string>();
+  const media = new Map<string, TakeMedia>();
+
+  async function readTake(pin: string) {
+    const source = pin === 'studio@example' ? sampleRoot : root;
+    const { take, path } = await loadTake(source, pin);
+    const capture = { path, media: take.provenance.media };
+    media.set(pin, capture);
+
+    return { take, capture };
+  }
 
   async function ensureTake(pin: string) {
     const cached = takes[pin];
     if (Object.hasOwn(takes, pin) && cached) return cached;
 
-    const source = pin === 'studio@example' ? sampleRoot : root;
-    const loaded = await loadTake(source, pin);
-    takes[pin] = loaded.take;
-    media.set(pin, loaded.path);
+    const { take } = await readTake(pin);
+    takes[pin] = take;
 
-    return loaded.take;
+    return take;
   }
 
   async function ensureTakes(pins: string[]) {
@@ -166,7 +179,7 @@ export async function openProject(root: string, name: string, pins: string[] = [
   const cut = saved ?? CutManifestSchema.parse({
     schemaVersion: 1,
     clips: selected.map((pin, index) =>
-      initialClip(pin, takeFor(takes, pin), index ? pin.slice(0, 60) : undefined)),
+      initialClip(pin, takeFor(takes, pin), index ? sceneTitle(pin) : undefined)),
   });
   validateCut(cut, takes);
 
@@ -192,10 +205,14 @@ export async function openProject(root: string, name: string, pins: string[] = [
     listTakes: () => listTakes(root, selected.includes('studio@example')),
     loadTake: ensureTake,
     mediaPath(pin) {
-      const path = media.get(pin);
+      const path = media.get(pin)?.path;
       if (!path) throw new Error('Unknown media');
 
       return path;
+    },
+    async mediaFor(pin) {
+      // Browsing the bin must not add unused event and bounds logs to /api/project.
+      return media.get(pin) ?? (await readTake(pin)).capture;
     },
     reload: refreshFromDisk,
     async save(input, expectedRevision) {

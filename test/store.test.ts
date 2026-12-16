@@ -58,20 +58,23 @@ it('discovers new recordings by provenance time and loads media on demand', asyn
         pin: 'search@new',
         scene: 'search',
         durationMs: 7000,
+        media: 'capture.svg',
         buildTarget: 'marketplace',
         recordedAt: newer.toISOString(),
       },
       { pin: 'search@old' },
       { pin: 'studio@example' },
     ]);
-    expect((await get('/media/search@new')).status).toBe(404);
+
+    const media = await get('/media/search%40new');
+    expect(media.headers.get('content-type')).toBe('image/svg+xml');
+    expect(await media.text()).toBe(await readFile(join(sample, 'capture.svg'), 'utf8'));
+    expect(Object.keys(store.project.takes)).toEqual(['studio@example']);
+    expect((await get('/media/search@broken')).status).toBe(404);
     expect((await get('/api/takes/search@broken')).status).toBe(404);
 
     const loaded = await get('/api/takes/search%40new');
     expect(await loaded.json()).toEqual(store.project.takes['studio@example']);
-
-    const media = await get('/media/search@new');
-    expect(await media.text()).toBe(await readFile(join(sample, 'capture.svg'), 'utf8'));
 
     await store.save({ schemaVersion: 1, clips: [{ take: 'search@old' }] });
     expect((await get('/media/search@old')).status).toBe(200);

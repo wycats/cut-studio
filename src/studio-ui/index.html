@@ -19,12 +19,20 @@
   <header>
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h11L6 20H2zm20 0h-4l-7 16h11z"/></svg>
     <strong>Cut Studio</strong><span id="name"></span>
+    <button id="library" class="row" aria-expanded="false" aria-controls="library-panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M9 4v16M5.5 8h.5m-.5 4h.5"/></svg>
+      Media
+    </button>
     <output id="status" role="status"></output>
     <button id="undo" disabled aria-label="Undo" title="Undo (⌘/Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/></svg></button>
     <button id="redo" disabled aria-label="Redo" title="Redo (⌘/Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H9a6 6 0 0 0-6 6v2"/></svg></button>
     <button id="save">Save cut</button>
   </header>
   <main>
+    <section id="library-panel" aria-label="Media bin" hidden>
+      <h2>Recorded takes</h2>
+      <div id="takes"></div>
+    </section>
     <section class="workspace" aria-label="Cut preview and timeline">
       <div class="monitor">
         <div id="stage">
@@ -38,20 +46,6 @@
         </div>
       </div>
       <div class="timeline">
-        <div class="sequence">
-          <button id="library" class="row" aria-expanded="false" aria-controls="library-panel">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1"/><path d="M12 4v16m4-15 5 14"/></svg>
-            Library
-          </button>
-          <section id="library-panel" aria-label="Clip Library" hidden>
-            <div class="row">
-              <strong>Clip Library</strong>
-              <button id="close-library" aria-label="Close library">×</button>
-            </div>
-            <div id="takes"></div>
-          </section>
-          <nav id="clips" aria-label="Master sequence"></nav>
-        </div>
         <div class="transport row">
           <button id="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z"/><path d="M5 3h4v14H5zm7 0h4v14h-4z"/></svg></button>
           <span class="clock"><span id="time"></span> <small>output</small></span>
@@ -60,6 +54,10 @@
           <span id="current-event"></span>
           <span id="trim-feedback" role="status"></span>
           <span id="builds"></span>
+        </div>
+        <div class="sequence">
+          <span class="muted">Sequence</span>
+          <nav id="clips" aria-label="Master sequence"></nav>
         </div>
         <div id="tracks">
           <div class="labels" aria-hidden="true">

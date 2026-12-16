@@ -64,11 +64,14 @@ test('add a new preview recording from the library and reopen the saved sequence
     const provenance = JSON.parse(await readFile(metadata, 'utf8'));
     await writeFile(metadata, JSON.stringify({ ...provenance, buildTarget: 'internal-preview' }));
 
-    await page.getByRole('button', { name: 'Library', exact: true }).click();
-    const row = page.locator('.take').filter({ hasText: 'blob-connect' });
-    await row.getByText('Preview').waitFor();
-    assert.match(await row.innerText(), /abc12345 · 7\.0s/);
-    const badge = row.getByText('In cut');
+    const toggle = page.getByRole('button', { name: 'Media', exact: true });
+    await toggle.click();
+    const row = page.locator('.take').filter({ hasText: 'Blob Connect' });
+    await row.getByTitle('Internal preview').waitFor();
+    await row.locator('img').evaluate(image => (image as HTMLImageElement).decode());
+    assert.match(await row.innerText(), /7\.0s/);
+    assert.doesNotMatch(await row.innerText(), /abc12345/);
+    const badge = row.getByTitle('In cut');
     assert.equal(await badge.isVisible(), false);
 
     await row.getByRole('button', { name: /^Add / }).click();
@@ -93,7 +96,9 @@ test('add a new preview recording from the library and reopen the saved sequence
     await page.keyboard.press('Control+Shift+z');
     assert.ok(await badge.isVisible());
 
-    await page.keyboard.press('Escape');
+    await blocks.first().click();
+    assert.ok(await row.isVisible());
+    await toggle.click();
     assert.equal(await row.isVisible(), false);
 
     await page.locator('#save').click();
@@ -105,26 +110,86 @@ test('add a new preview recording from the library and reopen the saved sequence
   assert.equal(project.cut.clips[1]?.take, 'blob-connect@abc12345-6789');
 });
 
+test('skim an unused video, drop before the intro and append again by double-click', async t => {
+  await inStudio(t, async (page, directory) => {
+    const path = join(directory, 'takes', 'review-changes', 'one');
+    await cp(join(sampleRoot, 'studio', 'example'), path, { recursive: true });
+    const metadata = join(path, 'provenance.json');
+    const provenance = JSON.parse(await readFile(metadata, 'utf8'));
+    await writeFile(metadata, JSON.stringify({
+      ...provenance,
+      media: 'capture.mp4',
+      width: 160,
+      height: 90,
+    }));
+    await promisify(execFile)('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30:duration=7',
+      '-c:v', 'libvpx-vp9', '-speed', '8', join(path, 'capture.mp4'),
+    ]);
+
+    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    const card = page.locator('.take').filter({ hasText: 'Review Changes' });
+    await card.locator('video').waitFor();
+
+    const waitForFrame = (seconds: number) => page.waitForFunction(time => {
+      const frame = document.querySelector('#takes video');
+      return frame instanceof HTMLVideoElement && frame.readyState >= 2 && !frame.seeking &&
+        Math.abs(frame.currentTime - time) < 0.05;
+    }, seconds);
+    await waitForFrame(1.05);
+
+    const box = await card.boundingBox();
+    expect(box, 'Missing video card');
+    await card.hover({ position: { x: box.width * 0.75, y: 30 } });
+    await waitForFrame(5.25);
+    await page.locator('#stage').hover();
+    await waitForFrame(1.05);
+
+    const blocks = page.locator('#clips [aria-pressed]');
+    const titles = page.locator('#clips .clip-title');
+    await card.dragTo(blocks.first(), { targetPosition: { x: 4, y: 20 } });
+    await blocks.nth(1).waitFor();
+    assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio']);
+    assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
+    assert.ok(await blocks.first().locator('video').isVisible());
+    assert.ok(await blocks.last().locator('.clip-opening').isVisible());
+
+    await page.locator('#undo').click();
+    assert.equal(await blocks.count(), 1);
+    assert.equal(await blocks.first().locator('.clip-opening').isVisible(), false);
+    await page.locator('#redo').click();
+
+    await card.dblclick();
+    await blocks.nth(2).waitFor();
+    assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio', 'Review Changes']);
+    assert.equal(await blocks.last().getAttribute('aria-pressed'), 'true');
+  });
+});
+
 test('navigate, reorder at a drop edge and remove clips with undo and redo', async t => {
   await inStudio(t, async page => {
     const blocks = page.locator('#clips [aria-pressed]');
     const titles = page.locator('#clips .clip-title');
-    await blocks.last().press('Enter');
     const chapter = page.getByLabel('Chapter title');
+
+    await blocks.nth(1).press('Enter');
+    await chapter.fill('Middle');
+    await chapter.blur();
+    await blocks.last().press('Enter');
     await chapter.fill('Finale');
     await chapter.blur();
-    assert.deepEqual(await titles.allTextContents(), ['Studio', 'studio@example', 'Finale']);
+    assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle', 'Finale']);
 
     await blocks.first().press('Space');
     assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
 
     await page.getByRole('button', { name: /^verified ·/ }).click();
     const progress = await blocks.first().evaluate(node =>
-      parseFloat(getComputedStyle(node, '::after').width) / node.clientWidth);
+      parseFloat(getComputedStyle(node, '::after').left) / node.clientWidth);
     assert.ok(Math.abs(progress - 4.4 / 5.5) < 0.01);
 
     await blocks.last().dragTo(blocks.first(), { targetPosition: { x: 10, y: 16 } });
-    assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'studio@example']);
+    assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'Middle']);
     assert.equal(await chapter.inputValue(), 'Finale');
 
     await page.locator('#undo').click();
@@ -136,7 +201,7 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
 
     await blocks.first().hover();
     await page.getByRole('button', { name: 'Remove clip 01: Finale' }).click();
-    assert.deepEqual(await titles.allTextContents(), ['Studio', 'studio@example']);
+    assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle']);
     assert.equal(await chapter.inputValue(), 'Studio');
 
     await page.locator('#undo').click();
@@ -147,7 +212,7 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     expect(last, 'Missing final block');
 
     await blocks.first().dragTo(blocks.last(), { targetPosition: { x: last.width - 8, y: 12 } });
-    assert.deepEqual(await titles.allTextContents(), ['studio@example', 'Studio']);
+    assert.deepEqual(await titles.allTextContents(), ['Middle', 'Studio']);
 
     await page.getByRole('button', { name: /Remove clip 02/ }).click();
     assert.equal(await blocks.count(), 1);
@@ -521,7 +586,7 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     await subtitle.fill(original);
     await show.click();
     assert.equal(await stage.locator('[data-state=done]').textContent(), 'Connect');
-    assert.ok(await stage.locator('[data-state=upcoming]').getByText('studio@example').isVisible());
+    assert.ok(await stage.locator('[data-state=upcoming]').getByText('Studio').isVisible());
 
     await active.click();
     await editor.fill('Review');

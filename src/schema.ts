@@ -38,6 +38,7 @@ export const TakeProvenanceSchema = z.strictObject({
 export type TakeProvenance = z.infer<typeof TakeProvenanceSchema>;
 
 export const TakeSummarySchema = TakeProvenanceSchema.pick({
+  media: true,
   durationMs: true,
   buildTarget: true,
 }).extend({

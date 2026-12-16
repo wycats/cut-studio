@@ -1,5 +1,6 @@
 import { expect } from '@workspace/utils/expect';
 import { sceneTitle } from '../clips.ts';
+import { palettes } from '../overlay-svg.ts';
 import { TakeSchema, TakeSummarySchema, type Take, type TakeSummary } from '../schema.ts';
 import type { layout } from '../timeline.ts';
 import { button } from './tracks.ts';
@@ -25,8 +26,61 @@ function duration(ms: number) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function thumbnail(pin: string, media: TakeSummary['media'], skim?: HTMLElement) {
+  const frame = media === 'capture.mp4' ? document.createElement('video') : new Image();
+  frame.className = 'thumbnail';
+  frame.draggable = false;
+  frame.setAttribute('aria-hidden', 'true');
+
+  if (frame instanceof HTMLVideoElement) {
+    frame.defaultMuted = true;
+    frame.muted = true;
+    frame.playsInline = true;
+    frame.preload = 'metadata';
+    let position: number | undefined;
+
+    // Keep just the latest pointer position while the decoder finishes a seek.
+    function seek(video: HTMLVideoElement) {
+      if (video.seeking || !Number.isFinite(video.duration)) return;
+
+      const time = video.duration * (position ?? 0.15);
+      if (Math.abs(time - video.currentTime) > 0.001) video.currentTime = time;
+    }
+
+    frame.onloadedmetadata = frame.onseeked = () => seek(frame);
+    if (skim) {
+      skim.onpointermove = event => {
+        const { left, width } = skim.getBoundingClientRect();
+        position = Math.max(0, Math.min(1, (event.clientX - left) / width));
+        skim.style.setProperty('--skim', `${position * 100}%`);
+        seek(frame);
+      };
+      skim.onpointerleave = skim.onpointercancel = () => {
+        position = undefined;
+        skim.style.removeProperty('--skim');
+        seek(frame);
+      };
+    }
+  } else {
+    frame.alt = '';
+  }
+
+  frame.src = `/media/${pin}`;
+  return frame;
+}
+
+type DragSource = (
+  node: HTMLElement,
+  effect: 'move' | 'copy',
+  drop: (edge: number) => void,
+) => void;
+
 export function setupSequence(container: HTMLElement, actions: SequenceActions) {
-  let dragged: number | undefined;
+  let drag: {
+    node: HTMLElement;
+    effect: 'move' | 'copy';
+    drop(edge: number): void;
+  } | undefined;
   let target: HTMLElement | undefined;
 
   function clearTarget() {
@@ -36,9 +90,22 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
 
   function endDrag() {
     clearTarget();
-    dragged = undefined;
-    container.querySelector('.dragging')?.classList.remove('dragging');
+    drag?.node.classList.remove('dragging');
+    drag = undefined;
   }
+
+  const dragSource: DragSource = (node, effect, drop) => {
+    node.draggable = true;
+    node.ondragstart = event => {
+      if (!event.dataTransfer) return;
+
+      drag = { node, effect, drop };
+      event.dataTransfer.effectAllowed = effect;
+      event.dataTransfer.setData('text/plain', node.title);
+      node.classList.add('dragging');
+    };
+    node.ondragend = endDrag;
+  };
 
   function block(index: number) {
     const root = document.createElement('div');
@@ -47,58 +114,42 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
 
     const node = button(root, '', () => actions.jump(index));
     const number = String(index + 1).padStart(2, '0');
-    label(node, 'clip-number', number);
-    const title = label(node, 'clip-title');
-    const length = label(node, 'clip-duration');
+    const opening = label(node, 'clip-opening', 'T');
+    opening.setAttribute('aria-hidden', 'true');
+    const caption = label(node, 'frame-caption');
+    const title = label(caption, 'clip-title');
+    const length = label(caption, 'clip-duration');
     const remove = button(root, '×', () => actions.remove(index));
     remove.className = 'remove-clip';
 
-    node.ondragstart = event => {
-      if (!event.dataTransfer) return;
+    dragSource(node, 'move', edge => actions.reorder(index, edge > index ? edge - 1 : edge));
 
-      dragged = index;
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', number);
-      root.classList.add('dragging');
-    };
-    node.ondragend = endDrag;
+    let pin: string | undefined;
 
-    function insertion(x: number) {
-      const { left, width } = root.getBoundingClientRect();
-      return x < left + width / 2 ? index : index + 1;
-    }
+    function update({ clip, take, offset, end }: Part, active: boolean, multiple: boolean) {
+      if (pin !== clip.take) {
+        pin = clip.take;
+        node.querySelector('.thumbnail')?.remove();
+        opening.after(thumbnail(pin, take.provenance.media));
+      }
 
-    root.ondragover = event => {
-      if (dragged === undefined) return;
+      // Keep long clips proportional even when shorter clips hit their minimum width.
+      const ms = end - offset;
+      const pixelsPerSecond = 5;
+      root.style.flex = `${ms} 0 min(100%, ${ms / 1000 * pixelsPerSecond}px)`;
 
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      if (target !== root) clearTarget();
+      opening.hidden = !clip.chapter;
+      if (clip.chapter) {
+        const { paper, accent } = palettes[clip.tint];
+        opening.style.setProperty('--paper', paper);
+        opening.style.setProperty('--accent', accent);
+        opening.style.width = `${clip.chapter.durationMs / ms * 100}%`;
+      }
 
-      target = root;
-      root.dataset.drop = insertion(event.clientX) === index ? 'before' : 'after';
-    };
-    root.ondragleave = event => {
-      if (event.relatedTarget instanceof Node && root.contains(event.relatedTarget)) return;
-      if (target === root) clearTarget();
-    };
-    root.ondrop = event => {
-      if (dragged === undefined) return;
-
-      event.preventDefault();
-      const from = dragged;
-      const edge = insertion(event.clientX);
-      endDrag();
-      actions.reorder(from, edge > from ? edge - 1 : edge);
-    };
-
-    function update({ clip, offset, end }: Part, active: boolean, multiple: boolean) {
       const name = clip.chapter?.title ?? sceneTitle(clip.take);
-      root.style.flexGrow = String(end - offset);
-      root.dataset.tint = clip.tint;
       title.textContent = name;
-      length.textContent = duration(end - offset);
-      node.title = `${name} · ${clip.take}${multiple ? ' · Drag to reorder' : ''}`;
+      length.textContent = duration(ms);
+      node.title = multiple ? `${name} · Drag to reorder` : name;
       node.draggable = multiple;
       node.setAttribute('aria-pressed', String(active));
       remove.hidden = !multiple;
@@ -109,7 +160,48 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
   }
 
   const blocks: ReturnType<typeof block>[] = [];
+
+  // Hit-test the whole strip so the seams themselves accept drops too.
+  function insertion(x: number) {
+    const next = blocks.findIndex(({ root }) => {
+      const { left, width } = root.getBoundingClientRect();
+      return x < left + width / 2;
+    });
+
+    return next < 0 ? blocks.length : next;
+  }
+
+  container.ondragover = event => {
+    if (!drag) return;
+
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = drag.effect;
+
+    const edge = insertion(event.clientX);
+    const next = blocks[edge] ?? blocks.at(-1);
+    expect(next, 'Missing insertion point');
+    if (target !== next.root) clearTarget();
+
+    target = next.root;
+    target.dataset.drop = edge === blocks.length ? 'after' : 'before';
+  };
+  container.ondragleave = event => {
+    if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
+
+    clearTarget();
+  };
+  container.ondrop = event => {
+    if (!drag) return;
+
+    event.preventDefault();
+    const { drop } = drag;
+    const edge = insertion(event.clientX);
+    endDrag();
+    drop(edge);
+  };
+
   let current: HTMLElement | undefined;
+
   function render(parts: Part[], active: number) {
     while (blocks.length > parts.length) blocks.pop()?.root.remove();
 
@@ -131,14 +223,15 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
     current?.style.setProperty('--progress', `${ratio * 100}%`);
   }
 
-  return { render, progress };
+  return { render, progress, dragSource };
 }
 
 export function setupLibrary(
   toggle: HTMLElement,
   panel: HTMLElement,
   list: HTMLElement,
-  add: (pin: string, take: Take) => void,
+  dragSource: DragSource,
+  add: (pin: string, take: Take, edge?: number) => void,
 ) {
   let pins = new Set<string>();
   let request: AbortController | undefined;
@@ -150,38 +243,57 @@ export function setupLibrary(
     }
   }
 
-  function row({ pin, scene, buildTarget, durationMs }: TakeSummary, signal: AbortSignal) {
+  function card({ pin, media, buildTarget, durationMs }: TakeSummary) {
     const item = document.createElement('div');
-    item.className = 'take row';
-    item.title = pin;
+    const name = sceneTitle(pin);
+    item.className = 'take';
+    item.title = `${name} · Drag to sequence or double-click to append`;
+    item.append(thumbnail(pin, media, item));
     list.append(item);
 
-    const info = document.createElement('div');
-    item.append(info);
-    label(info, 'scene', scene);
-    const id = pin.slice(scene.length + 1, scene.length + 9);
-    const details = label(info, 'muted', `${id} · ${duration(durationMs)}`);
-    const badge = label(item, 'badge', 'In cut');
-    badge.dataset.pin = pin;
-    badge.hidden = !pins.has(pin);
-    const preview = buildTarget === 'internal-preview';
-    label(item, preview ? 'badge preview' : 'badge', preview ? 'Preview' : 'Marketplace');
+    const caption = label(item, 'frame-caption');
+    const title = label(caption, 'scene', name);
+    label(caption, 'clip-duration', duration(durationMs));
 
-    const plus = button(item, '+', async () => {
+    const marks = label(item, 'take-marks');
+    const used = label(marks, 'in-cut', '✓');
+    used.dataset.pin = pin;
+    used.hidden = !pins.has(pin);
+    used.title = 'In cut';
+    used.setAttribute('role', 'img');
+    used.setAttribute('aria-label', used.title);
+
+    if (buildTarget === 'internal-preview') {
+      const preview = label(marks, 'preview');
+      preview.title = 'Internal preview';
+      preview.setAttribute('role', 'img');
+      preview.setAttribute('aria-label', preview.title);
+    }
+
+    async function insert(edge?: number) {
+      if (plus.disabled) return;
+
       plus.disabled = true;
+      title.textContent = name;
       try {
-        const response = await fetch(`/api/takes/${encodeURIComponent(pin)}`, { signal });
+        const response = await fetch(`/api/takes/${encodeURIComponent(pin)}`);
         if (!response.ok) throw new Error('Take unavailable');
 
-        const take = TakeSchema.parse(await response.json());
-        if (!signal.aborted) add(pin, take);
+        add(pin, TakeSchema.parse(await response.json()), edge);
       } catch {
-        if (!signal.aborted) details.textContent = 'Unable to load take';
+        title.textContent = 'Unable to load take';
       } finally {
         plus.disabled = false;
       }
-    });
-    plus.setAttribute('aria-label', `Add ${pin}`);
+    }
+
+    const plus = button(item, '+', () => insert());
+    plus.setAttribute('aria-label', `Add ${name}`);
+    plus.title = 'Append to sequence';
+    item.ondblclick = event => {
+      if (event.target !== plus) void insert();
+    };
+    dragSource(item, 'copy', insert);
   }
 
   async function open() {
@@ -198,7 +310,7 @@ export function setupLibrary(
       if (signal.aborted) return;
 
       list.textContent = takes.length ? '' : 'No recorded takes yet.';
-      for (const take of takes) row(take, signal);
+      for (const take of takes) card(take);
     } catch {
       if (!signal.aborted) list.textContent = 'Unable to load recorded takes.';
     }
@@ -206,25 +318,19 @@ export function setupLibrary(
 
   function close() {
     request?.abort();
+    list.replaceChildren();
     panel.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
     toggle.focus({ preventScroll: true });
   }
 
   toggle.onclick = () => panel.hidden ? open() : close();
-  const dismiss = panel.querySelector('button');
-  expect(dismiss, 'Missing close button');
-  dismiss.onclick = close;
-  document.addEventListener('pointerdown', event => {
-    if (panel.hidden || !(event.target instanceof Node)) return;
-    if (!toggle.contains(event.target) && !panel.contains(event.target)) close();
-  });
-  document.addEventListener('keydown', event => {
-    if (!panel.hidden && event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    }
-  });
+  panel.onkeydown = toggle.onkeydown = event => {
+    if (panel.hidden || event.key !== 'Escape') return;
+
+    event.preventDefault();
+    close();
+  };
 
   return markInCut;
 }

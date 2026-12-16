@@ -161,10 +161,17 @@ export async function startStudio(store: ProjectStore, port = 0) {
       return;
     }
 
-    const pin = url.slice('/media/'.length);
-    const take = store.project.takes[pin];
-    if (url.startsWith('/media/') && Object.hasOwn(store.project.takes, pin) && take) {
-      await sendMedia(req, res, store.mediaPath(pin), mediaTypes[take.provenance.media]);
+    if (url.startsWith('/media/')) {
+      try {
+        const pin = decodeURIComponent(url.slice('/media/'.length));
+        const { path, media } = await store.mediaFor(pin);
+        await sendMedia(req, res, path, mediaTypes[media]);
+      } catch (error) {
+        if (res.headersSent) throw error;
+
+        res.writeHead(404).end('Missing or invalid take');
+      }
+
       return;
     }
 

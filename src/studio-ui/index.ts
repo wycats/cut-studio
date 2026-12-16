@@ -732,7 +732,15 @@ function showInset() {
 
 function editSequence(change: (clips: Clip[]) => void, active: number, localMs = 0) {
   editor.blur();
-  if (!applyCut(draft => change(draft.clips), null)) return;
+  const applied = applyCut(({ clips }) => {
+    change(clips);
+
+    // Reordering or inserting at the first seam can displace an unchaptered intro.
+    for (const clip of clips.slice(1)) {
+      clip.chapter ??= { title: sceneTitle(clip.take), durationMs: 1400 };
+    }
+  }, null);
+  if (!applied) return;
 
   tool = null;
   displayedClip = -1;
@@ -762,11 +770,6 @@ const sequence = setupSequence(element('clips'), {
       const [moved] = clips.splice(from, 1);
       expect(moved, 'Missing dragged clip');
       clips.splice(to, 0, moved);
-
-      // Moving the intro away from the first slot makes its opening mandatory.
-      for (const clip of clips.slice(1)) {
-        clip.chapter ??= { title: sceneTitle(clip.take), durationMs: 1400 };
-      }
     }, to);
   },
 });
@@ -775,11 +778,12 @@ const markInCut = setupLibrary(
   element('library'),
   element('library-panel'),
   element('takes'),
-  (pin, take) => {
+  sequence.dragSource,
+  (pin, take, edge = cut.clips.length) => {
     takes[pin] = take;
-    editSequence(clips => {
-      clips.push(initialClip(pin, take, sceneTitle(pin)));
-    }, cut.clips.length);
+    const index = Math.min(edge, cut.clips.length);
+    const clip = initialClip(pin, take, sceneTitle(pin));
+    editSequence(clips => clips.splice(index, 0, clip), index, openingTime(clip));
   },
 );
 
@@ -896,7 +900,7 @@ document.addEventListener('keydown', event => {
     const next = Math.round((frame.outputMs + delta) * ticksPerMs) / ticksPerMs;
     jump(Math.max(0, Math.min(timeline.durationMs, next)));
   } else if (key === ' ' && !field) {
-    if (target instanceof Element && target.closest('.sequence')) return;
+    if (target instanceof Element && target.closest('.sequence, #library, #library-panel')) return;
 
     event.preventDefault();
     if (!event.repeat) togglePlayback();
