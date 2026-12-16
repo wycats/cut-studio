@@ -1,5 +1,6 @@
 import './browser-validation.ts';
 import { expect } from '@workspace/utils/expect';
+import { initialClip, sceneTitle } from '../clips.ts';
 import { overlayLayout, palettes, renderOverlay, subtitleLeading, typography } from '../overlay-svg.ts';
 import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect } from '../schema.ts';
 import {
@@ -14,6 +15,7 @@ import {
   takeFor,
   validateCut,
 } from '../timeline.ts';
+import { setupLibrary, setupSequence } from './sequence.ts';
 import {
   anchors,
   button,
@@ -58,15 +60,17 @@ let cut = projectData.cut;
 validateCut(cut, takes);
 element('name').textContent = name;
 
-const buildsByTarget = new Map<string, Set<string>>();
-for (const take of Object.values(takes)) {
-  const { buildTarget, vsixSha256 } = take.provenance;
-  const set = buildsByTarget.get(buildTarget) ?? new Set<string>();
-  set.add(vsixSha256);
-  buildsByTarget.set(buildTarget, set);
-}
-if ([...buildsByTarget.values()].some(set => set.size > 1)) {
-  element('builds').textContent = 'This cut includes multiple VSIX builds.';
+function updateBuilds() {
+  const buildsByTarget = new Map<string, string>();
+  const mixed = timeline.clips.some(({ take }) => {
+    const { buildTarget, vsixSha256 } = take.provenance;
+    const previous = buildsByTarget.get(buildTarget);
+    buildsByTarget.set(buildTarget, vsixSha256);
+
+    return previous !== undefined && previous !== vsixSha256;
+  });
+
+  element('builds').textContent = mixed ? 'This cut includes multiple VSIX builds.' : '';
 }
 
 let timeline = layout(cut, takes);
@@ -177,13 +181,14 @@ function seek(t: number, refresh = false) {
     refresh = true;
   }
 
-  const { offset, clip, take } = entry();
+  const { offset, end, clip, take } = entry();
   const opening = clip.chapter?.durationMs ?? 0;
   const position = frame.chapter ? t - offset : opening + frame.sourceMs;
   scrub.max = String(opening + take.provenance.durationMs);
   scrub.value = String(position);
   rail.style.setProperty('--position', `${position / Number(scrub.max) * 100}%`);
   if (refresh) controls();
+  sequence.progress((frame.outputMs - offset) / (end - offset));
 
   const aligned = anchors(take).find(pin => pin.tMs === frame.sourceMs);
   const label = frame.chapter ? 'Opening card' : aligned?.event ?? (frame.accelerated ? '4×' : '');
@@ -441,6 +446,7 @@ function restore(from: Snapshot[], to: Snapshot[]) {
   to.push(snapshot());
   tool = null;
   cut = state.cut;
+  displayedClip = -1;
   timeline = layout(cut, takes);
   selection = null;
   seek(state.outputMs, true);
@@ -453,14 +459,11 @@ function restore(from: Snapshot[], to: Snapshot[]) {
 undo.onclick = () => restore(past, future);
 redo.onclick = () => restore(future, past);
 
-function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
+function applyCut(change: (draft: typeof cut) => void, next: Selection | null) {
   pause();
   const draft = structuredClone(cut);
-  const clip = draft.clips[frame.clipIndex];
-  expect(clip, 'Missing edited clip');
-
   try {
-    change(clip);
+    change(draft);
     const parsed = CutManifestSchema.safeParse(draft);
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message);
 
@@ -475,6 +478,14 @@ function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
 
   timeline = layout(cut, takes);
   return true;
+}
+
+function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
+  return applyCut(draft => {
+    const clip = draft.clips[frame.clipIndex];
+    expect(clip, 'Missing edited clip');
+    change(clip);
+  }, next);
 }
 
 function openingTime(clip: Clip) {
@@ -719,106 +730,62 @@ function showInset() {
   }
 }
 
-function sceneTitle(takePin: string) {
-  const raw = takePin.split('@')[0] ?? takePin;
-  return raw.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 60);
-}
-
-function reorderClips(from: number, to: number) {
-  if (from === to || from < 0 || to < 0 || from >= cut.clips.length || to >= cut.clips.length) return;
-
+function editSequence(change: (clips: Clip[]) => void, active: number, localMs = 0) {
   editor.blur();
-  pause();
-  const draft = structuredClone(cut);
-  const [moved] = draft.clips.splice(from, 1);
-  if (!moved) return;
+  if (!applyCut(draft => change(draft.clips), null)) return;
 
-  draft.clips.splice(to, 0, moved);
-  // RFC 0002: every clip after index 0 must open with a chapter card.
-  for (let i = 1; i < draft.clips.length; i += 1) {
-    const item = draft.clips[i];
-    if (item && !item.chapter) {
-      item.chapter = { title: sceneTitle(item.take), durationMs: openingDuration };
-    }
-  }
-
-  try {
-    const parsed = CutManifestSchema.safeParse(draft);
-    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message);
-
-    validateCut(parsed.data, takes);
-    publish(parsed.data);
-  } catch (error) {
-    status.textContent = error instanceof Error ? error.message : 'Could not reorder clips';
-    return;
-  }
-
-  selection = null;
+  tool = null;
   displayedClip = -1;
-  timeline = layout(cut, takes);
-  const part = timeline.clips[to];
-  expect(part, 'Missing reordered take');
-  seek(part.offset, true);
+  const part = timeline.clips[active];
+  expect(part, 'Missing sequence clip');
+  seek(part.offset + localMs, true);
 }
 
-let draggedClip: number | null = null;
+const sequence = setupSequence(element('clips'), {
+  jump(index) {
+    const part = timeline.clips[index];
+    expect(part, 'Missing take');
+    jump(part.offset);
+  },
+  remove(index) {
+    if (cut.clips.length === 1) return;
 
-function renderClips() {
-  const container = element('clips');
-  container.replaceChildren();
-  const sceneCounts = new Map<string, number>();
-  for (const { clip } of timeline.clips) {
-    const scene = clip.take.split('@')[0] ?? clip.take;
-    sceneCounts.set(scene, (sceneCounts.get(scene) ?? 0) + 1);
-  }
+    const active = frame.clipIndex;
+    const next = index < active ? active - 1 : Math.min(active, cut.clips.length - 2);
+    const localMs = index === active ? 0 : frame.outputMs - entry().offset;
+    editSequence(clips => clips.splice(index, 1), next, localMs);
+  },
+  reorder(from, to) {
+    if (from === to) return;
 
-  for (const { clip, clipIndex } of timeline.clips) {
-    const [scene = clip.take, id = ''] = clip.take.split('@');
-    const label = (sceneCounts.get(scene) ?? 0) > 1 && id ? `${scene} · ${id.slice(0, 6)}` : scene;
-    const node = button(container, label, () => {
-      const part = timeline.clips[clipIndex];
-      expect(part, 'Missing take');
-      jump(part.offset);
-    });
-    node.title = `${clip.take} · Drag to reorder`;
-    node.setAttribute('aria-pressed', String(clipIndex === frame.clipIndex));
-    if (timeline.clips.length > 1) {
-      node.draggable = true;
-      node.ondragstart = event => {
-        draggedClip = clipIndex;
-        node.classList.add('dragging');
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = 'move';
-          event.dataTransfer.setData('text/plain', String(clipIndex));
-        }
-      };
-      node.ondragover = event => {
-        if (draggedClip === null || draggedClip === clipIndex) return;
+    editSequence(clips => {
+      const [moved] = clips.splice(from, 1);
+      expect(moved, 'Missing dragged clip');
+      clips.splice(to, 0, moved);
 
-        event.preventDefault();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        node.classList.add('drop-target');
-      };
-      node.ondragleave = () => node.classList.remove('drop-target');
-      node.ondrop = event => {
-        event.preventDefault();
-        node.classList.remove('drop-target');
-        const from = draggedClip;
-        draggedClip = null;
-        if (from !== null && from !== clipIndex) reorderClips(from, clipIndex);
-      };
-      node.ondragend = () => {
-        draggedClip = null;
-        for (const child of Array.from(container.querySelectorAll('.dragging, .drop-target'))) {
-          child.classList.remove('dragging', 'drop-target');
-        }
-      };
-    }
-  }
-}
+      // Moving the intro away from the first slot makes its opening mandatory.
+      for (const clip of clips.slice(1)) {
+        clip.chapter ??= { title: sceneTitle(clip.take), durationMs: 1400 };
+      }
+    }, to);
+  },
+});
+
+const markInCut = setupLibrary(
+  element('library'),
+  element('library-panel'),
+  element('takes'),
+  (pin, take) => {
+    takes[pin] = take;
+    editSequence(clips => {
+      clips.push(initialClip(pin, take, sceneTitle(pin)));
+    }, cut.clips.length);
+  },
+);
 
 function navigation() {
-  renderClips();
+  updateBuilds();
+  markInCut(timeline.clips);
 
   const group = element('anchors');
   group.replaceChildren();
@@ -831,6 +798,7 @@ function navigation() {
 }
 
 function controls() {
+  sequence.render(timeline.clips, frame.clipIndex);
   const { clip, take } = entry();
   const preview = take.provenance.buildTarget === 'internal-preview';
   const palette = palettes[clip.tint];
@@ -928,6 +896,8 @@ document.addEventListener('keydown', event => {
     const next = Math.round((frame.outputMs + delta) * ticksPerMs) / ticksPerMs;
     jump(Math.max(0, Math.min(timeline.durationMs, next)));
   } else if (key === ' ' && !field) {
+    if (target instanceof Element && target.closest('.sequence')) return;
+
     event.preventDefault();
     if (!event.repeat) togglePlayback();
   } else if ((key === 'Backspace' || key === 'Delete') && selection && !tool) {
@@ -1134,9 +1104,14 @@ new ResizeObserver(draw).observe(rail);
 const save = element<HTMLButtonElement>('save');
 let syncInFlight = false;
 
+function canReload() {
+  return !playing && !gesture && !textDraft && !save.disabled && JSON.stringify(cut) === cleanCut;
+}
+
 async function syncFromDisk() {
-  if (syncInFlight || playing || gesture || textDraft || save.disabled) return;
-  if (JSON.stringify(cut) !== cleanCut) return;
+  if (syncInFlight || !canReload()) return;
+
+  const previousRevision = revision;
 
   syncInFlight = true;
   try {
@@ -1147,6 +1122,8 @@ async function syncFromDisk() {
     if (!nextRevision || nextRevision === revision) return;
 
     const nextProject = StudioProjectSchema.parse(await res.json());
+    if (previousRevision !== revision || !canReload()) return;
+
     Object.assign(takes, nextProject.takes);
     validateCut(nextProject.cut, takes);
     revision = nextRevision;
@@ -1154,6 +1131,8 @@ async function syncFromDisk() {
     cleanCut = JSON.stringify(cut);
     cleanStatus = 'Reloaded from disk';
     timeline = layout(cut, takes);
+    displayedClip = -1;
+    tool = null;
     selection = null;
     seek(Math.min(frame.outputMs, timeline.durationMs), true);
     historyStatus();

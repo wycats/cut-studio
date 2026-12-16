@@ -97,21 +97,186 @@ main {
 .workspace {
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   background: radial-gradient(#ffffff0b .8px, transparent 1px) center / 16px 16px, #0a0a0a;
 }
-.take-strip { padding: 9px 20px; min-height: 46px; }
-#clips { overflow: auto; scrollbar-width: thin; }
-#clips button {
-  padding: 5px 9px;
-  color: var(--muted);
+.sequence {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
-  flex: none;
 }
-#clips button[aria-pressed=true] { color: #ededed; background: #2a2a2a; }
-#clips button[draggable=true] { cursor: grab; }
-#clips button.dragging { opacity: .45; cursor: grabbing; }
-#clips button.drop-target { outline: 1px solid var(--mint); outline-offset: -1px; color: #ededed; }
+#library {
+  justify-self: start;
+  border: 1px solid #393939;
+  padding: 7px 11px;
+  font-weight: 550;
+}
+#library[aria-expanded=true] {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+#library-panel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  z-index: 4;
+  width: min(386px, 100%);
+  background: #141414;
+  border: 1px solid #393939;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px #0009;
+}
+#library-panel > .row {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 12px 9px 16px;
+}
+#library-panel strong { font-size: 14px; }
+#library-panel button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+}
+#takes {
+  max-height: min(360px, 100dvh - 452px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 8px;
+}
+.take {
+  padding: 8px;
+  border-radius: 7px;
+}
+.take:hover, .take:focus-within { background: #202020; }
+.take > div {
+  min-width: 0;
+  flex: 1;
+}
+.scene, .clip-title {
+  display: block;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.take .muted { font-size: 11px; }
+.take button {
+  color: var(--mint);
+  background: #80ebcb12;
+}
+.take button:hover:not(:disabled) {
+  background: var(--mint);
+  color: #0a0a0a;
+}
+.badge {
+  flex: none;
+  color: #ccc;
+  background: #ffffff0e;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+.badge[data-pin] { color: var(--mint); }
+.badge.preview {
+  color: var(--punch);
+  background: #c6a3ff18;
+}
+#clips {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 -4px;
+}
+.clip {
+  --tint: #7894b3;
+  position: relative;
+  min-width: 150px;
+  flex-basis: 0;
+}
+.clip[data-tint=light] { --tint: #ece8dc; }
+.clip[data-tint=preview] { --tint: var(--punch); }
+.clip [aria-pressed] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--tint) 10%, #141414);
+  box-shadow: inset 3px 0 var(--tint), inset 0 0 0 1px #ffffff12;
+  border-radius: 5px;
+}
+.clip [draggable=true] { cursor: grab; }
+.clip [aria-pressed]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tint) 17%, #141414);
+}
+.clip [aria-pressed=true] {
+  background: color-mix(in srgb, var(--tint) 20%, #141414);
+  outline: 1px solid var(--mint);
+  outline-offset: -1px;
+}
+.clip [aria-pressed]:focus-visible { outline-offset: 2px; }
+.clip [aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--progress, 0%);
+  background: #80ebcb0c;
+  box-shadow: inset -2px 0 var(--mint), inset 0 -3px var(--mint);
+  pointer-events: none;
+}
+.clip-number, .clip-duration {
+  color: #bbb;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.clip-duration { margin-left: auto; }
+.remove-clip {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  color: #ddd;
+}
+.clip [draggable=true] { padding-right: 35px; }
+@media (hover: hover) {
+  .clip:not(:hover, :focus-within) .remove-clip {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .clip:not(:hover, :focus-within) [draggable=true] { padding-right: 10px; }
+}
+.clip.dragging { opacity: .45; }
+#clips:has(.dragging) .remove-clip { visibility: hidden; }
+#clips:has(.dragging) [draggable=true] { padding-right: 10px; }
+/* Keep the gaps between clips droppable, including directly on the insertion line. */
+#clips:has(.dragging) .clip::before {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+.clip[data-drop]::after {
+  content: '';
+  position: absolute;
+  inset-block: -3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--mint);
+  box-shadow: 0 0 7px #80ebcb99;
+  pointer-events: none;
+}
+.clip[data-drop=before]::after { left: -3px; }
+.clip[data-drop=after]::after { right: -3px; }
 #hint {
   position: absolute;
   bottom: 100%;
@@ -223,6 +388,7 @@ body:not([data-tool]) #targets { pointer-events: none; }
 
 /* Transport and source lanes share a single time axis. */
 .timeline {
+  --label-width: 112px;
   background: #141414;
   border-top: 1px solid var(--line);
   padding: 0 24px 17px 20px;
@@ -244,7 +410,7 @@ body:not([data-tool]) #targets { pointer-events: none; }
   --ruler: 54px;
   --scale: 30px;
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
   font-size: 12px;
   border-top: 1px solid var(--line);
 }
@@ -616,10 +782,13 @@ body[data-tool] #empty { color: var(--tool); }
   #name { min-width: 0; }
   #status { flex: none; max-width: 30vw; }
   main { display: block; height: auto; }
-  .workspace { grid-template-rows: auto 53vw auto; }
+  .workspace { grid-template-rows: 53vw auto; }
   aside { overflow: visible; }
-  #tracks { grid-template-columns: 96px minmax(0, 1fr); }
-  .timeline { padding-inline: 10px 16px; }
+  .timeline {
+    --label-width: 96px;
+    padding-inline: 10px 16px;
+  }
+  #takes { max-height: max(90px, 53vw - 70px); }
   .transport { font-size: 11px; gap: 7px; }
   .clock small { margin: 0; font-size: 10px; }
   #tint span { max-width: 130px; }

@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -29,6 +29,63 @@ it('opens pinned filesystem takes and rejects malformed evidence before editing'
   await expect(openProject(root, 'first')).rejects.toThrow(/schemaVersion/);
   await expect(openProject(root, '../bad')).rejects.toThrow();
   await expect(openProject(root, 'bad', ['../real@one'])).rejects.toThrow();
+});
+
+it('discovers new recordings by provenance time and loads media on demand', async () => {
+  const store = await openProject(root, 'edit');
+  const server = await startStudio(store);
+  const get = (url: string) => fetch(`${server.origin}${url}`);
+  const sample = join(sampleRoot, 'studio', 'example');
+  const scene = join(root, 'takes', 'search');
+
+  try {
+    const initial = await (await get('/api/takes')).json();
+    expect(initial).toMatchObject([{ pin: 'studio@example' }]);
+
+    for (const id of ['old', 'new', 'broken', 'invalid.id']) {
+      await cp(sample, join(scene, id), { recursive: true });
+    }
+
+    await writeFile(join(scene, 'broken', 'provenance.json'), '{}');
+    const older = new Date('2090-01-01');
+    const newer = new Date('2090-01-02');
+    await utimes(join(scene, 'old', 'provenance.json'), older, older);
+    await utimes(join(scene, 'new', 'provenance.json'), newer, newer);
+
+    const listed = await (await get('/api/takes')).json();
+    expect(listed).toMatchObject([
+      {
+        pin: 'search@new',
+        scene: 'search',
+        durationMs: 7000,
+        buildTarget: 'marketplace',
+        recordedAt: newer.toISOString(),
+      },
+      { pin: 'search@old' },
+      { pin: 'studio@example' },
+    ]);
+    expect((await get('/media/search@new')).status).toBe(404);
+    expect((await get('/api/takes/search@broken')).status).toBe(404);
+
+    const loaded = await get('/api/takes/search%40new');
+    expect(await loaded.json()).toEqual(store.project.takes['studio@example']);
+
+    const media = await get('/media/search@new');
+    expect(await media.text()).toBe(await readFile(join(sample, 'capture.svg'), 'utf8'));
+
+    await store.save({ schemaVersion: 1, clips: [{ take: 'search@old' }] });
+    expect((await get('/media/search@old')).status).toBe(200);
+
+    const reopened = await openProject(root, 'edit');
+    expect((await reopened.listTakes()).map(take => take.pin)).toEqual(['search@new', 'search@old']);
+
+    await store.save({ schemaVersion: 1, clips: [{ take: 'search@new' }] });
+    const { project } = await reopened.reload();
+    expect(project.takes['search@new']).toEqual(store.project.takes['search@new']);
+    expect(reopened.mediaPath('search@new')).toBe(store.mediaPath('search@new'));
+  } finally {
+    await server.close();
+  }
 });
 
 it('streams byte ranges and persists only valid same-origin edits atomically', async () => {

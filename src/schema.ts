@@ -37,6 +37,17 @@ export const TakeProvenanceSchema = z.strictObject({
 
 export type TakeProvenance = z.infer<typeof TakeProvenanceSchema>;
 
+export const TakeSummarySchema = TakeProvenanceSchema.pick({
+  durationMs: true,
+  buildTarget: true,
+}).extend({
+  pin: PinSchema,
+  scene: NameSchema,
+  recordedAt: z.iso.datetime(),
+});
+
+export type TakeSummary = z.infer<typeof TakeSummarySchema>;
+
 const event = { schemaVersion: version, tMs: timestamp };
 
 export const TakeEventSchema = z.discriminatedUnion('event', [

@@ -41,6 +41,16 @@ Esc to deselect, and Delete or Backspace to remove a selected bar. Undo with
 ⌘/Ctrl+Z and redo with ⌘/Ctrl+Shift+Z. Each drag counts as one edit. History
 holds up to 100 edits in this tab and resets on reload.
 
+The sequence above the transport shows each clip’s output duration, including
+its opening and any acceleration. Click a clip to jump to its start and show
+its detail lanes. Drag to the mint insertion line to reorder, or hover over a
+clip and click **×** to remove it. The last clip stays in the cut.
+
+Open **Library** to browse recorded takes, newest first. Reopen it to pick up
+new recordings without restarting Studio. Click **+** to append a take and
+jump to its opening. **In cut** marks takes already used; you can add the same
+take again. Adding, reordering and removing clips all support undo and redo.
+
 The ruler follows the current take’s source time, with the opening card hatched
 at the left. Click the card thumbnail to jump to it. Dashed latency windows
 can be accelerated; solid **4×** bars can be trimmed or deleted. The output
@@ -131,8 +141,9 @@ pnpm --filter @workspace/demo-studio run studio walkthrough
 Names start with an ASCII letter or digit and may contain `-` and `_`.
 `studio@example` is reserved for the sample. The CLI opens one cut at a time.
 Use a browser with the capture codec installed (Chrome for H.264). There is no
-capture or authentication step in the editor. The server only serves selected captures on
-loopback. Treat takes as private; review every export before sharing it.
+capture or authentication step in the editor. The loopback server lists local
+recordings and loads captures on demand. Treat takes as private; review every
+export before sharing it.
 
 Each take has the same structure as the [example](sample/studio/example/):
 

@@ -1,15 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initialClip } from './clips.ts';
 import {
-  ClipSchema,
   CutManifestSchema,
   NameSchema,
   PinSchema,
+  TakeProvenanceSchema,
   TakeSchema,
-  previewLabel,
   type Take,
+  type TakeSummary,
   type StudioProject,
   type CutManifest,
 } from './schema.ts';
@@ -33,6 +34,8 @@ export class CutConflictError extends Error {
 export interface ProjectStore {
   project: StudioProject;
   revision: string;
+  listTakes(): Promise<TakeSummary[]>;
+  loadTake(pin: string): Promise<Take>;
   mediaPath(pin: string): string;
   reload(): Promise<{ project: StudioProject; revision: string }>;
   save(input: unknown, expectedRevision?: string): Promise<{ cut: CutManifest; revision: string }>;
@@ -82,21 +85,45 @@ async function loadTake(root: string, pin: string) {
   return { take, path: await file(root, ...parts, take.provenance.media) };
 }
 
-function initialClip(pin: string, take: Take, index: number) {
-  const preview = take.provenance.buildTarget === 'internal-preview';
-  const sample = pin === 'studio@example';
+async function directories(path: string) {
+  try {
+    const entries = await readdir(path, { withFileTypes: true });
+    return entries.filter(entry => entry.isDirectory() && NameSchema.safeParse(entry.name).success)
+      .map(entry => entry.name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
 
-  return ClipSchema.parse({
-    take: pin,
-    boundary: preview ? previewLabel : sample ? 'Synthetic example' : null,
-    tint: preview ? 'preview' : 'dark',
-    chapter: index ? { title: pin.slice(0, 60), durationMs: 1400 } : undefined,
-    ...(sample ? {
-      captions: [{ startMs: 0, endMs: 2500, text: 'Choose a tracked region to highlight it.' }],
-      spotlights: [{ startMs: 3000, endMs: 4700, target: 'review' }],
-      compression: [{ startMs: 900, endMs: 2900, rate: 4 }],
-    } : {}),
-  });
+    throw error;
+  }
+}
+
+async function listTakes(root: string, sample: boolean) {
+  const results: TakeSummary[] = [];
+  async function include(source: string, scene: string, id: string, ...parts: string[]) {
+    try {
+      const path = await file(source, ...parts, scene, id, 'provenance.json');
+      const provenance = TakeProvenanceSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+      const { durationMs, buildTarget } = provenance;
+      const recordedAt = (await stat(path)).mtime.toISOString();
+
+      results.push({ pin: `${scene}@${id}`, scene, durationMs, buildTarget, recordedAt });
+    } catch {
+      // A recording can be incomplete or malformed. Validate the full take only on Add.
+    }
+  }
+
+  const directory = join(root, 'takes');
+  for (const scene of await directories(directory)) {
+    for (const id of await directories(join(directory, scene))) {
+      if (scene === 'studio' && id === 'example') continue;
+
+      await include(root, scene, id, 'takes');
+    }
+  }
+
+  if (sample) await include(sampleRoot, 'studio', 'example');
+
+  return results.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 }
 
 async function readCut(path: string) {
@@ -118,16 +145,28 @@ export async function openProject(root: string, name: string, pins: string[] = [
   const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
   const takes: Record<string, Take> = {};
   const media = new Map<string, string>();
-  for (const pin of new Set(selected)) {
+
+  async function ensureTake(pin: string) {
+    const cached = takes[pin];
+    if (Object.hasOwn(takes, pin) && cached) return cached;
+
     const source = pin === 'studio@example' ? sampleRoot : root;
-    const { take, path } = await loadTake(source, pin);
-    takes[pin] = take;
-    media.set(pin, path);
+    const loaded = await loadTake(source, pin);
+    takes[pin] = loaded.take;
+    media.set(pin, loaded.path);
+
+    return loaded.take;
   }
 
+  async function ensureTakes(pins: string[]) {
+    for (const pin of new Set(pins)) await ensureTake(pin);
+  }
+
+  await ensureTakes(selected);
   const cut = saved ?? CutManifestSchema.parse({
     schemaVersion: 1,
-    clips: selected.map((pin, index) => initialClip(pin, takeFor(takes, pin), index)),
+    clips: selected.map((pin, index) =>
+      initialClip(pin, takeFor(takes, pin), index ? pin.slice(0, 60) : undefined)),
   });
   validateCut(cut, takes);
 
@@ -138,15 +177,7 @@ export async function openProject(root: string, name: string, pins: string[] = [
     const onDisk = await readCut(path);
     if (!onDisk) return { project, revision };
 
-    for (const pin of new Set(onDisk.clips.map(clip => clip.take))) {
-      if (takes[pin]) continue;
-
-      const source = pin === 'studio@example' ? sampleRoot : root;
-      const loaded = await loadTake(source, pin);
-      takes[pin] = loaded.take;
-      media.set(pin, loaded.path);
-    }
-
+    await ensureTakes(onDisk.clips.map(clip => clip.take));
     validateCut(onDisk, takes);
     project.cut = onDisk;
     revision = cutRevision(onDisk);
@@ -158,6 +189,8 @@ export async function openProject(root: string, name: string, pins: string[] = [
     get revision() {
       return revision;
     },
+    listTakes: () => listTakes(root, selected.includes('studio@example')),
+    loadTake: ensureTake,
     mediaPath(pin) {
       const path = media.get(pin);
       if (!path) throw new Error('Unknown media');
@@ -172,6 +205,12 @@ export async function openProject(root: string, name: string, pins: string[] = [
       }
 
       const next = CutManifestSchema.parse(input);
+      try {
+        await ensureTakes(next.clips.map(clip => clip.take));
+      } catch {
+        throw new Error('Missing or invalid take');
+      }
+
       validateCut(next, takes);
 
       await mkdir(directory, { recursive: true });

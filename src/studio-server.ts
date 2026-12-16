@@ -138,6 +138,23 @@ export async function startStudio(store: ProjectStore, port = 0) {
       return;
     }
 
+    if (url === '/api/takes') {
+      const takes = await store.listTakes();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(takes));
+      return;
+    }
+
+    if (url.startsWith('/api/takes/')) {
+      try {
+        const take = await store.loadTake(decodeURIComponent(url.slice('/api/takes/'.length)));
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(take));
+      } catch {
+        res.writeHead(404).end('Missing or invalid take');
+      }
+
+      return;
+    }
+
     const asset = assets.get(url);
     if (asset) {
       res.writeHead(200, { 'Content-Type': asset[0] }).end(asset[1]);
