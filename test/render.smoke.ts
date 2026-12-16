@@ -213,6 +213,7 @@ async function assertAligned(page: Page) {
     return {
       x, y,
       centered: style.textAnchor === 'middle',
+      lines: node.querySelector('tspan') ? 2 : 1,
       size: parseFloat(style.fontSize) * transform.a,
       weight: style.fontWeight,
     };
@@ -227,7 +228,7 @@ async function assertAligned(page: Page) {
 
   const anchor = label.centered ? box.x + box.width / 2 : box.x;
   assert.ok(Math.abs(anchor - label.x) < 1);
-  assert.ok(Math.abs(box.y + box.height / 2 - label.y) < 1);
+  assert.ok(Math.abs(box.y + box.height / (2 * label.lines) - label.y) < 1);
   assert.ok(Math.abs(font.size - label.size) < 0.1);
   assert.equal(font.weight, label.weight);
 }
@@ -355,6 +356,51 @@ test('edit a fitted opening title and boundary directly on the card, then play',
   }, { pins: ['studio@example', 'studio@example'] });
 });
 
+test('navigate repeated chapter titles past an unchaptered intro and add a subtitle on stage', async t => {
+  await inStudio(t, async page => {
+    const clips = page.locator('#clips button');
+    const stage = page.locator('#overlay');
+    const add = page.getByRole('button', { name: 'Add subtitle…' });
+    const editor = page.getByRole('textbox', { name: 'Subtitle on stage' });
+    const subtitle = stage.locator('[data-field=subtitle]');
+
+    await clips.nth(1).click();
+    await page.locator('#show').click();
+    await stage.locator('[data-state=upcoming]').click();
+    assert.equal(await clips.last().getAttribute('aria-pressed'), 'true');
+    assert.equal(await stage.locator('[data-field=chapter]').getAttribute('opacity'), '1');
+
+    await add.hover();
+    await add.click();
+    await editor.fill('W'.repeat(120));
+    await assertAligned(page);
+    assert.ok(await editor.evaluate(node => node.scrollWidth <= node.clientWidth));
+    await editor.evaluate(node => {
+      if (!(node instanceof HTMLTextAreaElement)) throw new Error('Missing subtitle editor');
+
+      const start = node.value.indexOf('\n') + 1;
+      node.setSelectionRange(start, start);
+    });
+    await editor.press('Backspace');
+    assert.equal(await page.locator('#subtitle').inputValue(), 'W'.repeat(119));
+    await editor.press('Escape');
+    assert.equal(await subtitle.count(), 0);
+
+    await add.click();
+    await editor.fill('Ready to ship.');
+    await editor.press('Enter');
+    assert.equal(await subtitle.textContent(), 'Ready to ship.');
+
+    await subtitle.click();
+    await editor.fill('Ship it.');
+    await stage.locator('[data-state=done]').click();
+    assert.equal(await clips.nth(1).getAttribute('aria-pressed'), 'true');
+    assert.equal(await subtitle.count(), 0);
+    await stage.locator('[data-state=upcoming]').press('Enter');
+    assert.equal(await subtitle.textContent(), 'Ship it.');
+  }, { pins: Array(3).fill('studio@example') });
+});
+
 test('edit the active outline on stage, reopen it and encode all three parts', async t => {
   const original = 'Start with a shared project.';
   const revised = 'Review the proposed changes together before approving the deployment and verifying it in production.';
@@ -390,6 +436,10 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     await sentence.click();
     await page.keyboard.type(revised);
     await assertAligned(page);
+    const lines = (await editor.inputValue()).split('\n');
+    assert.equal(lines.length, 2);
+    assert.equal(lines[1], await sentence.locator('tspan').textContent());
+    assert.ok(await editor.evaluate(node => node.scrollWidth <= node.clientWidth));
     assert.equal(await show.locator('[data-field=subtitle]').textContent(), revised);
     await editor.blur();
     await page.locator('#undo').click();

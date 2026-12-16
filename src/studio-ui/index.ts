@@ -1,6 +1,6 @@
 import './browser-validation.ts';
 import { expect } from '@workspace/utils/expect';
-import { overlayLayout, palettes, renderOverlay, typography } from '../overlay-svg.ts';
+import { overlayLayout, palettes, renderOverlay, subtitleLeading, typography } from '../overlay-svg.ts';
 import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect } from '../schema.ts';
 import {
   boxAt,
@@ -43,8 +43,9 @@ const viewport = element('viewport');
 const targets = element('targets');
 const stage = element('stage');
 const overlay = element('overlay');
-const editor = input('stage-text');
+const editor = element<HTMLTextAreaElement>('stage-text');
 const addOnStage = element('add-on-stage');
+const addSubtitle = element('add-subtitle');
 const font = document.createElement('style');
 font.textContent = typography;
 document.head.append(font);
@@ -208,16 +209,64 @@ function renderStage() {
   renderTargets(view);
 }
 
+function stageAction(group: SVGGElement, label: string, action: () => void) {
+  group.setAttribute('role', 'button');
+  group.setAttribute('aria-label', label);
+  group.setAttribute('tabindex', '0');
+  // Blur can replace the SVG between mousedown and click. Commit inside the click instead.
+  group.onmousedown = event => event.preventDefault();
+  group.onclick = action;
+  group.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+
+    event.preventDefault();
+    action();
+  };
+}
+
+// The SVG balances the two lines. Mirror its break without storing it in the cut.
+function editorText(field: StageField) {
+  return editor.value.replaceAll('\n', '').slice(0, input(field).maxLength);
+}
+
+function positionEditor(field: StageField, labels: ReturnType<typeof overlayLayout>) {
+  const { x, y, size, width, anchor, weight } = labels[field];
+  const subtitle = field === 'subtitle';
+  const leading = subtitle ? subtitleLeading : 1.2;
+  const second = subtitle && labels.second;
+  const value = second ? `${labels.subtitle.text}\n${second}` : editorText(field);
+  if (editor.value !== value) {
+    const caret = editor.value.slice(0, editor.selectionStart).replaceAll('\n', '').length;
+    editor.value = value;
+    const offset = second && caret > labels.subtitle.text.length ? caret + 1 : caret;
+    editor.setSelectionRange(offset, offset);
+  }
+
+  editor.maxLength = input(field).maxLength + (second ? 1 : 0);
+  editor.style.fontWeight = String(weight);
+  editor.style.letterSpacing = field === 'chapter' ? labels.chapter.tracking : '';
+  editor.style.textAlign = anchor === 'start' ? 'left' : 'center';
+  editor.style.transform = anchor === 'start' ? '' : 'translateX(-50%)';
+  editor.style.left = `${x / canvas.width * 100}%`;
+  editor.style.top = `${(y - size * leading / 2) / canvas.height * 100}%`;
+  editor.style.fontSize = `${size / canvas.width * 100}cqw`;
+  editor.style.lineHeight = String(leading);
+  editor.style.height = `${leading * (second ? 2 : 1)}em`;
+  editor.style.maxWidth = `${width / canvas.width * 100}%`;
+  editor.style.width = subtitle ? editor.style.maxWidth : '';
+}
+
 function renderText(view: typeof frame) {
   // Keep the label's geometry (including the pill background) while its input is empty.
   if (textDraft) {
-    view = { ...view, [frameField(textDraft.field)]: editor.value || ' ' };
+    view = { ...view, [frameField(textDraft.field)]: editorText(textDraft.field) || ' ' };
   }
 
   const labels = overlayLayout(view);
   overlay.innerHTML = renderOverlay(view, labels);
   addOnStage.hidden = !!tool || playing || !!view.chapter || !!view.caption ||
     frame.sourceMs >= entry().take.provenance.durationMs;
+  addSubtitle.hidden = !!tool || playing || !view.chapter || !!view.chapterSubtitle;
   if (tool || playing) return;
 
   const { ink, accent } = palettes[view.tint];
@@ -226,6 +275,23 @@ function renderText(view: typeof frame) {
   addOnStage.style.height = `${labels.gutter / canvas.height * 100}%`;
   addOnStage.style.fontSize = `${labels.caption.size / canvas.width * 100}cqw`;
 
+  const { x, y, size, anchor } = labels.subtitle;
+  addSubtitle.style.left = `${x / canvas.width * 100}%`;
+  addSubtitle.style.top = `${y / canvas.height * 100}%`;
+  addSubtitle.style.fontSize = `${size * 0.85 / canvas.width * 100}cqw`;
+  addSubtitle.style.translate = anchor === 'start' ? '' : '-50%';
+
+  const rows = overlay.querySelectorAll<SVGGElement>('[data-clip-index]');
+  for (const row of Array.from(rows)) {
+    const index = Number(row.dataset.clipIndex);
+    const part = timeline.clips[index];
+    expect(part?.clip.chapter, 'Missing outline chapter');
+    stageAction(row, `View opening: ${part.clip.chapter.title}`, () => {
+      finishText(true);
+      jump(part.offset + openingTime(part.clip));
+    });
+  }
+
   for (const [name, title] of Object.entries(stageFields)) {
     const field = name as StageField;
     const group = overlay.querySelector<SVGGElement>(`[data-field=${field}]`);
@@ -233,29 +299,10 @@ function renderText(view: typeof frame) {
 
     if (textDraft?.field === field) {
       group.classList.add('editing');
-      const { x, y, size, width, anchor, weight } = labels[field];
-      editor.style.fontWeight = String(weight);
-      editor.style.textAlign = anchor === 'start' ? 'left' : 'center';
-      editor.style.transform = anchor === 'start' ? 'translateY(-50%)' : 'translate(-50%, -50%)';
-      editor.style.left = `${x / canvas.width * 100}%`;
-      editor.style.top = `${y / canvas.height * 100}%`;
-      editor.style.fontSize = `${size / canvas.width * 100}cqw`;
-      editor.style.maxWidth = `${width / canvas.width * 100}%`;
-      continue;
+      positionEditor(field, labels);
+    } else {
+      stageAction(group, `Edit ${title.toLowerCase()} on stage`, () => startText(field));
     }
-
-    group.setAttribute('role', 'button');
-    group.setAttribute('aria-label', `Edit ${title.toLowerCase()} on stage`);
-    group.setAttribute('tabindex', '0');
-    // Blur can replace the SVG between mousedown and click. Commit inside the click instead.
-    group.onmousedown = event => event.preventDefault();
-    group.onclick = () => startText(field);
-    group.onkeydown = event => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-
-      event.preventDefault();
-      startText(field);
-    };
   }
 }
 
@@ -652,7 +699,7 @@ function thumbnail() {
       chapterSubtitle: input('subtitle').value.trim() || null,
       toc: chapterOutline(cut, frame.clipIndex, title),
       chapterOpacity: 1,
-    });
+    }, undefined, 'thumbnail-wash');
   } else {
     show.textContent = 'No opening';
   }
@@ -920,7 +967,6 @@ function startText(field: StageField) {
   }
 
   editor.value = frame[frameField(field)] ?? '';
-  editor.maxLength = input(field).maxLength;
   editor.setAttribute('aria-label', `${stageFields[field]} on stage`);
   editor.hidden = false;
   renderText(frame);
@@ -948,21 +994,35 @@ function finishText(commit: boolean) {
 }
 
 addOnStage.onclick = () => startText('caption');
+addSubtitle.onmousedown = event => event.preventDefault();
+addSubtitle.onclick = () => startText('subtitle');
+editor.onbeforeinput = event => {
+  // Delete a character, not the layout break, at either end of a wrapped line.
+  const { selectionStart: caret, selectionEnd, value } = editor;
+  if (caret !== selectionEnd || event.isComposing) return;
+
+  if (event.inputType === 'deleteContentBackward' && value[caret - 1] === '\n') {
+    editor.setSelectionRange(caret - 1, caret - 1);
+  } else if (event.inputType === 'deleteContentForward' && value[caret] === '\n') {
+    editor.setSelectionRange(caret + 1, caret + 1);
+  }
+};
 editor.oninput = () => {
   if (!textDraft) return;
 
   const { field, clip } = textDraft;
-  input(field).value = editor.value;
+  const value = editorText(field);
+  input(field).value = value;
   if (field === 'caption' && selection) {
     const caption = clip.captions[selection.index];
     expect(caption, 'Missing stage caption');
-    caption.text = editor.value;
+    caption.text = value;
     updateBars(clip);
   } else if ((field === 'chapter' || field === 'subtitle') && clip.chapter) {
-    clip.chapter[field === 'chapter' ? 'title' : 'subtitle'] = editor.value;
+    clip.chapter[field === 'chapter' ? 'title' : 'subtitle'] = value;
     thumbnail();
   } else if (field === 'boundary') {
-    clip.boundary = editor.value;
+    clip.boundary = value;
     thumbnail();
   }
 

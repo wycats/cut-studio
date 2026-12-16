@@ -1,4 +1,4 @@
-import { canvas, type TimelineFrameState } from './timeline.ts';
+import { canvas, type ChapterItem, type TimelineFrameState } from './timeline.ts';
 import type { Rect } from './schema.ts';
 
 export const typography = `@font-face {
@@ -40,12 +40,17 @@ function label(text: string, x: number, y: number, size: number, width: number) 
   return { text, x, y, size: fit, width, anchor: 'middle', weight: 550 };
 }
 
-type Label = ReturnType<typeof label>;
+type Label = ReturnType<typeof label> & { tracking?: string };
 
-function textElement({ text, x, y, size, anchor, weight }: Label, continuation = '') {
-  const second = continuation ? `<tspan x="${x}" dy="1.3em">${escape(continuation)}</tspan>` : '';
+export const subtitleLeading = 1.32;
 
-  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" dominant-baseline="central">${escape(text)}${second}</text>`;
+function textElement({ text, x, y, size, anchor, weight, tracking }: Label, continuation = '') {
+  const spacing = tracking ? ` letter-spacing="${tracking}"` : '';
+  const second = continuation
+    ? `<tspan x="${x}" dy="${subtitleLeading}em">${escape(continuation)}</tspan>`
+    : '';
+
+  return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}"${spacing} text-anchor="${anchor}" dominant-baseline="central">${escape(text)}${second}</text>`;
 }
 
 // Budget advances in em so Node and the browser lay out the same lines without a DOM measurement.
@@ -84,11 +89,12 @@ function subtitleLines(text: string, width: number) {
 function openingLayout({ chapter, chapterSubtitle, toc }: TimelineFrameState) {
   const width = toc ? 920 : 1080;
   const { first, second } = subtitleLines(chapterSubtitle ?? '', width);
-  const extra = second ? 76 : first ? 44 : 0;
-  const pitch = 80;
+  const extra = second ? 80 : first ? 48 : 0;
+  const pitch = 88;
   const height = (toc?.length ?? 0) * pitch + extra;
   const scale = toc ? Math.min(1, 560 / height) : 1;
-  const rows = toc?.map(({ title, state }, index) => {
+  const tracking = '-0.025em';
+  const rows = toc?.map(({ clipIndex, title, state }, index) => {
     const current = state === 'current';
     const text = current ? chapter ?? title : title;
     const offset = (index + 0.5) * pitch - height / 2 + (state === 'upcoming' ? extra : 0);
@@ -100,12 +106,16 @@ function openingLayout({ chapter, chapterSubtitle, toc }: TimelineFrameState) {
       width,
       anchor: 'start',
       weight: current ? 630 : 450,
+      tracking,
     };
 
-    return { state, title: titleLabel };
+    return { clipIndex, state, title: titleLabel };
   });
 
-  const title = rows?.find(row => row.state === 'current')?.title ?? label(chapter ?? '', 640, 360, 54, 1140);
+  const title = rows?.find(row => row.state === 'current')?.title ?? {
+    ...label(chapter ?? '', 640, 360, 54, 1140),
+    tracking,
+  };
   const subtitle = {
     text: first,
     x: title.x,
@@ -116,7 +126,14 @@ function openingLayout({ chapter, chapterSubtitle, toc }: TimelineFrameState) {
     weight: 430,
   };
 
-  return { chapter: title, subtitle, second, rows, scale };
+  const highlight = {
+    x: 128,
+    y: title.y - 36 * scale,
+    width: 1056,
+    height: (72 + extra) * scale,
+  };
+
+  return { chapter: title, subtitle, second, rows, scale, highlight };
 }
 
 export function overlayLayout(frame: TimelineFrameState) {
@@ -134,42 +151,66 @@ export function overlayLayout(frame: TimelineFrameState) {
   };
 }
 
+const markerRadius = { done: 17, current: 21, upcoming: 19 };
+
+function marker(state: ChapterItem['state'], index: number, tint: TimelineFrameState['tint']) {
+  const { accent, paper, ink } = palettes[tint];
+  const radius = markerRadius[state];
+  if (state === 'done') {
+    return `<circle r="${radius}" fill="${accent}" opacity=".82"/>` +
+      `<path d="M-7 0l5 5L7 -5" fill="none" stroke="${paper}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+
+  const badge = state === 'current'
+    ? `<circle r="26" fill="${accent}" opacity=".08"/>` +
+      `<circle r="${radius}" fill="${accent}" fill-opacity=".13" stroke="${accent}" stroke-width="1.5"/>`
+    : `<circle r="${radius}" fill="none" stroke="${ink}" stroke-opacity=".22"/>`;
+  const color = state === 'current' ? `fill="${accent}"` : 'opacity=".58"';
+  const number = String(index + 1).padStart(2, '0');
+
+  return badge + `<text ${color} text-anchor="middle" dominant-baseline="central" font-size="17" font-weight="600" style="font-variant-numeric:tabular-nums">${number}</text>`;
+}
+
 function openingCard(frame: TimelineFrameState, labels: ReturnType<typeof overlayLayout>) {
-  const { accent } = palettes[frame.tint];
-  const { rows, scale, chapter, subtitle, second } = labels;
+  const { accent, ink } = palettes[frame.tint];
+  const { rows, scale, chapter, subtitle, second, highlight } = labels;
+  const opacity = frame.chapterOpacity;
   const detail = frame.chapterSubtitle
-    ? `<g data-field="subtitle" fill-opacity=".74" opacity="${frame.chapterOpacity}">${textElement(subtitle, second)}</g>`
+    ? `<g data-field="subtitle" fill-opacity=".74" opacity="${opacity}">${textElement(subtitle, second)}</g>`
     : '';
 
   if (!rows) {
-    return `<g data-field="chapter" opacity="${frame.chapterOpacity}">` +
-      `<rect x="600" y="291" width="80" height="4" fill="${accent}"/>` +
+    return `<g data-field="chapter" opacity="${opacity}">` +
+      `<rect x="600" y="291" width="80" height="4" rx="2" fill="${accent}"/>` +
       `${textElement(chapter)}</g>${detail}`;
   }
 
   const parts: string[] = [];
-  for (const [index, { state, title }] of rows.entries()) {
+  for (const [index, { clipIndex, state, title }] of rows.entries()) {
+    const next = rows[index + 1];
+    if (next) {
+      const start = title.y + markerRadius[state] * scale;
+      const end = next.title.y - markerRadius[next.state] * scale;
+      parts.push(`<path d="M182 ${start}V${end}" stroke="${ink}" stroke-opacity=".14" opacity="${opacity}"/>`);
+    }
+
     const current = state === 'current';
-    parts.push(
-      `<g data-state="${state}">`,
-      `<g transform="translate(182 ${title.y}) scale(${scale})" opacity="${frame.chapterOpacity}">`,
-    );
-    if (current) {
-      parts.push(`<rect x="-46" y="-17" width="4" height="34" rx="2" fill="${accent}"/>`);
-    }
-
-    if (state === 'done') {
-      parts.push(`<path d="M-9 0l6 6L9 -7" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>`);
-    } else {
-      const number = String(index + 1).padStart(2, '0');
-      const color = current ? `fill="${accent}"` : 'opacity=".58"';
-      parts.push(`<text ${color} text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="600" style="font-variant-numeric:tabular-nums">${number}</text>`);
-    }
-
     const style = current ? 'data-field="chapter"' : `fill-opacity="${state === 'done' ? 0.48 : 0.68}"`;
+    if (current) {
+      parts.push(
+        `<g data-state="current">`,
+        `<rect ${rect(highlight)} rx="14" fill-opacity=".04" stroke="${ink}" stroke-opacity=".1" opacity="${opacity}"/>`,
+      );
+    } else {
+      parts.push(
+        `<g data-state="${state}" data-clip-index="${clipIndex}">`,
+        `<rect x="${highlight.x}" y="${title.y - 28 * scale}" width="${highlight.width}" height="${56 * scale}" fill="transparent"/>`,
+      );
+    }
+
     parts.push(
-      '</g>',
-      `<g ${style} opacity="${frame.chapterOpacity}">${textElement(title)}</g>`,
+      `<g transform="translate(182 ${title.y}) scale(${scale})" opacity="${opacity}">${marker(state, index, frame.tint)}</g>`,
+      `<g ${style} opacity="${opacity}">${textElement(title)}</g>`,
       current ? detail : '',
       '</g>',
     );
@@ -178,7 +219,7 @@ function openingCard(frame: TimelineFrameState, labels: ReturnType<typeof overla
   return parts.join('');
 }
 
-export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(frame)) {
+export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(frame), washId = 'opening-wash') {
   const { viewport, boundary, chapter, spotlight, ring, caption } = frame;
   const { paper, ink, chip, accent } = palettes[frame.tint];
   const page = path({ x: 0, y: 0, ...canvas });
@@ -188,6 +229,19 @@ export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="100%" height="100%" font-family="Geist, sans-serif" font-weight="550" fill="${ink}">`,
     `<path fill="${paper}" fill-rule="evenodd" d="${page}${chapter ? '' : path(viewport, 10)}"/>`,
   ];
+
+  if (chapter) {
+    const { highlight, rows } = labels;
+    const center = highlight.y + highlight.height / 2;
+    const strength = frame.tint === 'light' ? '.05' : '.07';
+    parts.push(
+      `<defs><radialGradient id="${washId}">`,
+      `<stop stop-color="${accent}" stop-opacity="${strength}"/>`,
+      `<stop offset="1" stop-color="${accent}" stop-opacity="0"/>`,
+      '</radialGradient></defs>',
+      `<ellipse cx="${rows ? 476 : 640}" cy="${center}" rx="720" ry="340" fill="url(#${washId})" opacity="${frame.chapterOpacity}"/>`,
+    );
+  }
 
   if (boundary) {
     parts.push(

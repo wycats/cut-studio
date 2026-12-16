@@ -28,11 +28,13 @@ completed chapters and highlights the current one with its subtitle. Clear the
 **Subtitle** field to remove it.
 
 With playback paused and the targeting tools off, click a caption, opening
-card title, subtitle or boundary pill on the stage to edit it. Click the empty bottom
-gutter to add a caption at the playhead. The Inspector and timeline follow the
-edit. Press Enter or click away to commit one undoable change, or Esc to
-cancel. Leaving the text blank cancels the edit. Internal preview disclosure
-pills are locked.
+card title, subtitle or boundary pill on the stage to edit it. Click another
+outline row to jump to that chapter’s opening. Hover below the active title
+and click **Add subtitle…** to add one. Longer subtitles wrap automatically
+as you type. Click the empty bottom gutter to add a caption at the playhead.
+The Inspector and timeline follow the edit. Press Enter or click away to commit
+one undoable change, or Esc to cancel. Leaving the text blank cancels the edit.
+Internal preview disclosure pills are locked.
 
 Outside text fields, use Space for playback, ←/→ to step one output frame,
 Esc to deselect, and Delete or Backspace to remove a selected bar. Undo with

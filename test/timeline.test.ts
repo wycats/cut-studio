@@ -131,9 +131,9 @@ describe('deterministic timeline', () => {
     expect(at(0).toc).toBeNull();
     const card = at(middle.offset + 100);
     expect(card.toc).toEqual([
-      { title: 'Setup', state: 'done' },
-      { title: 'Setup', state: 'current' },
-      { title: 'Deploy & verify', state: 'upcoming' },
+      { clipIndex: 1, title: 'Setup', state: 'done' },
+      { clipIndex: 2, title: 'Setup', state: 'current' },
+      { clipIndex: 3, title: 'Deploy & verify', state: 'upcoming' },
     ]);
     expect(card.chapterOpacity).toBeCloseTo(0.875);
     expect(renderOverlay(card)).toContain('Deploy &amp; verify');

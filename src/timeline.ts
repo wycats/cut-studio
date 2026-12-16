@@ -14,7 +14,8 @@ import {
 export const canvas = { width: 1280, height: 720 };
 export const fps = 30;
 
-interface ChapterItem {
+export interface ChapterItem {
+  readonly clipIndex: number;
   readonly title: string;
   readonly state: 'done' | 'current' | 'upcoming';
 }
@@ -135,9 +136,13 @@ export function chapterOutline(cut: CutManifest, current: number, title: string)
   const items: ChapterItem[] = [];
   for (const [index, clip] of cut.clips.entries()) {
     if (index === current) {
-      items.push({ title, state: 'current' });
+      items.push({ clipIndex: index, title, state: 'current' });
     } else if (clip.chapter) {
-      items.push({ title: clip.chapter.title, state: index < current ? 'done' : 'upcoming' });
+      items.push({
+        clipIndex: index,
+        title: clip.chapter.title,
+        state: index < current ? 'done' : 'upcoming',
+      });
     }
   }
 
