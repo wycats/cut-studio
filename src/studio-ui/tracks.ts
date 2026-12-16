@@ -1,5 +1,5 @@
 import { expect } from '@workspace/utils/expect';
-import type { Clip, Interval, Take } from '../schema.ts';
+import type { Clip, Interval, Take, TakeEvent } from '../schema.ts';
 import { boxAt, latencyWindows } from '../timeline.ts';
 
 export const trackNames = {
@@ -25,9 +25,16 @@ export function time(ms: number) {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
+export const anchorNames = {
+  'prompt-submitted': 'Prompt',
+  'approval-visible': 'Approval',
+  verified: 'Verified',
+};
+
+type Anchor = TakeEvent & { event: keyof typeof anchorNames };
+
 export function anchors(take: Take) {
-  return take.events.filter(({ event }) =>
-    event === 'prompt-submitted' || event === 'approval-visible' || event === 'verified');
+  return take.events.filter((pin): pin is Anchor => Object.hasOwn(anchorNames, pin.event));
 }
 
 export function selectedItem(clip: Clip, { track, index }: Selection) {
@@ -151,7 +158,7 @@ export function drawTracks(
     pin.setAttribute('aria-label', `${event} · ${time(tMs)}`);
 
     const label = document.createElement('span');
-    label.textContent = event;
+    label.textContent = anchorNames[event];
     label.dataset.time = time(tMs);
     pin.append(label);
 

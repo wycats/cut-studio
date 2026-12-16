@@ -17,6 +17,7 @@ import {
 } from '../timeline.ts';
 import { setupLibrary, setupSequence } from './sequence.ts';
 import {
+  anchorNames,
   anchors,
   button,
   drawTracks,
@@ -167,10 +168,6 @@ function renderMedia(crop: Rect) {
   }
 }
 
-function clock(ms: number, total: number) {
-  return `${(ms / 1000).toFixed(2)} / ${time(total)}`;
-}
-
 function seek(t: number, refresh = false) {
   const previous = frame;
   frame = evaluateCutAt(cut, takes, t);
@@ -190,11 +187,12 @@ function seek(t: number, refresh = false) {
   if (refresh) controls();
   sequence.progress((frame.outputMs - offset) / (end - offset));
 
-  const aligned = anchors(take).find(pin => pin.tMs === frame.sourceMs);
+  element('time').textContent = (t / 1000).toFixed(2);
+  element('source').textContent = (frame.sourceMs / 1000).toFixed(2);
+
+  const aligned = frame.chapter ? undefined : anchors(take).find(pin => pin.tMs === frame.sourceMs);
   const label = frame.chapter ? 'Opening card' : aligned?.event ?? (frame.accelerated ? '4×' : '');
-  element('time').textContent = clock(t, timeline.durationMs);
-  element('source').textContent = clock(frame.sourceMs, take.provenance.durationMs);
-  element('current-event').textContent = label;
+  element('current-event').textContent = aligned ? anchorNames[aligned.event] : label;
   const elapsed = time(frame.chapter ? position : frame.sourceMs);
   scrub.setAttribute('aria-valuetext', label ? `${label} · ${elapsed}` : elapsed);
   markPins();
@@ -569,8 +567,9 @@ function renderTargets(view: typeof frame) {
     node.setAttribute('aria-label', target);
     const region = project(box, take, view);
     place(node, region, canvas);
-    const topGap = (region.y - frame.viewport.y) / canvas.height * targets.clientHeight;
+    const topGap = region.y / canvas.height * targets.clientHeight;
     node.classList.toggle('top-region', topGap < 22);
+    node.classList.toggle('right-region', region.x > canvas.width / 2);
   }
 
   for (const extra of buttons.slice(count)) extra.remove();
@@ -655,11 +654,13 @@ function anchorControls() {
   const group = element('anchors');
   const label = edge === 'startMs' ? 'Snap start' : 'Snap end';
   group.setAttribute('aria-label', label);
-  for (const chip of Array.from(group.querySelectorAll('button'))) {
-    const tMs = Number(chip.dataset.ms);
-    chip.title = `${label} to ${time(tMs)}`;
-    chip.disabled = edge === 'startMs' ? tMs < min || tMs >= item.endMs : tMs <= item.startMs || tMs > max;
-    chip.setAttribute('aria-pressed', String(tMs === item[edge]));
+  for (const snap of Array.from(group.querySelectorAll('button'))) {
+    const tMs = Number(snap.dataset.ms);
+    snap.title = `${label} to ${seconds(tMs)}s`;
+    snap.disabled = edge === 'startMs'
+      ? tMs < min || tMs >= item.endMs
+      : tMs <= item.startMs || tMs > max;
+    snap.setAttribute('aria-pressed', String(tMs === item[edge]));
   }
 }
 
@@ -691,8 +692,15 @@ function inspect() {
   input('caption').hidden = !('text' in item);
   if ('text' in item) input('caption').value = item.text;
 
-  element('detail').textContent = 'target' in item ? `Region · ${item.target}` :
-    'rate' in item ? `${time((item.endMs - item.startMs) * 0.75)} saved` : '';
+  element('detail').hidden = 'text' in item;
+  if ('target' in item) {
+    element('detail-label').textContent = 'Region';
+    element('detail-value').textContent = item.target;
+  } else if ('rate' in item) {
+    element('detail-label').textContent = 'Time saved';
+    element('detail-value').textContent = time((item.endMs - item.startMs) * 0.75);
+  }
+
   input('startMs').value = seconds(item.startMs);
   input('endMs').value = seconds(item.endMs);
   anchorControls();
@@ -794,10 +802,15 @@ function navigation() {
   const group = element('anchors');
   group.replaceChildren();
   for (const { event, tMs } of anchors(entry().take)) {
-    const chip = button(group, event, () => {
+    const snap = button(group, anchorNames[event], () => {
       if (selection) trim(selection, edge, tMs);
     });
-    chip.dataset.ms = String(tMs);
+    snap.dataset.ms = String(tMs);
+    snap.setAttribute('aria-label', event);
+
+    const timestamp = document.createElement('small');
+    timestamp.textContent = `${seconds(tMs)}s`;
+    snap.append(timestamp);
   }
 }
 
@@ -805,9 +818,9 @@ function controls() {
   sequence.render(timeline.clips, frame.clipIndex);
   const { clip, take } = entry();
   const preview = take.provenance.buildTarget === 'internal-preview';
-  const palette = palettes[clip.tint];
-  input('boundary').style.background = palette.chip;
-  input('boundary').style.color = palette.ink;
+  element('duration').textContent = time(timeline.durationMs);
+  element('source-duration').textContent = time(take.provenance.durationMs);
+
   input('boundary').value = clip.boundary ?? '';
   input('boundary').disabled = preview;
   input('pill').checked = !!clip.boundary;

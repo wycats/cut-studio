@@ -34,6 +34,7 @@
       <div id="takes"></div>
     </section>
     <section class="workspace" aria-label="Cut preview and timeline">
+      <span id="hint" role="status" hidden></span>
       <div class="monitor">
         <div id="stage">
           <div id="viewport"></div>
@@ -42,15 +43,20 @@
           <button id="add-subtitle" hidden>Add subtitle…</button>
           <textarea id="stage-text" rows="1" hidden autocomplete="off"></textarea>
           <div id="targets"></div>
-          <span id="hint" role="status" hidden></span>
         </div>
       </div>
       <div class="timeline">
         <div class="transport row">
           <button id="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z"/><path d="M5 3h4v14H5zm7 0h4v14h-4z"/></svg></button>
-          <span class="clock"><span id="time"></span> <small>output</small></span>
-          <span class="muted" aria-hidden="true">·</span>
-          <span class="clock"><span id="source"></span> <small>source</small></span>
+          <span class="clock">
+            <small>Output</small>
+            <span><span id="time"></span> / <span id="duration"></span></span>
+          </span>
+          <span class="muted" aria-hidden="true"></span>
+          <span class="clock">
+            <small>Source</small>
+            <span><span id="source"></span> / <span id="source-duration"></span></span>
+          </span>
           <span id="current-event"></span>
           <span id="trim-feedback" role="status"></span>
           <span id="builds"></span>
@@ -91,7 +97,7 @@
         <p id="empty"></p>
         <div id="inspector" hidden>
           <input id="caption" aria-label="Caption text" maxlength="86">
-          <div id="detail"></div>
+          <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
           <div class="timing">
             <label>Start <span class="seconds"><input id="startMs" aria-label="Start in seconds" type="number" min="0" step="0.001">s</span></label>
             <span>→</span>

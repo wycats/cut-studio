@@ -9,17 +9,19 @@ pnpm --filter @workspace/demo-studio run studio
 
 Open <http://127.0.0.1:4178>. The default `example` cut uses a small, clearly
 synthetic [SVG still](sample/studio/example/capture.svg), not VS Code evidence.
-Click the **approval-visible** pin, select **Punch in**, then click **Confirm**
-on the still. While a tool is armed, the stage shows the full capture. Click a
-region to add an interval, or retarget the interval already under the playhead
-on that track without changing its timing. Only regions tracked at the start
-of the interval are offered. Press Esc, click empty stage space, toggle the tool
-off or start playback to restore the previous selection.
+Click the **Approval** pin, select **Punch in**, then click **Confirm** on the
+still. While a tool is armed, the stage shows the full capture. Hover over a
+region or tab to it to see its name. Click a region to add an interval, or
+retarget the interval already under the playhead on that track without changing
+its timing. Only regions tracked at the start of the interval are offered.
+Press Esc, click empty stage space, toggle the tool off or start playback to
+restore the previous selection.
 
-Select a bar to inspect it, drag either edge to preview the trim, or focus
-**Start** or **End** and choose an event chip. Times are editable in seconds
-with millisecond precision. **Caption** focuses the new or existing caption
-at the playhead. Click or drag on the ruler or an empty lane to scrub.
+Select a bar to inspect it or drag either edge to preview the trim. Focus
+**Start** or **End**, then choose an event to snap that edge to its source time.
+Times are editable in seconds with millisecond precision. **Caption** focuses
+the new or existing caption at the playhead. Click or drag on the ruler or an
+empty lane to scrub.
 
 Under **Opening card**, enter a chapter title and optionally a short subtitle
 (up to 120 characters). A single chapter gets a centered title. With two or
