@@ -85,7 +85,7 @@ function openingLayout({ chapter, chapterSubtitle, toc }: TimelineFrameState) {
   const width = toc ? 920 : 1080;
   const { first, second } = subtitleLines(chapterSubtitle ?? '', width);
   const extra = second ? 76 : first ? 44 : 0;
-  const pitch = 96;
+  const pitch = 80;
   const height = (toc?.length ?? 0) * pitch + extra;
   const scale = toc ? Math.min(1, 560 / height) : 1;
   const rows = toc?.map(({ title, state }, index) => {
@@ -162,11 +162,11 @@ function openingCard(frame: TimelineFrameState, labels: ReturnType<typeof overla
       parts.push(`<path d="M-9 0l6 6L9 -7" fill="none" stroke="${accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>`);
     } else {
       const number = String(index + 1).padStart(2, '0');
-      const color = current ? `fill="${accent}"` : 'opacity=".48"';
+      const color = current ? `fill="${accent}"` : 'opacity=".58"';
       parts.push(`<text ${color} text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="600" style="font-variant-numeric:tabular-nums">${number}</text>`);
     }
 
-    const style = current ? 'data-field="chapter"' : `fill-opacity="${state === 'done' ? 0.48 : 0.58}"`;
+    const style = current ? 'data-field="chapter"' : `fill-opacity="${state === 'done' ? 0.48 : 0.68}"`;
     parts.push(
       '</g>',
       `<g ${style} opacity="${frame.chapterOpacity}">${textElement(title)}</g>`,

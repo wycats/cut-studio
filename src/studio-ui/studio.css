@@ -512,17 +512,22 @@ aside .row svg { flex: none; }
 #show {
   grid-row: span 2;
   align-self: center;
-  aspect-ratio: 16/9;
   width: 100%;
   overflow: hidden;
   border: 1px solid #414141;
 }
+#show svg {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/9;
+  pointer-events: none;
+}
+#subtitle { grid-column: 1 / -1; }
 #subtitle:disabled { opacity: .55; }
-#show svg { pointer-events: none; }
-#show:disabled { border-style: dashed; color: var(--muted); font-size: 12px; }
+#show:disabled { aspect-ratio: 16/9; border-style: dashed; color: var(--muted); font-size: 12px; }
 #show:disabled ~ label:not(:focus-within) { opacity: .55; }
 #show:not(:disabled):hover { border-color: #ededed; }
-.opening label { grid-column: 1 / -1; font-size: 12px; justify-content: space-between; color: var(--muted); }
+.opening label { font-size: 12px; justify-content: space-between; color: var(--muted); }
 .seconds { padding: 6px 9px; color: var(--muted); gap: 2px; }
 .seconds input { width: 100%; color: #ededed; appearance: textfield; }
 .seconds input::-webkit-inner-spin-button { appearance: none; }
