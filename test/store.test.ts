@@ -58,7 +58,24 @@ it('streams byte ranges and persists only valid same-origin edits atomically', a
     const saved = await readFile(join(root, 'cuts', 'edit.json'), 'utf8');
     expect(JSON.parse(saved)).toEqual(cut);
     expect(await readdir(join(root, 'cuts'))).toEqual(['edit.json']);
-    expect((await (await fetch(`${origin}/api/project`)).json()).cut).toEqual(cut);
+
+    const projectRes = await fetch(`${origin}/api/project`);
+    const etag = projectRes.headers.get('etag');
+    expect(etag).toBeTruthy();
+    expect((await projectRes.json()).cut).toEqual(cut);
+
+    // External edits to the JSON file on disk are visible on reload and reject stale saves.
+    const external = { ...cut, inset: 0.9 };
+    await writeFile(join(root, 'cuts', 'edit.json'), JSON.stringify(external, null, 2) + '\n');
+    const stale = await fetch(`${origin}/api/cut`, {
+      method: 'PUT',
+      headers: { origin, 'content-type': 'application/json', 'if-match': etag ?? '' },
+      body: JSON.stringify({ ...cut, inset: 0.86 }),
+    });
+    expect(stale.status).toBe(409);
+
+    const reloaded = await fetch(`${origin}/api/project`);
+    expect((await reloaded.json()).cut).toEqual(external);
   } finally {
     await server.close();
   }

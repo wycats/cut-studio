@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,10 +18,28 @@ import { takeFor, validateCut } from './timeline.ts';
 export const sampleRoot = fileURLToPath(new URL('../sample/', import.meta.url));
 export const geist = new URL(import.meta.resolve('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'));
 
+export class CutConflictError extends Error {
+  readonly current: CutManifest;
+  readonly revision: string;
+
+  constructor(current: CutManifest, revision: string) {
+    super('Cut changed on disk since this tab loaded.');
+    this.name = 'CutConflictError';
+    this.current = current;
+    this.revision = revision;
+  }
+}
+
 export interface ProjectStore {
   project: StudioProject;
+  revision: string;
   mediaPath(pin: string): string;
-  save(input: unknown): Promise<CutManifest>;
+  reload(): Promise<{ project: StudioProject; revision: string }>;
+  save(input: unknown, expectedRevision?: string): Promise<{ cut: CutManifest; revision: string }>;
+}
+
+function cutRevision(cut: CutManifest) {
+  return createHash('sha256').update(JSON.stringify(cut)).digest('hex').slice(0, 16);
 }
 
 async function file(root: string, ...parts: string[]) {
@@ -114,15 +132,45 @@ export async function openProject(root: string, name: string, pins: string[] = [
   validateCut(cut, takes);
 
   const project = { name, takes, cut };
+  let revision = cutRevision(cut);
+
+  async function refreshFromDisk() {
+    const onDisk = await readCut(path);
+    if (!onDisk) return { project, revision };
+
+    for (const pin of new Set(onDisk.clips.map(clip => clip.take))) {
+      if (takes[pin]) continue;
+
+      const source = pin === 'studio@example' ? sampleRoot : root;
+      const loaded = await loadTake(source, pin);
+      takes[pin] = loaded.take;
+      media.set(pin, loaded.path);
+    }
+
+    validateCut(onDisk, takes);
+    project.cut = onDisk;
+    revision = cutRevision(onDisk);
+    return { project, revision };
+  }
+
   return {
     project,
+    get revision() {
+      return revision;
+    },
     mediaPath(pin) {
       const path = media.get(pin);
       if (!path) throw new Error('Unknown media');
 
       return path;
     },
-    async save(input) {
+    reload: refreshFromDisk,
+    async save(input, expectedRevision) {
+      await refreshFromDisk();
+      if (expectedRevision && expectedRevision !== revision) {
+        throw new CutConflictError(project.cut, revision);
+      }
+
       const next = CutManifestSchema.parse(input);
       validateCut(next, takes);
 
@@ -136,7 +184,8 @@ export async function openProject(root: string, name: string, pins: string[] = [
       }
 
       project.cut = next;
-      return next;
+      revision = cutRevision(next);
+      return { cut: next, revision };
     },
   };
 }

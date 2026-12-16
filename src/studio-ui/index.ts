@@ -51,6 +51,7 @@ font.textContent = typography;
 document.head.append(font);
 
 const response = await fetch('/api/project');
+let revision = response.headers.get('etag')?.replace(/^"|"$/g, '') ?? '';
 const projectData = StudioProjectSchema.parse(await response.json());
 const { name, takes } = projectData;
 let cut = projectData.cut;
@@ -1131,17 +1132,66 @@ element('show').onclick = () => {
 new ResizeObserver(draw).observe(rail);
 
 const save = element<HTMLButtonElement>('save');
+let syncInFlight = false;
+
+async function syncFromDisk() {
+  if (syncInFlight || playing || gesture || textDraft || save.disabled) return;
+  if (JSON.stringify(cut) !== cleanCut) return;
+
+  syncInFlight = true;
+  try {
+    const res = await fetch('/api/project');
+    if (!res.ok) return;
+
+    const nextRevision = res.headers.get('etag')?.replace(/^"|"$/g, '') ?? '';
+    if (!nextRevision || nextRevision === revision) return;
+
+    const nextProject = StudioProjectSchema.parse(await res.json());
+    Object.assign(takes, nextProject.takes);
+    validateCut(nextProject.cut, takes);
+    revision = nextRevision;
+    cut = nextProject.cut;
+    cleanCut = JSON.stringify(cut);
+    cleanStatus = 'Reloaded from disk';
+    timeline = layout(cut, takes);
+    selection = null;
+    seek(Math.min(frame.outputMs, timeline.durationMs), true);
+    historyStatus();
+  } catch {
+    // Ignore transient reload errors while polling.
+  } finally {
+    syncInFlight = false;
+  }
+}
+
+window.addEventListener('focus', () => { void syncFromDisk(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void syncFromDisk();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') void syncFromDisk();
+}, 2000);
+
 save.onclick = async () => {
   const current = JSON.stringify(cut);
   save.disabled = true;
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (revision) headers['If-Match'] = `"${revision}"`;
+
     const response = await fetch('/api/cut', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: current,
     });
+    if (response.status === 409) {
+      status.textContent = 'File changed on disk — reload or Save again to overwrite';
+      revision = response.headers.get('etag')?.replace(/^"|"$/g, '') ?? '';
+      return;
+    }
     if (!response.ok) throw new Error(await response.text());
 
+    revision = response.headers.get('etag')?.replace(/^"|"$/g, '') ?? revision;
     cleanCut = current;
     cleanStatus = 'Saved';
     historyStatus();

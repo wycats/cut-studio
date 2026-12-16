@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { expect } from '@workspace/utils/expect';
-import { geist, type ProjectStore } from './project.ts';
+import { CutConflictError, geist, type ProjectStore } from './project.ts';
 
 const mediaTypes = {
   'capture.mp4': 'video/mp4',
@@ -100,9 +100,22 @@ export async function startStudio(store: ProjectStore, port = 0) {
       }
 
       try {
-        const saved = await store.save(await body(req));
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(saved));
+        const expected = typeof req.headers['if-match'] === 'string'
+          ? req.headers['if-match'].replace(/^"|"$/g, '')
+          : undefined;
+        const { cut: saved, revision } = await store.save(await body(req), expected);
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          ETag: `"${revision}"`,
+        }).end(JSON.stringify(saved));
       } catch (error) {
+        if (error instanceof CutConflictError) {
+          res.writeHead(409, {
+            'Content-Type': 'application/json',
+            ETag: `"${error.revision}"`,
+          }).end(JSON.stringify({ message: error.message, cut: error.current, revision: error.revision }));
+          return;
+        }
         if (error instanceof Error && 'code' in error) throw error;
 
         res.writeHead(400).end(error instanceof Error ? error.message : 'Invalid cut');
@@ -117,7 +130,11 @@ export async function startStudio(store: ProjectStore, port = 0) {
     }
 
     if (url === '/api/project') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(store.project));
+      const { project, revision } = await store.reload();
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        ETag: `"${revision}"`,
+      }).end(JSON.stringify(project));
       return;
     }
 
