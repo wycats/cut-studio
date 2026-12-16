@@ -742,11 +742,6 @@ function editSequence(change: (clips: Clip[]) => void, active: number, localMs =
   editor.blur();
   const applied = applyCut(({ clips }) => {
     change(clips);
-
-    // Reordering or inserting at the first seam can displace an unchaptered intro.
-    for (const clip of clips.slice(1)) {
-      clip.chapter ??= { title: sceneTitle(clip.take), durationMs: 1400 };
-    }
   }, null);
   if (!applied) return;
 

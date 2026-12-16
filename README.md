@@ -166,7 +166,9 @@ Each take has the same structure as the [example](sample/studio/example/):
 
 The [schemas](src/schema.ts) describe the complete v1 formats. Source tracks
 use half-open millisecond intervals, relative to each pinned take. Clips play
-in full with a separate opening card required after the first clip. The
+in full, with optional opening cards on any clip (clear **Chapter title** to
+make a clip continue smoothly under the previous chapter without adding a new
+outline row). The
 [timeline](src/timeline.ts) derives output time from card durations and declared
 4× spans. Only uninterrupted latency outside approval through verification is
 eligible. Internal-preview tint and disclosure stay locked through cards.

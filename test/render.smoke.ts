@@ -152,7 +152,7 @@ test('skim an unused video, drop before the intro and append again by double-cli
     assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio']);
     assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
     assert.ok(await blocks.first().locator('video').isVisible());
-    assert.ok(await blocks.last().locator('.clip-opening').isVisible());
+    assert.equal(await blocks.last().locator('.clip-opening').isVisible(), false);
 
     await page.locator('#undo').click();
     assert.equal(await blocks.count(), 1);
@@ -202,7 +202,7 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     await blocks.first().hover();
     await page.getByRole('button', { name: 'Remove clip 01: Finale' }).click();
     assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle']);
-    assert.equal(await chapter.inputValue(), 'Studio');
+    assert.equal(await chapter.inputValue(), '');
 
     await page.locator('#undo').click();
     assert.equal(await chapter.inputValue(), 'Finale');
@@ -213,7 +213,17 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
 
     await blocks.first().dragTo(blocks.last(), { targetPosition: { x: last.width - 8, y: 12 } });
     assert.deepEqual(await titles.allTextContents(), ['Middle', 'Studio']);
+    assert.equal(await blocks.last().locator('.clip-opening').isVisible(), false);
 
+    // Clearing the chapter title on a non-first clip makes it continue under the previous chapter.
+    await blocks.first().click();
+    await chapter.fill('');
+    await chapter.blur();
+    assert.equal(await blocks.first().locator('.clip-opening').isVisible(), false);
+    await page.locator('#undo').click();
+    assert.equal(await chapter.inputValue(), 'Middle');
+
+    await blocks.last().hover();
     await page.getByRole('button', { name: /Remove clip 02/ }).click();
     assert.equal(await blocks.count(), 1);
     assert.equal(await page.getByRole('button', { name: /Remove clip/ }).count(), 0);

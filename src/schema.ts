@@ -164,7 +164,7 @@ export const CutManifestSchema = z.strictObject({
   schemaVersion: version,
   inset: z.number().min(0.82).max(0.96).default(0.88),
   clips: z.array(ClipSchema).min(1),
-}).refine(cut => cut.clips.slice(1).every(clip => clip.chapter), 'Separate takes with chapter cards');
+});
 
 export type CutManifest = z.infer<typeof CutManifestSchema>;
 

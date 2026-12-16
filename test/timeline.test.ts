@@ -55,7 +55,7 @@ describe('versioned evidence', () => {
 
     expect(() => TakeBoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
     expect(() => TakeSchema.parse({ ...take, bounds: [frame, frame] })).toThrow();
-    expect(() => CutManifestSchema.parse({ ...cut, clips: [clip, clip] })).toThrow(/chapter/);
+    expect(CutManifestSchema.parse({ ...cut, clips: [clip, clip] }).clips).toHaveLength(2);
 
     clip.compression.push({ startMs: 2500, endMs: 3000, rate: 4 });
     expect(() => CutManifestSchema.parse(cut)).toThrow(/disjoint/);
@@ -114,6 +114,45 @@ describe('deterministic timeline', () => {
     expect(at(offset + 200)).toMatchObject({ chapterSubtitle: subtitle, toc: null });
     expect(renderOverlay(at(offset + 200))).toContain('Check &lt;changes&gt; &amp; approve.');
     expect(at(offset + 600)).toMatchObject({ chapter: null, chapterSubtitle: null, toc: null });
+  });
+
+  it('allows continuation clips without opening cards inside a multi-clip chapter outline', async () => {
+    const { cut, clip, takes, at } = await fixture();
+    cut.clips = [
+      { ...clip, chapter: { title: 'Part 1', durationMs: 500 } },
+      { ...clip, chapter: undefined },
+      { ...clip, chapter: { title: 'Part 2', durationMs: 600 } },
+    ];
+    validateCut(cut, takes);
+
+    const parts = layout(cut, takes).clips;
+    const continuation = parts[1];
+    const partTwo = parts[2];
+    requireValue(continuation, 'Missing continuation clip');
+    requireValue(partTwo, 'Missing second chapter clip');
+
+    expect(at(200)).toMatchObject({
+      clipIndex: 0,
+      chapter: 'Part 1',
+      toc: [
+        { clipIndex: 0, title: 'Part 1', state: 'current' },
+        { clipIndex: 2, title: 'Part 2', state: 'upcoming' },
+      ],
+    });
+    expect(at(continuation.offset)).toMatchObject({
+      clipIndex: 1,
+      sourceMs: 0,
+      chapter: null,
+      toc: null,
+    });
+    expect(at(partTwo.offset + 200)).toMatchObject({
+      clipIndex: 2,
+      chapter: 'Part 2',
+      toc: [
+        { clipIndex: 0, title: 'Part 1', state: 'done' },
+        { clipIndex: 2, title: 'Part 2', state: 'current' },
+      ],
+    });
   });
 
   it('marks progress by clip position even with repeated titles and an unchaptered intro', async () => {
