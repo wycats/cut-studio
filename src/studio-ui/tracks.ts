@@ -131,10 +131,16 @@ export function drawTracks(
   const magnitude = 10 ** Math.floor(Math.log10(spacing));
   const multiple = [1, 2, 5].find(n => n * magnitude >= spacing) ?? 10;
   const step = Math.max(1, multiple * magnitude);
-  for (let ms = 0; ms < duration - spacing / 2; ms += step) {
+  const divisions = multiple === 2 ? 4 : 5;
+  const minorStep = step / divisions;
+  for (let i = 0; i * minorStep < duration; i++) {
+    const ms = i * minorStep;
     const tick = document.createElement('span');
     tick.style.left = position(ms);
-    tick.textContent = `${ms / 1000}s`;
+    if (i % divisions === 0 && ms < duration - spacing / 2) {
+      tick.textContent = `${ms / 1000}s`;
+    }
+
     scale.append(tick);
   }
 
