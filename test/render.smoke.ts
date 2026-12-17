@@ -193,6 +193,39 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'Middle']);
     assert.equal(await chapter.inputValue(), 'Finale');
 
+    // Keyboard / single-pointer reorder parity buttons move clips without dragging,
+    // keeping focus on the moved clip's button across repeated presses.
+    const moveFirstRight = page.getByRole('button', { name: 'Move clip 01 right: Finale' });
+    await moveFirstRight.focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await titles.allTextContents(), ['Studio', 'Finale', 'Middle']);
+    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+      'Move clip 02 right: Finale',
+    );
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle', 'Finale']);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+      'Move clip 03 right: Finale',
+    );
+    assert.equal(
+      await page.getByRole('button', { name: 'Move clip 03 right: Finale' }).getAttribute('aria-disabled'),
+      'true',
+    );
+    await page.getByRole('button', { name: 'Move clip 03 left: Finale' }).click();
+    await page.getByRole('button', { name: 'Move clip 02 left: Finale' }).click();
+    assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'Middle']);
+    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(
+      await page.getByRole('button', { name: 'Move clip 01 left: Finale' }).getAttribute('aria-disabled'),
+      'true',
+    );
+    for (let step = 0; step < 4; step += 1) {
+      await page.locator('#undo').click();
+    }
+
     await page.locator('#undo').click();
     assert.equal(await chapter.inputValue(), '');
     assert.equal(await page.locator('#scrub').inputValue(), '5900');

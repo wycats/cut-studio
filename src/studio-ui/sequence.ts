@@ -146,14 +146,51 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
     const caption = label(node, 'frame-caption');
     const title = label(caption, 'clip-title');
     const length = label(caption, 'clip-duration');
-    const remove = button(root, '×', () => actions.remove(index));
-    remove.className = 'remove-clip';
+
+    // Adjacent non-overlapping clip controls satisfy WCAG 2.5.7 (single-pointer
+    // reorder parity for draggable clips) and WCAG 2.5.8 (>=24x24px non-overlapping
+    // targets) without floating an inset remove button over the clip hit box.
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'clip-actions';
+    root.append(actionsRow);
+
+    const moveLeft = button(actionsRow, '←', () => {
+      if (index === 0) return;
+
+      const target = index - 1;
+      actions.reorder(index, target);
+      blocks[target]?.moveLeft.focus({ preventScroll: true });
+    });
+    moveLeft.className = 'clip-action';
+    moveLeft.dataset.reorderLeft = '';
+
+    const moveRight = button(actionsRow, '→', () => {
+      if (index >= blocks.length - 1) return;
+
+      const target = index + 1;
+      actions.reorder(index, target);
+      blocks[target]?.moveRight.focus({ preventScroll: true });
+    });
+    moveRight.className = 'clip-action';
+    moveRight.dataset.reorderRight = '';
+
+    const remove = button(actionsRow, '×', () => {
+      const hadFocus = document.activeElement === remove;
+      actions.remove(index);
+      if (!hadFocus) return;
+
+      const survivor = blocks[Math.min(index, blocks.length - 1)];
+      if (!survivor) return;
+      (survivor.remove.hidden ? survivor.node : survivor.remove).focus({ preventScroll: true });
+    });
+    remove.className = 'clip-action remove-clip';
 
     dragSource(node, 'move', edge => actions.reorder(index, edge > index ? edge - 1 : edge));
 
     let pin: string | undefined;
 
-    function update({ clip, take, offset, end }: Part, active: boolean, multiple: boolean) {
+    function update({ clip, take, offset, end }: Part, active: boolean, total: number) {
+      const multiple = total > 1;
       if (pin !== clip.take) {
         pin = clip.take;
         node.querySelector('.thumbnail')?.remove();
@@ -179,11 +216,24 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
       node.title = multiple ? `${name} · Drag to reorder` : name;
       node.draggable = multiple;
       node.setAttribute('aria-pressed', String(active));
+
+      actionsRow.hidden = !multiple;
+      moveLeft.hidden = !multiple;
+      moveLeft.setAttribute('aria-disabled', String(index === 0));
+      moveLeft.setAttribute('aria-label', `Move clip ${number} left: ${name}`);
+      moveLeft.title = index === 0 ? 'Already first clip' : 'Move clip earlier';
+
+      moveRight.hidden = !multiple;
+      moveRight.setAttribute('aria-disabled', String(index === total - 1));
+      moveRight.setAttribute('aria-label', `Move clip ${number} right: ${name}`);
+      moveRight.title = index === total - 1 ? 'Already last clip' : 'Move clip later';
+
       remove.hidden = !multiple;
       remove.setAttribute('aria-label', `Remove clip ${number}: ${name}`);
+      remove.title = `Remove clip ${number}`;
     }
 
-    return { root, node, update };
+    return { root, node, moveLeft, moveRight, remove, update };
   }
 
   const blocks: ReturnType<typeof block>[] = [];
@@ -235,7 +285,7 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
     for (const part of parts) {
       const index = part.clipIndex;
       const item = blocks[index] ??= block(index);
-      item.update(part, index === active, parts.length > 1);
+      item.update(part, index === active, parts.length);
     }
 
     const next = blocks[active]?.node;

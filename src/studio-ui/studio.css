@@ -7,7 +7,7 @@
 * { box-sizing: border-box; }
 [hidden], .symbols { display: none !important; }
 body {
-  --header: 48px;
+  --header: 3rem;
   --line: #303030;
   --surface: #141414;
   --well: #101010;
@@ -25,7 +25,7 @@ body {
   background: #0a0a0a;
   color: var(--text);
   color-scheme: dark;
-  font: 13px/1.4 Geist, sans-serif;
+  font: 0.8125rem/1.4 Geist, sans-serif;
   font-variant-numeric: tabular-nums;
   accent-color: var(--text);
 }
@@ -69,11 +69,11 @@ svg:where(:not(#stage svg, #show svg)) {
   gap: 8px;
 }
 header {
-  height: var(--header);
+  min-height: var(--header);
   background: var(--surface);
-  padding: 0 20px;
+  padding: 0 1.25rem;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 header .mark {
   flex: none;
@@ -84,14 +84,14 @@ header .mark {
 }
 strong {
   white-space: nowrap;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -.035em;
 }
 .muted, small, #empty, #detail { color: var(--muted); }
 #name {
   color: var(--label);
-  font-size: 13px;
+  font-size: 0.8125rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -104,13 +104,13 @@ strong {
 #status, #builds {
   color: var(--warning);
   margin-left: auto;
-  font-size: 12px;
+  font-size: 0.75rem;
   max-height: 3em;
   overflow: auto;
 }
 header button {
   flex: none;
-  height: 28px;
+  min-height: 1.75rem;
   padding: 0 6px;
   font-weight: 500;
 }
@@ -168,7 +168,7 @@ main {
   grid-auto-rows: max-content;
   gap: 12px;
   padding: 2px 12px 12px;
-  font-size: 12px;
+  font-size: 0.75rem;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -222,7 +222,7 @@ main {
 .clip-duration {
   margin-left: auto;
   color: #ddd;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
 }
 .take-marks {
@@ -257,7 +257,7 @@ main {
   background: white;
   pointer-events: none;
 }
-.take button, .remove-clip {
+.take button {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -265,10 +265,10 @@ main {
   height: 24px;
   background: #0a0a0acc;
   color: white;
-  font-size: 18px;
+  font-size: 1.125rem;
   line-height: 1;
 }
-.take button:hover:not(:disabled), .remove-clip:hover:not(:disabled) { background: #414141; }
+.take button:hover:not(:disabled), .clip-action:hover:not(:disabled):not([aria-disabled=true]) { background: #414141; }
 
 /* Master filmstrip */
 .sequence {
@@ -276,7 +276,7 @@ main {
   grid-template-columns: var(--label-width) minmax(0, 1fr);
   align-items: center;
   padding-bottom: 10px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 #clips {
   overflow-x: auto;
@@ -287,8 +287,11 @@ main {
 }
 .clip {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 102px;
   flex-shrink: 0;
+  background: #101010;
 }
 .clip [aria-pressed] {
   position: relative;
@@ -309,11 +312,11 @@ main {
   border-right: 1px solid #ffffff66;
   background: color-mix(in srgb, var(--accent) 12%, var(--paper));
   color: var(--accent);
-  font: 600 12px Geist, sans-serif;
+  font: 600 0.75rem Geist, sans-serif;
 }
 .clip .frame-caption {
   padding: 12px 7px 5px;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 .clip .clip-duration {
   position: absolute;
@@ -322,9 +325,8 @@ main {
   padding: 1px 3px;
   border-radius: 2px;
   background: #000a;
-  font-size: 10px;
+  font-size: 0.625rem;
 }
-.clip [draggable=true] .clip-duration { right: 30px; }
 .clip [draggable=true] { cursor: grab; }
 .clip [aria-pressed]:focus-visible { outline: none; }
 .clip :is([aria-pressed=true], [aria-pressed]:focus-visible)::before {
@@ -350,20 +352,38 @@ main {
   box-shadow: 0 0 3px #0008;
   pointer-events: none;
 }
+.clip-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-top: 1px solid #242424;
+  background: #141414;
+}
+.clip-action {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #202020;
+  color: var(--label);
+  font-size: 0.875rem;
+  line-height: 1;
+}
+.clip-action[aria-disabled=true] {
+  opacity: .38;
+  cursor: not-allowed;
+}
 .remove-clip {
-  width: 20px;
-  height: 20px;
-  font-size: 16px;
+  margin-left: auto;
+  font-size: 1rem;
 }
-@media (hover: hover) {
-  .clip:not(:hover, :focus-within) .remove-clip {
-    opacity: 0;
-    pointer-events: none;
-  }
-  .clip:not(:hover, :focus-within) .clip-duration { right: 6px; }
-}
+.remove-clip:hover:not(:disabled) { color: #ff9393; }
 .dragging { opacity: .45; }
-#clips:has([data-drop]) .remove-clip { visibility: hidden; }
+#clips:has([data-drop]) .clip-actions { visibility: hidden; }
 .clip[data-drop]::after {
   content: '';
   position: absolute;
@@ -385,7 +405,7 @@ main {
   align-self: start;
   padding: 5px 10px;
   color: var(--tool);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-align: center;
   text-wrap: balance;
   overflow-wrap: anywhere;
@@ -397,7 +417,7 @@ main {
   margin: 28px 24px 18px;
 }
 @container (width < 440px) {
-  #hint { font-size: 11px; }
+  #hint { font-size: 0.6875rem; }
   .monitor { margin: 42px 12px 12px; }
 }
 #stage {
@@ -536,7 +556,7 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
   z-index: 1;
   background: white;
   color: var(--well);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
@@ -610,9 +630,9 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
   padding: 0 24px 17px 20px;
 }
 .transport {
-  min-height: 52px;
+  min-height: 3.25rem;
   gap: 16px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 #play {
   flex: none;
@@ -646,7 +666,7 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
   display: inline-block;
   min-width: 4.35ch;
   text-align: right;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 550;
   color: var(--text);
 }
@@ -666,8 +686,8 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
     flex-direction: column;
     gap: 0;
   }
-  #time, #source { font-size: 13px; }
-  #builds { font-size: 11px; }
+  #time, #source { font-size: 0.8125rem; }
+  #builds { font-size: 0.6875rem; }
 }
 
 @container (width < 480px) {
@@ -676,17 +696,17 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
     gap: 4px 8px;
     padding-block: 6px;
   }
-  .clock { font-size: 11px; }
+  .clock { font-size: 0.6875rem; }
   .transport > .muted { display: none; }
 }
 
 #tracks {
-  --row: 33px;
-  --ruler: 56px;
-  --scale: 28px;
+  --row: 2.0625rem;
+  --ruler: 3.5rem;
+  --scale: 1.75rem;
   display: grid;
   grid-template-columns: var(--label-width) minmax(0, 1fr);
-  font-size: 12px;
+  font-size: 0.75rem;
   border-block: 1px solid var(--line);
 }
 .labels span { color: var(--label); }
@@ -757,7 +777,7 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
   position: absolute;
   bottom: 0;
   padding: 0 0 4px 6px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--muted);
   background: linear-gradient(#777, #777) no-repeat left bottom / 1px 8px;
 }
@@ -777,7 +797,7 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
   color: #bcbcbc;
   font-weight: 500;
   background: linear-gradient(#555, #555) no-repeat 6px top / 1px 100%;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 #events button::before {
   content: '';
@@ -890,17 +910,17 @@ aside {
 aside section {
   padding: 14px 18px;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 h2 {
-  font-size: 13px;
+  font-size: 0.8125rem;
   letter-spacing: -.015em;
   font-weight: 600;
   justify-content: space-between;
   margin: 0 0 10px;
 }
 small {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 400;
   letter-spacing: 0;
 }
@@ -949,7 +969,7 @@ small {
   display: grid;
   justify-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   color: var(--muted);
 }
@@ -1026,7 +1046,7 @@ small {
 }
 aside input:not([type]), .seconds {
   width: 100%;
-  height: 29px;
+  min-height: 1.8125rem;
   padding: 0 8px;
   background: var(--well);
   border: 1px solid var(--line);
@@ -1036,7 +1056,7 @@ aside input:not([type]):not(:focus) { text-overflow: ellipsis; }
 aside input::placeholder { color: #949494; }
 aside #boundary {
   flex: 1;
-  font-size: 11px;
+  font-size: 0.6875rem;
   padding-inline: 6px;
 }
 #boundary:disabled {
@@ -1103,12 +1123,13 @@ aside .row svg { flex: none; }
 #show:not(:disabled):hover { border-color: var(--text); }
 .opening label, .timing label, #detail {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   color: var(--muted);
-  gap: 6px;
+  gap: 4px 6px;
 }
-.opening .seconds { width: 80px; }
+.opening .seconds { width: min(100%, 5rem); }
 
 /* Selection and timing */
 body[data-tool] #empty { color: var(--tool); }
@@ -1196,12 +1217,12 @@ body[data-tool] #empty { color: var(--tool); }
   color: var(--muted);
   gap: 3px;
   cursor: text;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 .seconds input {
   width: 100%;
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
   text-align: right;
   appearance: textfield;
