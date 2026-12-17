@@ -489,6 +489,23 @@ test('the empty gutter previews a new caption and commits creation with its text
     await page.locator('#undo').click();
     assert.equal(await bars.count(), 1);
     assert.ok(await gutter.isVisible());
+
+    // Dragging a blank draft caption's trim handle discards the draft without throwing or wedging gestures.
+    await gutter.click();
+    assert.equal(await bars.count(), 2);
+    const draftGrip = await bars.last().locator('[data-edge=startMs]').boundingBox();
+    expect(draftGrip, 'Missing draft trim handle');
+    await page.mouse.move(draftGrip.x + draftGrip.width / 2, draftGrip.y + draftGrip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(draftGrip.x - 24, draftGrip.y + draftGrip.height / 2, { steps: 3 });
+    await page.mouse.up();
+    assert.equal(await editor.isVisible(), false);
+    assert.equal(await bars.count(), 1);
+    // Editor remains responsive after the aborted draft trim (play and keyboard shortcuts still work).
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause');
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play');
   });
 });
 

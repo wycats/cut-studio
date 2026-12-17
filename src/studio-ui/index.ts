@@ -428,9 +428,7 @@ function endGesture() {
 
   const before = gesture;
   gesture = undefined;
-  if (cut === before.cut) return;
-
-  remember(before);
+  if (cut !== before.cut) remember(before);
   historyStatus();
 }
 
@@ -591,6 +589,9 @@ function edgePreview(prop: Edge, ms: number) {
 }
 
 function select(next: Selection, prop: Edge = 'startMs') {
+  finishText(true);
+  if (!entry().clip[next.track][next.index]) return;
+
   tool = null;
   selection = next;
   const item = selectedItem(entry().clip, next);
@@ -858,6 +859,7 @@ targets.onclick = event => {
 };
 
 function removeSelection() {
+  finishText(true);
   if (!selection || tool) return;
 
   const { track, index } = selection;
@@ -1164,6 +1166,7 @@ setInterval(() => {
 }, 2000);
 
 save.onclick = async () => {
+  finishText(true);
   const current = JSON.stringify(cut);
   save.disabled = true;
   try {

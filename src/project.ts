@@ -185,6 +185,13 @@ export async function openProject(root: string, name: string, pins: string[] = [
 
   const project = { name, takes, cut };
   let revision = cutRevision(cut);
+  let pending: Promise<unknown> = Promise.resolve();
+
+  function serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const next = pending.then(operation, operation);
+    pending = next.then(() => undefined, () => undefined);
+    return next;
+  }
 
   async function refreshFromDisk() {
     const onDisk = await readCut(path);
@@ -214,8 +221,8 @@ export async function openProject(root: string, name: string, pins: string[] = [
       // Browsing the bin must not add unused event and bounds logs to /api/project.
       return media.get(pin) ?? (await readTake(pin)).capture;
     },
-    reload: refreshFromDisk,
-    async save(input, expectedRevision) {
+    reload: () => serialize(refreshFromDisk),
+    save: (input, expectedRevision) => serialize(async () => {
       await refreshFromDisk();
       if (expectedRevision && expectedRevision !== revision) {
         throw new CutConflictError(project.cut, revision);
@@ -242,6 +249,6 @@ export async function openProject(root: string, name: string, pins: string[] = [
       project.cut = next;
       revision = cutRevision(next);
       return { cut: next, revision };
-    },
+    }),
   };
 }

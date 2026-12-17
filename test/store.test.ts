@@ -136,6 +136,27 @@ it('streams byte ranges and persists only valid same-origin edits atomically', a
 
     const reloaded = await fetch(`${origin}/api/project`);
     expect((await reloaded.json()).cut).toEqual(external);
+
+    // Two concurrent saves with the same ETag serialize so one wins and the other gets 409.
+    const latestEtag = reloaded.headers.get('etag') ?? '';
+    const [firstSave, secondSave] = await Promise.all([
+      fetch(`${origin}/api/cut`, {
+        method: 'PUT',
+        headers: { origin, 'content-type': 'application/json', 'if-match': latestEtag },
+        body: JSON.stringify({ ...external, inset: 0.88 }),
+      }),
+      fetch(`${origin}/api/cut`, {
+        method: 'PUT',
+        headers: { origin, 'content-type': 'application/json', 'if-match': latestEtag },
+        body: JSON.stringify({ ...external, inset: 0.84 }),
+      }),
+    ]);
+    const statuses = [firstSave.status, secondSave.status].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const winner = firstSave.status === 200 ? 0.88 : 0.84;
+    const afterConcurrent = await fetch(`${origin}/api/project`);
+    expect((await afterConcurrent.json()).cut.inset).toBe(winner);
   } finally {
     await server.close();
   }

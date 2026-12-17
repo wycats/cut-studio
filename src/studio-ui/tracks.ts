@@ -185,12 +185,28 @@ export function drawTracks(
 
       event.preventDefault();
       rail.focus({ preventScroll: true });
+      // Focusing the rail blurs any active stage-text editor, which can discard
+      // a blank draft bar (detaching this grip) or replace `clip`. Bail out
+      // cleanly before starting a gesture if the target bar is no longer live.
+      if (!bar.isConnected || !clip[selection.track][selection.index]) return;
+
       rail.setPointerCapture(event.pointerId);
       actions.beginGesture();
-      actions.select(selection, edge);
+      let item: ReturnType<typeof selectedItem>;
+      let min: number;
+      let max: number;
+      try {
+        actions.select(selection, edge);
+        item = selectedItem(clip, selection);
+        ({ min, max } = limits(clip, take, selection));
+      } catch (error) {
+        if (rail.hasPointerCapture(event.pointerId)) {
+          rail.releasePointerCapture(event.pointerId);
+        }
+        actions.endGesture();
+        throw error;
+      }
 
-      const item = selectedItem(clip, selection);
-      const { min, max } = limits(clip, take, selection);
       const start = edge === 'startMs';
       const lower = start ? min : item.startMs + 1;
       const upper = start ? item.endMs - 1 : max;
