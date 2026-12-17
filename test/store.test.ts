@@ -105,6 +105,7 @@ it('streams byte ranges and persists only valid same-origin edits atomically', a
     const media = `${origin}/media/studio@example`;
     const range = await fetch(media, { headers: { range: 'bytes=0-3' } });
     expect(range.status).toBe(206);
+    expect(range.headers.get('cache-control')).toBe('private, max-age=3600, immutable');
     expect(await range.text()).toBe('<svg');
     expect((await fetch(media, { headers: { range: 'bytes=99-0' } })).status).toBe(416);
     expect((await fetch(`${origin}/media/unlisted@one`)).status).toBe(404);

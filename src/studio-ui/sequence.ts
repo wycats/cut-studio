@@ -38,6 +38,7 @@ function thumbnail(pin: string, media: TakeSummary['media'], skim?: HTMLElement)
     frame.playsInline = true;
     frame.preload = 'metadata';
     let position: number | undefined;
+    let decoded: HTMLCanvasElement | undefined;
 
     // Keep just the latest pointer position while the decoder finishes a seek.
     function seek(video: HTMLVideoElement) {
@@ -47,7 +48,33 @@ function thumbnail(pin: string, media: TakeSummary['media'], skim?: HTMLElement)
       if (Math.abs(time - video.currentTime) > 0.001) video.currentTime = time;
     }
 
-    frame.onloadedmetadata = frame.onseeked = () => seek(frame);
+    // For static sequence thumbnails (no hover skimming), draw the poster frame
+    // onto a canvas and release the <video> stream so idle thumbnails never hold
+    // open HTTP/1.1 range sockets against the origin connection limit.
+    function releaseStaticThumbnail(video: HTMLVideoElement) {
+      if (skim || decoded || !video.videoWidth || !video.videoHeight || !video.parentNode) return;
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'thumbnail';
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.width = Math.min(320, video.videoWidth);
+      canvas.height = Math.max(1, Math.round(canvas.width * (video.videoHeight / video.videoWidth)));
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      decoded = canvas;
+      video.replaceWith(canvas);
+      video.removeAttribute('src');
+      video.load();
+    }
+
+    frame.onloadedmetadata = () => seek(frame);
+    frame.onseeked = () => {
+      if (!skim) {
+        releaseStaticThumbnail(frame);
+        return;
+      }
+
+      seek(frame);
+    };
     if (skim) {
       skim.onpointermove = event => {
         const { left, width } = skim.getBoundingClientRect();

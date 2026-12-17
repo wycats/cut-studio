@@ -151,7 +151,8 @@ test('skim an unused video, drop before the intro and append again by double-cli
     await blocks.nth(1).waitFor();
     assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio']);
     assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
-    assert.ok(await blocks.first().locator('video').isVisible());
+    await blocks.first().locator('canvas.thumbnail').waitFor({ state: 'visible' });
+    assert.equal(await blocks.first().locator('video').count(), 0);
     assert.equal(await blocks.last().locator('.clip-opening').isVisible(), false);
 
     await page.locator('#undo').click();

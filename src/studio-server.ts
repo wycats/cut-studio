@@ -27,6 +27,9 @@ async function sendMedia(req: IncomingMessage, res: ServerResponse, path: string
   }
 
   res.writeHead(range ? 206 : 200, {
+    // Takes are immutable content-addressed pins; letting the browser cache
+    // ranges prevents multiple <video> elements from pinning HTTP/1.1 sockets.
+    'Cache-Control': 'private, max-age=3600, immutable',
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
     'Content-Length': end - start + 1,
