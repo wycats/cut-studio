@@ -48,6 +48,11 @@ it('selects exactly the preview frames across off-grid 4× edits and native punc
   expect(graph).toMatch(/crop=\d+:\d+:\d+:\d+:exact=1,scale=/);
   expect(graph).toMatch(/concat=.*overlay=0:0.*scale=1280:720/);
   expect(graph).not.toMatch(/drawtext|zoompan/);
+
+  take.provenance.deviceScaleFactor = 2;
+  const retinaArgs = ffmpegArgs(runs, takes, paths, '%d.png', 'out.mp4');
+  const retinaGraph = retinaArgs[retinaArgs.indexOf('-filter_complex') + 1];
+  expect(retinaGraph).toMatch(/concat=.*overlay=0:0.*scale=2560:1440/);
 });
 
 it('handles CFR video durations rounded up or down to integer ms without dropping or overrunning the final frame', async () => {

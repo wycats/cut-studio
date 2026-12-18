@@ -190,13 +190,14 @@ pnpm --filter @workspace/demo-studio exec playwright-core install chromium --onl
 pnpm --filter @workspace/demo-studio run export example
 ```
 
-Replace `example` with a saved cut name. The renderer writes a silent 1280×720
-30 fps MP4 and a WebVTT sidecar under `.local/demo-takes/exports/`, replacing
-prior outputs for that name. Allow temporary disk space for one transparent PNG
-per frame at capture scale. The browser and the renderer share the same
+Replace `example` with a saved cut name. The renderer writes a silent 30 fps MP4
+(at `1280×720` for 1× captures, or `2560×1440` for 2× Retina captures) and a
+WebVTT sidecar under `.local/demo-takes/exports/`, replacing prior outputs for
+that name. Allow temporary disk space for one transparent PNG per frame at
+capture scale. The browser and the renderer share the same
 [SVG](src/overlay-svg.ts) and local Geist font. FFmpeg crops and scales capture
-pixels, composites overlays, and downsamples the final canvas. The exporter
-checks encoded frame count before publishing.
+pixels, composites overlays, and encodes at capture scale. The exporter checks
+encoded frame count before publishing.
 
 ```sh
 pnpm --filter @workspace/demo-studio run test

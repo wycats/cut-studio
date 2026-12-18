@@ -103,7 +103,7 @@ export function ffmpegArgs(
   filters.push(`${streams}concat=n=${runs.length}:v=1:a=0,settb=1/${fps},setpts=N[base]`);
   filters.push(`[${runs.length}:v]crop=${width}:${height}:0:0[overlay]`);
   filters.push(`[base][overlay]overlay=0:0:format=rgb:shortest=1,` +
-    `scale=${canvas.width}:${canvas.height}:flags=lanczos,format=yuv420p[out]`);
+    `scale=${width}:${height}:flags=lanczos,format=yuv420p[out]`);
 
   return [...args, '-filter_complex', filters.join(';'), '-map', '[out]', '-an', '-r', rate,
     '-c:v', 'libx264', '-crf', '16', '-movflags', '+faststart', destination];
