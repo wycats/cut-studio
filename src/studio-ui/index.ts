@@ -537,9 +537,171 @@ function lineTarget(startLine: number, endLine: number) {
   return from === to ? `lines:${from}` : `lines:${from}-${to}`;
 }
 
+function nearestCodeLine(code: NonNullable<Take['code']>, take: Take, view: typeof frame, clientY: number) {
+  const rect = targets.getBoundingClientRect();
+  const canvasY = (clientY - rect.top) / rect.height * canvas.height;
+  let best = code.lines[0];
+  let bestDist = Infinity;
+  for (const entryLine of code.lines) {
+    const projected = project({ x: code.x, y: entryLine.y, width: code.width, height: entryLine.height }, take, view);
+    const center = projected.y + projected.height / 2;
+    const dist = Math.abs(canvasY - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = entryLine;
+    }
+  }
+  return best;
+}
+
+function renderInlineCodeHandles(view: typeof frame) {
+  targets.replaceChildren();
+  if (playing || frame.chapter || textDraft || !selection) return;
+  if (selection.track !== 'spotlights' && selection.track !== 'punches') return;
+
+  const { take, clip } = entry();
+  const { code } = take;
+  if (!code) return;
+
+  const item = clip[selection.track][selection.index];
+  if (!item || !('target' in item)) return;
+  if (frame.sourceMs < item.startMs || frame.sourceMs >= item.endMs) return;
+
+  const firstLine = code.lines[0];
+  const lastLine = code.lines.at(-1);
+  if (!firstLine || !lastLine) return;
+
+  const fullBox = codeLinesBox(code, firstLine.line, lastLine.line);
+  if (!fullBox) return;
+
+  const activeSelection = selection;
+  const gridRegion = project(fullBox, take, view);
+  const grid = document.createElement('div');
+  grid.className = 'code-grid inline-code-grid';
+  place(grid, gridRegion, canvas);
+
+  const range = parseLineTarget(item.target);
+  const band = document.createElement('div');
+  band.className = 'code-band inline-code-band';
+  grid.append(band);
+
+  const badge = document.createElement('span');
+  badge.className = 'code-badge';
+  band.append(badge);
+
+  const topHandle = document.createElement('div');
+  topHandle.className = 'code-handle';
+  topHandle.dataset.edge = 'start';
+  topHandle.title = 'Drag top edge to adjust start line';
+  band.append(topHandle);
+
+  const bottomHandle = document.createElement('div');
+  bottomHandle.className = 'code-handle';
+  bottomHandle.dataset.edge = 'end';
+  bottomHandle.title = 'Drag bottom edge to adjust end line';
+  band.append(bottomHandle);
+
+  function showBand(from: number, to: number) {
+    if (!code) return;
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    const box = codeLinesBox(code, start, end);
+    if (!box) return;
+
+    const projected = project(box, take, view);
+    band.hidden = false;
+    band.style.left = '0%';
+    band.style.width = '100%';
+    band.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
+    band.style.height = `${projected.height / gridRegion.height * 100}%`;
+    badge.textContent = formatTargetLabel(lineTarget(start, end), code);
+  }
+
+  if (range) {
+    showBand(range.startLine, range.endLine);
+  } else {
+    band.hidden = true;
+  }
+
+  let dragMode: 'new' | 'start' | 'end' | null = null;
+  let fixedLine = range?.startLine ?? firstLine.line;
+  let currentStart = range?.startLine ?? firstLine.line;
+  let currentEnd = range?.endLine ?? firstLine.line;
+
+  function applyLiveRange(from: number, to: number) {
+    currentStart = Math.min(from, to);
+    currentEnd = Math.max(from, to);
+    showBand(currentStart, currentEnd);
+    const target = lineTarget(currentStart, currentEnd);
+    const currentItem = entry().clip[activeSelection.track][activeSelection.index];
+    if (currentItem && 'target' in currentItem && currentItem.target !== target) {
+      applyEdit(draft => {
+        const draftItem = selectedItem(draft, activeSelection);
+        if ('target' in draftItem) draftItem.target = target;
+      }, activeSelection);
+      frame = evaluateCutAt(cut, takes, frame.outputMs);
+      renderText(frame);
+      renderMedia(frame.crop);
+      element('detail-value').textContent = formatTargetLabel(target, code);
+      input('code-start').value = String(currentStart);
+      input('code-end').value = String(currentEnd);
+    }
+  }
+
+  function startDrag(mode: 'new' | 'start' | 'end', event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || !code) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const hit = nearestCodeLine(code, take, view, event.clientY);
+    if (!hit) return;
+
+    dragMode = mode;
+    beginGesture();
+    grid.setPointerCapture(event.pointerId);
+    if (mode === 'start' && range) {
+      fixedLine = range.endLine;
+      applyLiveRange(hit.line, fixedLine);
+    } else if (mode === 'end' && range) {
+      fixedLine = range.startLine;
+      applyLiveRange(fixedLine, hit.line);
+    } else {
+      fixedLine = hit.line;
+      applyLiveRange(hit.line, hit.line);
+    }
+  }
+
+  topHandle.onpointerdown = event => startDrag('start', event);
+  bottomHandle.onpointerdown = event => startDrag('end', event);
+  grid.onpointerdown = event => startDrag('new', event);
+
+  grid.onpointermove = event => {
+    if (!dragMode || !code) return;
+
+    const hit = nearestCodeLine(code, take, view, event.clientY);
+    if (!hit) return;
+
+    applyLiveRange(fixedLine, hit.line);
+  };
+
+  function finishDrag(event: PointerEvent) {
+    if (!dragMode) return;
+
+    dragMode = null;
+    if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
+    endGesture();
+    seek(frame.outputMs, true);
+  }
+
+  grid.onpointerup = finishDrag;
+  grid.onpointercancel = finishDrag;
+
+  targets.append(grid);
+}
+
 function renderTargets(view: typeof frame) {
   if (!tool) {
-    if (targets.childElementCount) targets.replaceChildren();
+    renderInlineCodeHandles(view);
     return;
   }
 
@@ -619,22 +781,7 @@ function renderTargets(view: typeof frame) {
       badge.className = 'code-badge';
       band.append(badge);
 
-      const lineAt = (clientY: number) => {
-        const rect = targets.getBoundingClientRect();
-        const canvasY = (clientY - rect.top) / rect.height * canvas.height;
-        let best = code.lines[0];
-        let bestDist = Infinity;
-        for (const entryLine of code.lines) {
-          const projected = project({ x: code.x, y: entryLine.y, width: code.width, height: entryLine.height }, take, view);
-          const center = projected.y + projected.height / 2;
-          const dist = Math.abs(canvasY - center);
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = entryLine;
-          }
-        }
-        return best;
-      };
+      const lineAt = (clientY: number) => nearestCodeLine(code, take, view, clientY);
 
       let anchorLine: number | undefined;
       let activeLine: number | undefined;
@@ -709,6 +856,7 @@ function renderTargets(view: typeof frame) {
 function revealSelection(prop: Edge = 'startMs') {
   edge = prop;
   inspect();
+  renderStage();
   if (!gesture) element('selection').scrollIntoView({ block: 'nearest' });
 }
 
@@ -1045,6 +1193,7 @@ document.addEventListener('keydown', event => {
     } else {
       selection = null;
       inspect();
+      renderStage();
     }
     return;
   }

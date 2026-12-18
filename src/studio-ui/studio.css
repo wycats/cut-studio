@@ -412,6 +412,57 @@ body[data-tool] #stage { outline-color: var(--tool); }
 #stage div, #stage img, #stage video { position: absolute; overflow: hidden; }
 #overlay, #targets { inset: 0; }
 body:not([data-tool]) #targets { pointer-events: none; }
+body:not([data-tool]) #targets .inline-code-grid {
+  pointer-events: auto;
+  border-color: transparent;
+  cursor: text;
+}
+body:not([data-tool]) #targets .inline-code-grid:hover {
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+#targets .inline-code-band {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+#targets .inline-code-grid:hover .inline-code-band {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+#targets .inline-code-band .code-badge {
+  opacity: 0;
+  transition: opacity .12s;
+}
+#targets .inline-code-grid:hover .inline-code-band .code-badge,
+#targets .inline-code-grid:active .inline-code-band .code-badge {
+  opacity: 1;
+}
+#targets .code-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+#targets .code-handle[data-edge=start] { top: -5px; }
+#targets .code-handle[data-edge=end] { bottom: -5px; }
+#targets .code-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  border-radius: 99px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity .12s;
+}
+#targets .inline-code-grid:hover .code-handle::after,
+#targets .code-handle:hover::after {
+  opacity: .9;
+}
 #overlay [role=button] { pointer-events: bounding-box; }
 #overlay [data-clip-index][role=button] { cursor: pointer; }
 #overlay [data-clip-index] > [fill-opacity] { transition: fill-opacity .12s; }
