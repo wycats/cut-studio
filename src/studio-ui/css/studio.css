@@ -1,0 +1,11 @@
+@layer tokens, base, layout, views, stage;
+
+@import './tokens.css' layer(tokens);
+@import './base.css' layer(base);
+@import './layout.css' layer(layout);
+@import './header.css' layer(views);
+@import './media-bin.css' layer(views);
+@import './filmstrip.css' layer(views);
+@import './timeline.css' layer(views);
+@import './inspector.css' layer(views);
+@import './stage.css' layer(stage);

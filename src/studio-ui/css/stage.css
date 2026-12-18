@@ -1,0 +1,232 @@
+/* Share the monitor gutter so arming a tool never moves the image or its targets. */
+#hint, .monitor { grid-area: 1 / 1; }
+
+#hint {
+  align-self: start;
+  padding: 0.3125rem 0.625rem;
+  color: var(--tool);
+  font-size: var(--text-sm);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.monitor {
+  display: grid;
+  place-items: center;
+  container-type: size;
+  margin: 1.75rem 1.5rem 1.125rem;
+}
+
+@container (width < 440px) {
+  #hint { font-size: var(--text-xs); }
+  .monitor { margin: 2.625rem 0.75rem 0.75rem; }
+}
+
+#stage {
+  container-type: inline-size;
+  position: relative;
+  width: min(100%, 177.7778cqh);
+  aspect-ratio: 16 / 9;
+  box-shadow: 0 12px 52px #0006;
+  outline: 1px solid var(--border-mid);
+}
+
+body[data-tool] #stage { outline-color: var(--tool); }
+#stage div, #stage img, #stage video { position: absolute; overflow: hidden; }
+#overlay, #targets { inset: 0; }
+body:not([data-tool]) #targets { pointer-events: none; }
+
+/* Stage SVG part hit-targets */
+#overlay [role=button] { pointer-events: bounding-box; }
+#overlay [data-clip-index][role=button] { cursor: pointer; }
+#overlay [data-clip-index] > [fill-opacity] { transition: fill-opacity 0.12s; }
+#overlay [data-clip-index][role=button]:is(:hover, :focus-visible) > [fill-opacity] { fill-opacity: 0.86; }
+#overlay [data-field][role=button] { cursor: text; }
+#overlay [data-field][role=button]:hover:not(:focus-visible) {
+  opacity: 1;
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+#overlay .editing text { visibility: hidden; }
+
+#add-on-stage, #add-subtitle, #stage-text {
+  position: absolute;
+  text-align: center;
+  color: var(--ink);
+  font-weight: 550;
+  line-height: 1.2;
+}
+
+#add-on-stage, #add-subtitle {
+  cursor: text;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+#add-on-stage { inset: auto 0 0; }
+#add-subtitle {
+  line-height: 1.4;
+  font-weight: 430;
+  transform: translateY(-50%);
+}
+
+#add-on-stage:hover, #add-subtitle:hover,
+#stage:has([data-field=chapter]:hover, [data-state=current]:hover) #add-subtitle:not(:focus-visible) {
+  opacity: 0.7;
+}
+#add-subtitle:hover:not(:disabled) { background: transparent; }
+
+#overlay [role=button]:focus-visible, #stage-text:focus-visible,
+#add-on-stage:focus-visible, #add-subtitle:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+}
+#add-on-stage:focus-visible { outline-offset: -2px; }
+
+#stage-text {
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  field-sizing: content;
+  min-width: 1em;
+  border-radius: 0.2em;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  caret-color: var(--accent);
+}
+
+/* Tool-mode region buttons */
+#targets button {
+  position: absolute;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--tool);
+  box-shadow: 0 0 0 1px #0008;
+  cursor: crosshair;
+}
+
+#targets button:is(:hover, :focus-visible) {
+  background: transparent;
+  border-color: #fff;
+  box-shadow: 0 0 0 1px #0008, inset 0 0 0 1px #fff, inset 0 0 0 2px #0008;
+}
+
+#targets button:focus-visible { outline-offset: 1px; }
+
+#targets button:is(:hover, :focus-visible)::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  padding: 0.125rem 0.375rem;
+  z-index: var(--z-base);
+  background: #fff;
+  color: var(--well);
+  font-size: 0.86cqw;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#targets button.right-region::after {
+  left: auto;
+  right: -1px;
+}
+
+#targets button.top-region::after {
+  bottom: auto;
+  top: -1px;
+}
+
+/* Unified code-range grid (tool mode + inline edge-handle mode) */
+#targets .code-grid {
+  position: absolute;
+  cursor: text;
+  border: 1px dashed color-mix(in srgb, var(--tool) 55%, transparent);
+  border-radius: var(--radius-xs);
+  overflow: visible;
+  z-index: var(--z-overlay);
+}
+
+#targets .code-preview-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+#targets .code-band {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--tool) 18%, transparent);
+  border: 1.5px solid var(--tool);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px #0008;
+  overflow: visible;
+}
+
+#targets .code-badge {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  right: 0;
+  padding: 0.15cqw 0.45cqw;
+  background: #fff;
+  color: var(--well);
+  font-size: 0.86cqw;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: var(--radius-xs);
+}
+
+/* Inline edge-handle mode: only edge handles accept pointers, never stray clicks on code */
+#targets .inline-code-grid {
+  pointer-events: none;
+  border-color: transparent;
+  cursor: default;
+}
+
+#targets .inline-code-band,
+#targets .inline-code-grid .code-preview-layer .code-band {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+#targets .inline-code-band .code-badge,
+#targets .inline-code-grid .code-preview-layer .code-badge {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+#targets .inline-code-band:has(.code-handle:hover) .code-badge,
+#targets .inline-code-band:has(.code-handle:active) .code-badge {
+  opacity: 1;
+}
+
+#targets .code-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  cursor: ns-resize;
+  pointer-events: auto;
+}
+
+#targets .code-handle[data-edge=start] { top: -5px; }
+#targets .code-handle[data-edge=end] { bottom: -5px; }
+
+#targets .code-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+
+#targets .code-handle:hover::after { opacity: 1; }

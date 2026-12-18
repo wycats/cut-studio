@@ -8,11 +8,18 @@
   <g fill="#fff" stroke="#dedede" stroke-width="2">
     <rect x="154" y="389" width="825" height="345" rx="20"/>
     <rect x="1114" y="389" width="595" height="345" rx="20"/>
+    <rect x="154" y="760" width="825" height="156" rx="16"/>
   </g>
   <circle cx="231" cy="477" r="28" fill="#246bfa"/>
   <text x="287" y="493" font-size="52" font-weight="bold">Field notes</text>
   <text x="208" y="607" font-size="34" fill="#666">A sample workspace for editing</text>
   <text x="208" y="655" font-size="34" fill="#666">captions, timing and focus.</text>
+  <g font-family="monospace" font-size="22" fill="#333">
+    <text x="192" y="806">export function publishDraft(id: string) {</text>
+    <text x="192" y="838">  const target = resolveDraft(id);</text>
+    <text x="192" y="870">  return commitDraft(target);</text>
+    <text x="192" y="902">}</text>
+  </g>
   <text x="1175" y="499" font-size="43" font-weight="bold">Publish a draft?</text>
   <rect x="1401" y="616" width="212" height="75" rx="14"/>
   <text x="1507" y="666" font-size="32" text-anchor="middle" fill="white">Confirm</text>

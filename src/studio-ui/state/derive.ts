@@ -1,0 +1,159 @@
+import { expect } from '../../expect.ts';
+import {
+  compose,
+  mediaDurationMs,
+  type Clip,
+  type Composition,
+  type CutManifest,
+  type ResolvedClip,
+  type ResolvedPresentation,
+  type Take,
+  type TimelineFrameState,
+} from '../../core/index.ts';
+import { buildMismatchWarning, presentationFor, type StageField } from '../policy.ts';
+import type { Edge, Selection } from './history.ts';
+import { activeTool, type Mode } from './mode.ts';
+
+export interface SaveConflict {
+  message: string;
+  cut: CutManifest;
+  revision: string;
+}
+
+export interface DocumentState {
+  name: string;
+  cut: CutManifest;
+  takes: Record<string, Take>;
+  revision: string;
+  cleanCut: string;
+  cleanStatus: string;
+  conflict: SaveConflict | null;
+  saveInFlight: boolean;
+}
+
+export interface TextDraftState {
+  field: StageField;
+  clipIndex: number;
+  clip: Clip;
+  text: string;
+}
+
+export interface SessionState {
+  outputMs: number;
+  selection: Selection | null;
+  edge: Edge;
+  mode: Mode;
+  openingDuration: number;
+  errorStatus: string;
+  trimFeedback: string;
+  textDraft: TextDraftState | null;
+}
+
+export interface DerivedState {
+  composition: Composition;
+  timeline: { readonly clips: readonly ResolvedClip[]; readonly durationMs: number };
+  frame: TimelineFrameState;
+  activeClip: ResolvedClip;
+  presentation: ResolvedPresentation;
+  stageView: TimelineFrameState;
+  dirty: boolean;
+  statusText: string;
+  buildWarning: string;
+  activeSelection: Selection | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+let cachedCut: CutManifest | undefined;
+let cachedTakes: Record<string, Take> | undefined;
+let cachedTakesCount = -1;
+let cachedComposition: Composition | undefined;
+
+function getComposition(cut: CutManifest, takes: Record<string, Take>): Composition {
+  const takesCount = Object.keys(takes).length;
+  if (
+    cachedComposition &&
+    cachedCut === cut &&
+    cachedTakes === takes &&
+    cachedTakesCount === takesCount
+  ) {
+    return cachedComposition;
+  }
+
+  cachedCut = cut;
+  cachedTakes = takes;
+  cachedTakesCount = takesCount;
+  cachedComposition = compose(cut, takes);
+  return cachedComposition;
+}
+
+export function frameFieldFor(field: StageField): 'caption' | 'chapter' | 'chapterSubtitle' | 'boundary' {
+  return field === 'subtitle' ? 'chapterSubtitle' : field;
+}
+
+export function selectedItem(clip: Clip, { track, index }: Selection) {
+  const item = clip[track][index];
+  expect(item, 'Missing selected interval');
+
+  return item;
+}
+
+export function derive(
+  doc: DocumentState,
+  session: SessionState,
+  history: { canUndo: boolean; canRedo: boolean; inTransaction: boolean },
+): DerivedState {
+  const composition = getComposition(doc.cut, doc.takes);
+  const timeline = { clips: composition.clips, durationMs: composition.durationMs };
+  const clampedMs = Math.max(0, Math.min(timeline.durationMs, session.outputMs));
+  const frame = composition.frameAt(clampedMs);
+  const baseClip = timeline.clips[frame.clipIndex];
+  expect(baseClip, 'Missing active clip');
+
+  const activeClip = session.textDraft && session.textDraft.clipIndex === frame.clipIndex
+    ? { ...baseClip, clip: session.textDraft.clip }
+    : baseClip;
+  const presentation = presentationFor(activeClip.clip, activeClip.take);
+
+  const tool = activeTool(session.mode);
+  let stageView = frame;
+  if (tool) {
+    const { width, height } = activeClip.take.media;
+    stageView = {
+      ...frame,
+      crop: { x: 0, y: 0, width, height },
+      spotlight: null,
+      spotlightRects: null,
+      ring: null,
+    };
+  } else if (session.textDraft && session.textDraft.clipIndex === frame.clipIndex) {
+    stageView = {
+      ...frame,
+      [frameFieldFor(session.textDraft.field)]: session.textDraft.text || ' ',
+    };
+  }
+
+  const dirty = JSON.stringify(doc.cut) !== doc.cleanCut;
+  const statusText = session.errorStatus
+    || (doc.conflict ? doc.conflict.message : dirty ? 'Unsaved' : doc.cleanStatus);
+
+  return {
+    composition,
+    timeline,
+    frame,
+    activeClip,
+    presentation,
+    stageView,
+    dirty,
+    statusText,
+    buildWarning: buildMismatchWarning(timeline.clips),
+    activeSelection: tool ? null : session.selection,
+    canUndo: history.canUndo && !history.inTransaction,
+    canRedo: history.canRedo && !history.inTransaction,
+  };
+}
+
+export function previewTimeFor(clip: ResolvedClip, clipCount: number, ms: number): number {
+  const last = mediaDurationMs(clip.take.media);
+  return ms === last && clip.clipIndex < clipCount - 1 ? ms - 1 : ms;
+}

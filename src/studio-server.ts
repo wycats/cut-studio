@@ -54,20 +54,30 @@ async function body(req: IncomingMessage) {
 
 export async function startStudio(store: ProjectStore, port = 0) {
   const ui = new URL('./studio-ui/', import.meta.url);
-  const { outputFiles } = await build({
-    entryPoints: [fileURLToPath(new URL('index.ts', ui))],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    target: 'es2022',
-  });
-  const bundle = outputFiles[0];
-  expect(bundle, 'No studio bundle');
+  const [jsBuild, cssBuild] = await Promise.all([
+    build({
+      entryPoints: [fileURLToPath(new URL('main.ts', ui))],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      target: 'es2022',
+    }),
+    build({
+      entryPoints: [fileURLToPath(new URL('css/studio.css', ui))],
+      bundle: true,
+      write: false,
+      external: ['/geist.woff2'],
+    }),
+  ]);
+  const jsBundle = jsBuild.outputFiles[0];
+  const cssBundle = cssBuild.outputFiles[0];
+  expect(jsBundle, 'No studio JS bundle');
+  expect(cssBundle, 'No studio CSS bundle');
 
   const assets = new Map<string, [string, Uint8Array]>([
     ['/', ['text/html; charset=utf-8', await readFile(new URL('index.html', ui))]],
-    ['/studio.css', ['text/css', await readFile(new URL('studio.css', ui))]],
-    ['/studio.js', ['text/javascript', bundle.contents]],
+    ['/studio.css', ['text/css', cssBundle.contents]],
+    ['/studio.js', ['text/javascript', jsBundle.contents]],
     ['/geist.woff2', ['font/woff2', await readFile(geist)]],
   ]);
 

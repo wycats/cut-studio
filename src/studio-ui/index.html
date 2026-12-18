@@ -24,6 +24,10 @@
       Media
     </button>
     <output id="status" role="status"></output>
+    <div id="conflict" class="conflict-actions" role="group" aria-label="Save conflict" hidden>
+      <button id="reload-theirs">Reload theirs</button>
+      <button id="overwrite-mine">Overwrite with mine</button>
+    </div>
     <button id="undo" disabled aria-label="Undo" title="Undo (⌘/Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2"/></svg></button>
     <button id="redo" disabled aria-label="Redo" title="Redo (⌘/Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H9a6 6 0 0 0-6 6v2"/></svg></button>
     <button id="save">Save cut</button>
@@ -119,7 +123,7 @@
         <div id="tint" class="tiles" role="group" aria-label="Tint">
           <button value="light"><span></span>Light</button>
           <button value="dark"><span></span>Dark</button>
-          <button value="preview"><span></span>Preview</button>
+          <button value="preview"><span></span>Accent</button>
         </div>
         <div class="row inset">
           <label for="inset">Inset</label>
@@ -136,7 +140,7 @@
           <input id="boundary" aria-label="Boundary text" maxlength="48" placeholder="Boundary pill">
           <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
         </div>
-        <label class="row"><svg><use href="#press"/></svg>CDP press rings<input type="checkbox" role="switch" id="rings"></label>
+        <label class="row"><svg><use href="#press"/></svg>Press rings<input type="checkbox" role="switch" id="rings"></label>
       </section>
       <section aria-label="Opening card">
         <h2>Opening card</h2>

@@ -1,0 +1,110 @@
+import {
+  editableTrimLimits,
+  mediaDurationMs,
+  takeMarkers,
+  targetBoxAt,
+  type Clip,
+} from '../../../core/index.ts';
+import { selectedItem } from '../../state/derive.ts';
+import type { Edge, Selection } from '../../state/history.ts';
+import type { StudioStore } from '../../state/store.ts';
+
+function boundaryLabel(clip: Clip, { track, index }: Selection, edge: Edge, limit: number): string {
+  const start = edge === 'startMs';
+  const neighbor = start ? clip[track][index - 1]?.endMs : clip[track][index + 1]?.startMs;
+  if (neighbor === limit) return 'Adjacent bar';
+  if (track === 'compression') return '4× limited to eligible latency';
+
+  return start ? 'Start of take' : 'End of take';
+}
+
+export function attachTrimHandle(
+  rail: HTMLElement,
+  bar: HTMLElement,
+  selection: Selection,
+  edge: Edge,
+  store: StudioStore,
+): HTMLSpanElement {
+  const grip = document.createElement('span');
+  grip.dataset.edge = edge;
+  grip.title = edge === 'startMs' ? 'Trim start' : 'Trim end';
+  bar.append(grip);
+
+  grip.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+
+    event.preventDefault();
+    rail.focus({ preventScroll: true });
+
+    // Focusing the rail blurs any active stage-text editor, which can discard
+    // a blank draft bar (detaching this grip) or replace `clip`. Bail out
+    // cleanly before starting a transaction if the target bar is no longer live.
+    const active = store.derived.activeClip;
+    if (!bar.isConnected || !active.clip[selection.track][selection.index]) return;
+
+    rail.setPointerCapture(event.pointerId);
+    store.beginTransaction('trim');
+
+    const { clip, take } = store.derived.activeClip;
+    const opening = clip.chapter?.durationMs ?? 0;
+    const total = opening + mediaDurationMs(take.media);
+    let item: ReturnType<typeof selectedItem>;
+    let min: number;
+    let max: number;
+    try {
+      store.select(selection, edge, true);
+      item = selectedItem(clip, selection);
+      ({ min, max } = editableTrimLimits(clip, take, selection.track, selection.index));
+    } catch (error) {
+      if (rail.hasPointerCapture(event.pointerId)) {
+        rail.releasePointerCapture(event.pointerId);
+      }
+      store.endTransaction();
+      throw error;
+    }
+
+    const start = edge === 'startMs';
+    const lower = start ? min : item.startMs + 1;
+    const upper = start ? item.endMs - 1 : max;
+    const boundary = boundaryLabel(clip, selection, edge, start ? min : max);
+    const unit = total / rail.clientWidth;
+    const stops = takeMarkers(take).map(pin => pin.at).filter(t => t >= lower && t <= upper);
+    rail.classList.add('trimming');
+
+    rail.onpointermove = move => {
+      if (event.pointerId !== move.pointerId) return;
+
+      const proposed = item[edge] + Math.round((move.clientX - event.clientX) * unit);
+      let ms = Math.min(upper, Math.max(lower, proposed));
+      let distance = proposed > lower && proposed < upper ? 8 * unit : 0;
+      for (const stop of stops) {
+        if (Math.abs(stop - proposed) < distance) {
+          distance = Math.abs(stop - proposed);
+          ms = stop;
+        }
+      }
+
+      const missing = start && 'target' in item && !targetBoxAt(take, item.target, ms);
+      let message = '';
+      if (missing) {
+        message = 'Region not tracked here';
+      } else if (start ? proposed <= lower : proposed >= upper) {
+        message = boundary;
+      } else if (start ? proposed >= upper : proposed <= lower) {
+        message = 'Minimum length reached';
+      }
+
+      store.setTrimFeedback(message);
+      if (!missing) store.trim(selection, edge, ms);
+    };
+
+    rail.onlostpointercapture = () => {
+      rail.classList.remove('trimming');
+      rail.onpointermove = null;
+      rail.onlostpointercapture = null;
+      store.endTransaction();
+    };
+  };
+
+  return grip;
+}

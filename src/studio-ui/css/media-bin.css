@@ -1,0 +1,153 @@
+#library {
+  margin-left: 0.5rem;
+  padding-inline: 0.5625rem;
+  border: 1px solid #393939;
+}
+
+#library[aria-expanded=true] {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+}
+
+#library-panel {
+  width: var(--library-width);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+#library-panel h2 { margin: 1rem 0.875rem 0.75rem; }
+
+#takes {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 0.75rem;
+  padding: 0.125rem 0.75rem 0.75rem;
+  font-size: var(--text-sm);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#takes:not(:has(.take)) {
+  padding: 0.75rem 0.875rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.take {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  background: var(--bg-canvas);
+  outline: 1px solid #ffffff24;
+  outline-offset: -1px;
+}
+
+.take:is(:hover, :focus-within) { outline-color: #ffffff80; }
+
+.thumbnail {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.take .thumbnail {
+  position: absolute;
+  inset: 0;
+}
+
+.frame-caption {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  padding: 1.375rem 0.5625rem 0.4375rem;
+  background: linear-gradient(transparent, #000b 62%, #000e);
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+
+.scene, .clip-title {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-duration {
+  margin-left: auto;
+  color: #ddd;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.take-marks {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.in-cut {
+  width: 1rem;
+  line-height: 1rem;
+  text-align: center;
+  background: #000b;
+  color: var(--mint);
+  border-radius: 50%;
+}
+
+.preview {
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--punch);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0008;
+}
+
+.badge {
+  width: 0.5rem;
+  height: 0.5rem;
+  background: var(--caption);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0008;
+}
+
+.take::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: var(--skim, -1px);
+  width: 1px;
+  background: #fff;
+  pointer-events: none;
+}
+
+.take button {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  background: #0a0a0acc;
+  color: #fff;
+  font-size: var(--text-xl);
+  line-height: 1;
+}
+
+.take button:hover:not(:disabled),
+.clip-action:hover:not(:disabled):not([aria-disabled=true]) {
+  background: var(--surface-hover);
+}

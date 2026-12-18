@@ -1,0 +1,42 @@
+{
+  "mode": "static",
+  "file": "src/publish.ts",
+  "x": 0.08,
+  "width": 0.43,
+  "textX": 0.1,
+  "charWidth": 0.007,
+  "lines": [
+    {
+      "line": 1,
+      "y": 0.726,
+      "height": 0.03,
+      "text": "export function publishDraft(id: string) {"
+    },
+    {
+      "line": 2,
+      "y": 0.756,
+      "height": 0.03,
+      "text": "  const target = resolveDraft(id);"
+    },
+    {
+      "line": 3,
+      "y": 0.786,
+      "height": 0.03,
+      "text": "  return commitDraft(target);"
+    },
+    {
+      "line": 4,
+      "y": 0.816,
+      "height": 0.03,
+      "text": "}"
+    }
+  ],
+  "symbols": [
+    {
+      "name": "publishDraft",
+      "kind": "function",
+      "startLine": 1,
+      "endLine": 4
+    }
+  ]
+}
