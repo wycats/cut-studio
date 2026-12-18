@@ -47,12 +47,18 @@ export async function openExportHost(store: ProjectStore): Promise<ExportHost & 
     await page.setContent(`<style>${css}body{margin:0;height:${canvas.height}px}svg{display:block}</style>`);
     await page.evaluate(async () => { await document.fonts.load('550 18px Geist'); });
 
+    let lastSvg = '';
+    let lastPng: Uint8Array | undefined;
+
     return {
       async seek(outputTimeMs) {
         const svg = renderOverlay(evaluateCutAt(cut, takes, outputTimeMs));
-        await page.evaluate(html => { document.body.innerHTML = html; }, svg);
+        if (svg === lastSvg && lastPng) return lastPng;
 
-        return page.screenshot({ omitBackground: true, type: 'png' });
+        await page.evaluate(html => { document.body.innerHTML = html; }, svg);
+        lastSvg = svg;
+        lastPng = await page.screenshot({ omitBackground: true, type: 'png' });
+        return lastPng;
       },
       async prepareSource(pin, directory) {
         const path = store.mediaPath(pin);
