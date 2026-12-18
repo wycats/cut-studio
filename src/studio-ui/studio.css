@@ -551,11 +551,34 @@ body:not([data-tool]) #targets .inline-code-grid:hover {
 }
 #targets .code-grid {
   position: absolute;
-  cursor: ns-resize;
+  cursor: text;
   border: 1px dashed color-mix(in srgb, var(--tool) 55%, transparent);
   border-radius: 2px;
   overflow: visible;
   z-index: 2;
+}
+#targets .code-preview-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+#targets .inline-code-grid .code-preview-layer .code-band {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+#targets .inline-code-grid:hover .code-preview-layer .code-band,
+#targets .inline-code-grid:active .code-preview-layer .code-band {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+#targets .inline-code-grid .code-preview-layer .code-badge {
+  opacity: 0;
+  transition: opacity .12s;
+}
+#targets .inline-code-grid:hover .code-preview-layer .code-badge,
+#targets .inline-code-grid:active .code-preview-layer .code-badge {
+  opacity: 1;
 }
 #targets .code-band {
   position: absolute;

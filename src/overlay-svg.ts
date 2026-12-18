@@ -268,26 +268,40 @@ export function renderOverlay(frame: TimelineFrameState, labels = overlayLayout(
     }
 
     parts.push(`<clipPath id="product"><rect ${rect(viewport)} rx="10"/></clipPath><g clip-path="url(#product)">`);
-    if (spotlight) {
+    const spotlightRegions = frame.spotlightRects?.length
+      ? frame.spotlightRects
+      : spotlight
+        ? [spotlight]
+        : [];
+    if (spotlightRegions.length) {
       const margin = 6;
       const minX = viewport.x + margin;
       const minY = viewport.y + margin;
       const maxX = viewport.x + viewport.width - margin;
       const maxY = viewport.y + viewport.height - margin;
-      const left = Math.max(minX, spotlight.x - 4);
-      const top = Math.max(minY, spotlight.y - 4);
-      const right = Math.min(maxX, spotlight.x + spotlight.width + 4);
-      const bottom = Math.min(maxY, spotlight.y + spotlight.height + 4);
-      const focus = {
-        x: left,
-        y: top,
-        width: Math.max(0, right - left),
-        height: Math.max(0, bottom - top),
-      };
+      const padX = spotlightRegions.length > 1 ? 3 : 4;
+      const padY = spotlightRegions.length > 1 ? 1 : 4;
+      const radius = spotlightRegions.length > 1 ? 4 : 8;
+      const focuses = spotlightRegions.map(region => {
+        const left = Math.max(minX, region.x - padX);
+        const top = Math.max(minY, region.y - padY);
+        const right = Math.min(maxX, region.x + region.width + padX);
+        const bottom = Math.min(maxY, region.y + region.height + padY);
+        return {
+          x: left,
+          y: top,
+          width: Math.max(0, right - left),
+          height: Math.max(0, bottom - top),
+        };
+      }).filter(f => f.width > 0 && f.height > 0);
+      const holes = focuses.map(f => path(f, radius)).join('');
+      const outlines = focuses
+        .map(f => `<rect ${rect(f)} rx="${radius}" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity=".75"/>`)
+        .join('');
       parts.push(
         `<g opacity="${frame.spotlightOpacity}">`,
-        `<path fill="black" fill-opacity=".35" fill-rule="evenodd" d="${path(viewport)}${path(focus, 8)}"/>`,
-        `<rect ${rect(focus)} rx="8" fill="none" stroke="${accent}" stroke-width="1.5" stroke-opacity=".75"/>`,
+        `<path fill="black" fill-opacity=".35" fill-rule="evenodd" d="${path(viewport)}${holes}"/>`,
+        outlines,
         '</g>',
       );
     }

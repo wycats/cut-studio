@@ -40,6 +40,7 @@ export interface TimelineFrameState {
   viewport: Rect;
   crop: Rect;
   spotlight: Rect | null;
+  spotlightRects: readonly Rect[] | null;
   spotlightOpacity: number;
   ring: {
     x: number;
@@ -196,15 +197,30 @@ function preceding(rows: { tMs: number }[], t: number) {
   return lo - 1;
 }
 
-export function parseLineTarget(target: string): { startLine: number; endLine: number } | undefined {
-  const match = /^lines:([1-9]\d{0,5})(?:-([1-9]\d{0,5}))?$/.exec(target);
+export interface LineRangeTarget {
+  startLine: number;
+  startCol?: number;
+  endLine: number;
+  endCol?: number;
+}
+
+export function parseLineTarget(target: string): LineRangeTarget | undefined {
+  const match = /^lines:([1-9]\d{0,5})(?::([1-9]\d{0,4}))?(?:-([1-9]\d{0,5})(?::([1-9]\d{0,4}))?)?$/.exec(target);
   if (!match) return;
 
   const startLine = Number(match[1]);
-  const endLine = match[2] ? Number(match[2]) : startLine;
+  const startCol = match[2] ? Number(match[2]) : undefined;
+  const endLine = match[3] ? Number(match[3]) : startLine;
+  const endCol = match[4] ? Number(match[4]) : (match[3] ? undefined : startCol);
   if (endLine < startLine) return;
+  if (endLine === startLine && startCol !== undefined && endCol !== undefined && endCol < startCol) return;
 
-  return { startLine, endLine };
+  return {
+    startLine,
+    endLine,
+    ...(startCol !== undefined ? { startCol } : {}),
+    ...(endCol !== undefined ? { endCol } : {}),
+  };
 }
 
 export function codeLinesBox(code: TakeCodeMap, startLine: number, endLine: number): Rect | undefined {
@@ -218,13 +234,69 @@ export function codeLinesBox(code: TakeCodeMap, startLine: number, endLine: numb
   return { x: code.x, y: top, width: code.width, height: bottom - top };
 }
 
-export function targetBoxAt(take: Take, target: string, t: number): Rect | undefined {
-  const range = parseLineTarget(target);
-  if (range) {
-    return take.code ? codeLinesBox(take.code, range.startLine, range.endLine) : undefined;
+export function codeRangeBoxes(code: TakeCodeMap, range: LineRangeTarget): Rect[] | undefined {
+  const matched = code.lines.filter(entry => entry.line >= range.startLine && entry.line <= range.endLine);
+  if (!matched.length) return;
+
+  const hasCols = (range.startCol !== undefined || range.endCol !== undefined) && code.charWidth !== undefined;
+  if (!hasCols) {
+    const whole = codeLinesBox(code, range.startLine, range.endLine);
+    return whole ? [whole] : undefined;
   }
 
-  return boxAt(take.bounds, target, t);
+  const originX = code.textX ?? code.x;
+  const cw = code.charWidth!;
+  const maxX = code.x + code.width;
+  const boxes: Rect[] = [];
+
+  for (const entry of matched) {
+    const text = entry.text ?? '';
+    const lineLen = Math.max(1, text.length);
+    const leadingSpaces = text.length - text.trimStart().length;
+    const isStart = entry.line === range.startLine;
+    const isEnd = entry.line === range.endLine;
+
+    const fromCol = isStart && range.startCol !== undefined
+      ? range.startCol
+      : Math.min(lineLen, leadingSpaces + 1);
+    const toCol = isEnd && range.endCol !== undefined
+      ? range.endCol
+      : lineLen;
+
+    const clampedFrom = Math.max(1, fromCol);
+    const clampedTo = Math.max(clampedFrom, toCol);
+    const x = Math.max(code.x, Math.min(maxX - cw, originX + (clampedFrom - 1) * cw));
+    const right = Math.min(maxX, originX + clampedTo * cw);
+    const width = Math.max(cw, right - x);
+    boxes.push({ x, y: entry.y, width, height: entry.height });
+  }
+
+  return boxes.length ? boxes : undefined;
+}
+
+export function unionRects(rects: readonly Rect[]): Rect | undefined {
+  if (!rects.length) return;
+
+  const left = Math.min(...rects.map(r => r.x));
+  const top = Math.min(...rects.map(r => r.y));
+  const right = Math.max(...rects.map(r => r.x + r.width));
+  const bottom = Math.max(...rects.map(r => r.y + r.height));
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+export function targetBoxesAt(take: Take, target: string, t: number): Rect[] | undefined {
+  const range = parseLineTarget(target);
+  if (range) {
+    return take.code ? codeRangeBoxes(take.code, range) : undefined;
+  }
+
+  const single = boxAt(take.bounds, target, t);
+  return single ? [single] : undefined;
+}
+
+export function targetBoxAt(take: Take, target: string, t: number): Rect | undefined {
+  const boxes = targetBoxesAt(take, target, t);
+  return boxes ? unionRects(boxes) : undefined;
 }
 
 export function boxAt(frames: TakeBoundFrame[], target: string, t: number): Rect | undefined {
@@ -365,7 +437,8 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
   const view = geometry(take, cut.inset, focus, zoom);
 
   const spotlight = clip.spotlights.find(current);
-  const box = spotlight && targetBoxAt(take, spotlight.target, sourceMs);
+  const spotlightBoxes = spotlight ? targetBoxesAt(take, spotlight.target, sourceMs) : undefined;
+  const box = spotlightBoxes ? unionRects(spotlightBoxes) : undefined;
   const caption = clip.captions.find(current);
   const captionOpacity = caption ? motion(caption, 160, 140) : 0;
 
@@ -402,6 +475,7 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
     captionOpacity,
     captionOffsetY: 4 * (1 - captionOpacity),
     spotlight: box ? project(box, take, view) : null,
+    spotlightRects: spotlightBoxes ? spotlightBoxes.map(b => project(b, take, view)) : null,
     spotlightOpacity: spotlight && box ? motion(spotlight, 180, 160) : 0,
     ring,
   };

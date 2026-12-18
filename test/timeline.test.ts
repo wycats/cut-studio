@@ -123,6 +123,8 @@ describe('deterministic timeline', () => {
       file: 'packages/blob-setup/src/connection-work.ts',
       x: 0.25,
       width: 0.65,
+      textX: 0.26,
+      charWidth: 0.005,
       lines: [
         { line: 40, y: 0.20, height: 0.04, text: 'plan({ team, project, stores }, { storeId }) {' },
         { line: 41, y: 0.24, height: 0.04, text: '  const store = stores.find(...);' },
@@ -136,6 +138,14 @@ describe('deterministic timeline', () => {
     const frame = at(500);
     expect(frame.spotlight).not.toBeNull();
     expect(frame.spotlight!.height).toBeGreaterThan(0);
+
+    // Character-level multi-line text range resolves per-line spotlight cutouts.
+    clip.spotlights = [{ startMs: 100, endMs: 1000, target: 'lines:40:6-42:20' }];
+    validateCut(cut, takes);
+    const textFrame = at(500);
+    expect(textFrame.spotlightRects).toHaveLength(3);
+    expect(textFrame.spotlightRects![0]!.x).toBeGreaterThan(frame.spotlight!.x);
+    expect(renderOverlay(textFrame)).toContain('fill-rule="evenodd"');
 
     clip.spotlights = [{ startMs: 100, endMs: 1000, target: 'lines:99-100' }];
     expect(() => validateCut(cut, takes)).toThrow(/Missing target at start: lines:99-100/);

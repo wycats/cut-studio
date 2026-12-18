@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 const version = z.literal(1);
 export const NameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
-export const TargetSchema = z.string().regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|lines:[1-9]\d{0,5}(?:-[1-9]\d{0,5})?)$/);
+export const TargetSchema = z.string().regex(
+  /^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|lines:[1-9]\d{0,5}(?::[1-9]\d{0,4})?(?:-[1-9]\d{0,5}(?::[1-9]\d{0,4})?)?)$/,
+);
 export const PinSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}@[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const timestamp = z.int().nonnegative();
 const duration = z.int().positive();
@@ -122,6 +124,10 @@ export const TakeCodeMapSchema = z.strictObject({
   file: z.string().trim().min(1).max(260),
   x: unit,
   width: unit.positive(),
+  /** Normalized left edge of column 1 in the monospace editor (defaults to `x`). */
+  textX: unit.optional(),
+  /** Normalized width of one monospace character cell (enables column-accurate text selection). */
+  charWidth: unit.positive().optional(),
   lines: z.array(CodeLineSchema).min(1),
   symbols: z.array(CodeSymbolSchema).default([]),
 }).refine(m => m.x + m.width <= 1, 'Code map exceeds capture');
