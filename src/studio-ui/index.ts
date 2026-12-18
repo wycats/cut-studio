@@ -453,6 +453,7 @@ function restore(from: Snapshot[], to: Snapshot[]) {
   selection = state.selection;
   edge = state.edge;
   inspect();
+  renderStage();
   historyStatus();
 }
 
