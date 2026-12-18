@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
-import { expect } from '@workspace/utils/expect';
+import { expect } from '../src/expect.ts';
 import { exportCut } from '../src/exporter.ts';
 import { openExportHost } from '../src/playwright-host.ts';
 import { openProject, sampleRoot } from '../src/project.ts';

@@ -1,6 +1,6 @@
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import { type CutManifest, type Takes, type Rect, CutManifestSchema } from './schema.ts';
 import { canvas, evaluateCutAt, fps, layout, takeFor, validateCut, webVtt } from './timeline.ts';
 

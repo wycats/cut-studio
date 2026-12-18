@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import { CutConflictError, geist, type ProjectStore } from './project.ts';
 
 const mediaTypes = {

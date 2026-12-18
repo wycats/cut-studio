@@ -1,4 +1,4 @@
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import {
   previewLabel,
   type Clip,

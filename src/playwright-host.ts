@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 import { z } from 'zod';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import type { ExportHost } from './exporter.ts';
 import { renderOverlay, typography } from './overlay-svg.ts';
 import { geist, type ProjectStore } from './project.ts';

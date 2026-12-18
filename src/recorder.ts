@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import { sceneDriver, type SceneDriver } from './drivers.ts';
 import { SceneManifestSchema, TakeSchema, type SceneManifest, type TakeCodeMap, type TakeEvent } from './schema.ts';
 import { capture, ffmpeg, workbenchCapture, type CaptureHost, type Encoder } from './screencast.ts';

@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import type { Locator, Page } from 'playwright-core';
 import { z } from 'zod';
 import { NameSchema, type SceneManifest, type TakeEvent } from './schema.ts';

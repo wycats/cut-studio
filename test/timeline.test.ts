@@ -1,4 +1,4 @@
-import { expect as requireValue } from '@workspace/utils/expect';
+import { expect as requireValue } from '../src/expect.ts';
 import { describe, expect, it } from 'vitest';
 import { renderOverlay } from '../src/overlay-svg.ts';
 import { openProject } from '../src/project.ts';

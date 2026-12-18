@@ -1,4 +1,4 @@
-import { expect } from '@workspace/utils/expect';
+import { expect } from '../expect.ts';
 import type { Clip, Interval, Take, TakeEvent } from '../schema.ts';
 import { targetBoxAt, latencyWindows } from '../timeline.ts';
 

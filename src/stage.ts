@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import { parse, type ParseError } from 'jsonc-parser';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
 import { z } from 'zod';

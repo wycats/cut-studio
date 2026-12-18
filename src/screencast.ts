@@ -3,7 +3,7 @@ import { link, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import type { StageSession } from './stage.ts';
 import { TakeProvenanceSchema, type TakeBoundFrame } from './schema.ts';
 import { fps } from './timeline.ts';

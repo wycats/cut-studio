@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect as requireValue } from '@workspace/utils/expect';
+import { expect as requireValue } from '../src/expect.ts';
 import { expect, it } from 'vitest';
 import { exportCut, ffmpegArgs, planFrames, type ExportHost } from '../src/exporter.ts';
 import { openProject } from '../src/project.ts';

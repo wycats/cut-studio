@@ -1,4 +1,4 @@
-import { expect } from '@workspace/utils/expect';
+import { expect } from '../expect.ts';
 import { sceneTitle } from '../clips.ts';
 import { palettes } from '../overlay-svg.ts';
 import { TakeSchema, TakeSummarySchema, type Take, type TakeSummary } from '../schema.ts';

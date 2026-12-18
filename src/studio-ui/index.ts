@@ -1,5 +1,5 @@
 import './browser-validation.ts';
-import { expect } from '@workspace/utils/expect';
+import { expect } from '../expect.ts';
 import { initialClip, sceneTitle } from '../clips.ts';
 import { overlayLayout, palettes, renderOverlay, subtitleLeading, typography } from '../overlay-svg.ts';
 import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect, type Take } from '../schema.ts';

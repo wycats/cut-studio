@@ -2,7 +2,7 @@ import { access, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { expect } from '@workspace/utils/expect';
+import { expect } from './expect.ts';
 import { exportCut } from './exporter.ts';
 import { openExportHost } from './playwright-host.ts';
 import { openProject } from './project.ts';
@@ -11,7 +11,7 @@ import { NameSchema } from './schema.ts';
 import { macStage, ProfileSchema } from './stage.ts';
 import { startStudio } from './studio-server.ts';
 
-const root = fileURLToPath(new URL('../../../.local/demo-takes/', import.meta.url));
+const root = process.env.CUT_STUDIO_ROOT ?? fileURLToPath(new URL('../.local/demo-takes/', import.meta.url));
 const [command, ...args] = process.argv.slice(2);
 
 async function stageCommand([action, ...args]: string[]) {
