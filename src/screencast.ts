@@ -117,8 +117,8 @@ class Sequence {
     if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
       throw new Error('Capture resolution differs from native viewport');
     }
-    // CDP compositor wall-clock timestamps can jitter backwards by a few ms across long captures.
-    if (timestamp + 50 < this.previous) throw new Error('Compositor clock moved backwards');
+    // CDP compositor wall-clock timestamps can jitter backwards slightly (e.g. NTP/display-vsync step).
+    if (timestamp + 500 < this.previous) throw new Error('Compositor clock moved backwards');
     const monotonic = Math.max(timestamp, this.previous);
 
     this.origin ??= monotonic;
@@ -193,9 +193,11 @@ export async function capture(
 
   try {
     await host.start((png, timestamp) => {
+      // Check compositor clock sync on arrival, before any disk-write queueing delay.
+      const arrived = host.now();
       writing = writing.then(async () => {
         if (failure) return;
-        if (Math.abs(host.now() - timestamp) > 10_000) throw new Error('Compositor clock out of sync');
+        if (Math.abs(arrived - timestamp) > 10_000) throw new Error('Compositor clock out of sync');
 
         await sequence.frame(png, timestamp, nativeWidth, nativeHeight);
       }).catch(fail);
