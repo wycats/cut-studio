@@ -187,3 +187,65 @@ it('validates scenes before attachment and never launches a stage implicitly', a
   await expect(record(stage, root, path)).rejects.toThrow(/Open the internal stage/);
   expect(await readdir(root)).toEqual(['scene.json']);
 });
+
+it('clamps small backwards compositor jitter and rejects large backward jumps or clock disparity', async () => {
+  const jitterHost = new Compositor();
+  const options = {
+    root,
+    scene,
+    handle,
+    encoder,
+    host: jitterHost,
+    driver: {
+      ...driver,
+      async perform(evidence: Evidence) {
+        await jitterHost.emit(100, 'B');
+        // 120ms backwards jitter is within the 500ms tolerance and clamps monotonically.
+        const image = Buffer.alloc(24);
+        image.write('C');
+        image.writeUInt32BE(200, 16);
+        image.writeUInt32BE(100, 20);
+        await jitterHost.frame?.(image, 1000 + 100 - 120);
+        await jitterHost.emit(160, 'D');
+        evidence.mark('verified');
+        jitterHost.time = 1190;
+      },
+    },
+  };
+
+  const pin = await writeTake(options);
+  expect(pin).toMatch(/^smoke@/);
+
+  const backwardHost = new Compositor();
+  await expect(writeTake({
+    ...options,
+    host: backwardHost,
+    driver: {
+      ...driver,
+      async perform() {
+        await backwardHost.emit(600, 'B');
+        const image = Buffer.alloc(24);
+        image.write('C');
+        image.writeUInt32BE(200, 16);
+        image.writeUInt32BE(100, 20);
+        await backwardHost.frame?.(image, 1000 + 50);
+      },
+    },
+  })).rejects.toThrow(/Compositor clock moved backwards/);
+
+  const skewHost = new Compositor();
+  await expect(writeTake({
+    ...options,
+    host: skewHost,
+    driver: {
+      ...driver,
+      async perform() {
+        const image = Buffer.alloc(24);
+        image.write('B');
+        image.writeUInt32BE(200, 16);
+        image.writeUInt32BE(100, 20);
+        await skewHost.frame?.(image, skewHost.now() + 15_000);
+      },
+    },
+  })).rejects.toThrow(/Compositor clock out of sync/);
+});

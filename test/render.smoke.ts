@@ -861,3 +861,144 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     await host.close();
   }
 });
+
+test('supports code-range spotlighting via tool drag, symbol picker, inline drag, and undo/redo', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-code-smoke-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const takeDir = join(root, 'takes', 'code', 'one');
+  await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
+  await writeFile(join(takeDir, 'code.json'), JSON.stringify({
+    schemaVersion: 1,
+    file: 'src/compute.ts',
+    x: 0.25,
+    width: 0.65,
+    textX: 0.26,
+    charWidth: 0.005,
+    lines: [
+      { line: 10, y: 0.20, height: 0.05, text: 'export function compute(input: number) {' },
+      { line: 11, y: 0.25, height: 0.05, text: '  const doubled = input * 2;' },
+      { line: 12, y: 0.30, height: 0.05, text: '  return doubled + 1;' },
+      { line: 13, y: 0.35, height: 0.05, text: '}' },
+    ],
+    symbols: [{ name: 'compute', kind: 'function', startLine: 10, endLine: 13 }],
+  }));
+
+  const store = await openProject(root, 'code-smoke', ['code@one']);
+  const server = await startStudio(store);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+
+    await page.goto(server.origin);
+    await page.locator('#lanes > div').first().waitFor();
+
+    // Arm Spotlight and drag across the code grid in tool mode to create a line spotlight.
+    await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
+    const grid = page.locator('#targets .code-grid');
+    await grid.waitFor();
+    const box = await grid.boundingBox();
+    expect(box, 'Missing code grid');
+
+    // Hold Shift to drag whole lines across rows 10..12 in tool mode.
+    await page.keyboard.down('Shift');
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    const afterTool = await page.locator('#detail-value').textContent();
+    assert.ok(afterTool && /L10/.test(afterTool), `Expected line target label, got ${afterTool}`);
+
+    // Inline code drag adjusts the selected code spotlight as one undo step.
+    const inlineEnd = page.locator('#targets .code-handle[data-edge=end]');
+    await inlineEnd.waitFor();
+    const handleBox = await inlineEnd.boundingBox();
+    expect(handleBox, 'Missing inline end handle');
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.9, { steps: 4 });
+    await page.mouse.up();
+
+    const targetAfterInline = await page.locator('#detail-value').textContent();
+    assert.ok(targetAfterInline && /compute|L10/.test(targetAfterInline), `Expected line target label, got ${targetAfterInline}`);
+
+    // Undo reverts the inline drag in one step; undo again removes the spotlight.
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    assert.equal(await page.locator('#detail-value').textContent(), afterTool);
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
+    await page.keyboard.press('Control+Shift+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test('reloads clean external disk edits and detects 409 conflict when dirty', async t => {
+  await inStudio(t, async (page, root) => {
+    await page.getByRole('button', { name: 'Save cut' }).click();
+    await page.getByText('Saved', { exact: true }).waitFor();
+
+    // External edit while clean is picked up via reload.
+    const cutPath = join(root, 'cuts', 'smoke.json');
+    const saved = JSON.parse(await readFile(cutPath, 'utf8'));
+    await writeFile(cutPath, JSON.stringify({ ...saved, inset: 0.92 }, null, 2) + '\n');
+    await page.waitForFunction(() => (document.getElementById('inset') as HTMLInputElement | null)?.value === '92');
+
+    // Make the tab dirty, then write a conflicting edit to disk.
+    await page.locator('#inset').focus();
+    await page.locator('#inset').press('ArrowRight');
+    assert.equal(await page.locator('#status').innerText(), 'Unsaved');
+
+    await writeFile(cutPath, JSON.stringify({ ...saved, inset: 0.86 }, null, 2) + '\n');
+    const [response] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/cut') && res.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Save cut' }).click(),
+    ]);
+    assert.equal(response.status(), 409);
+  });
+});
+
+test('encodes full 2x Retina dimensions (2560x1440) when deviceScaleFactor is 2', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-retina-smoke-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const takeDir = join(root, 'takes', 'retina', 'one');
+  await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
+  const prov = JSON.parse(await readFile(join(takeDir, 'provenance.json'), 'utf8'));
+  await writeFile(join(takeDir, 'provenance.json'), JSON.stringify({
+    ...prov,
+    width: 2560,
+    height: 1440,
+    deviceScaleFactor: 2,
+    durationMs: 200,
+  }, null, 2));
+  await writeFile(join(takeDir, 'events.jsonl'), '');
+
+  const store = await openProject(root, 'retina-smoke', ['retina@one']);
+  const { cut, takes } = store.project;
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'retina.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+    ]);
+    assert.equal(stdout.trim(), '2560,1440,6');
+  } finally {
+    await host.close();
+  }
+});

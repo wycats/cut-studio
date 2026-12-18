@@ -12,8 +12,10 @@ import {
 } from '../src/schema.ts';
 import {
   boxAt,
+  codeRangeBoxes,
   evaluateCutAt,
   layout,
+  parseLineTarget,
   sourceToOutput,
   takeFor,
   validateCut,
@@ -353,5 +355,63 @@ describe('deterministic timeline', () => {
     expect(overlay).toEqual(renderOverlay(at(1500)));
     expect(webVtt(cut, takes)).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:01.800\n&lt;tag&gt; &amp; notes\n\n');
     expect(at(1800).caption).toBeNull();
+  });
+
+  it('rejects reversed line or column targets and handles partial visibility and missing metrics', () => {
+    expect(parseLineTarget('lines:42-40')).toBeUndefined();
+    expect(parseLineTarget('lines:40:20-40:6')).toBeUndefined();
+    expect(parseLineTarget('lines:40:6-40:20')).toEqual({
+      startLine: 40,
+      endLine: 40,
+      startCol: 6,
+      endCol: 20,
+    });
+
+    const partial = codeRangeBoxes({
+      schemaVersion: 1,
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      lines: [
+        { line: 40, y: 0.2, height: 0.05 },
+        { line: 41, y: 0.25, height: 0.05 },
+      ],
+      symbols: [],
+    }, { startLine: 38, endLine: 41 });
+    expect(partial).toHaveLength(1);
+    expect(partial![0]!.x).toBeCloseTo(0.2);
+    expect(partial![0]!.y).toBeCloseTo(0.2);
+    expect(partial![0]!.width).toBeCloseTo(0.6);
+    expect(partial![0]!.height).toBeCloseTo(0.1);
+
+    // Without charWidth, column selections fall back to whole-line boxes.
+    const noCharWidth = codeRangeBoxes({
+      schemaVersion: 1,
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      lines: [{ line: 40, y: 0.2, height: 0.05, text: 'hello world' }],
+      symbols: [],
+    }, { startLine: 40, endLine: 40, startCol: 2, endCol: 5 });
+    expect(noCharWidth).toHaveLength(1);
+    expect(noCharWidth![0]!.x).toBeCloseTo(0.2);
+    expect(noCharWidth![0]!.y).toBeCloseTo(0.2);
+    expect(noCharWidth![0]!.width).toBeCloseTo(0.6);
+    expect(noCharWidth![0]!.height).toBeCloseTo(0.05);
+
+    // Without text, charWidth still resolves safely on explicit columns.
+    const noText = codeRangeBoxes({
+      schemaVersion: 1,
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      textX: 0.22,
+      charWidth: 0.01,
+      lines: [{ line: 40, y: 0.2, height: 0.05 }],
+      symbols: [],
+    }, { startLine: 40, endLine: 40, startCol: 2, endCol: 5 });
+    expect(noText).toHaveLength(1);
+    expect(noText![0]!.x).toBeCloseTo(0.23);
+    expect(noText![0]!.width).toBeCloseTo(0.04);
   });
 });
