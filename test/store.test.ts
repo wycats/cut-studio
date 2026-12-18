@@ -2,8 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { openProject, sampleRoot } from '../src/project.ts';
-import { startStudio } from '../src/studio-server.ts';
+import { openProject, sampleRoot, startStudio } from '../src/node/index.ts';
 
 let root: string;
 

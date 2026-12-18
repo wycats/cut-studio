@@ -7,12 +7,18 @@ import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { expect } from '../src/expect.ts';
-import { exportCut } from '../src/exporter.ts';
-import { openExportHost } from '../src/playwright-host.ts';
-import { openProject, sampleRoot } from '../src/project.ts';
-import { ClipSchema, previewLabel, type Rect } from '../src/schema.ts';
-import { startStudio } from '../src/studio-server.ts';
-import { canvas, compose, renderOverlay, takeFor } from '../src/core/index.ts';
+import {
+  ClipSchema,
+  canvas,
+  compose,
+  previewLabel,
+  renderOverlay,
+  takeFor,
+  type Rect,
+} from '../src/core/index.ts';
+import { exportCut, openExportHost, openProject, sampleRoot, startStudio } from '../src/node/index.ts';
+import { extractMonacoCodeMap } from '../src/vscode/index.ts';
+import { recordWebExample } from '../examples/web/record.ts';
 
 async function inStudio(
   t: TestContext,
@@ -1096,6 +1102,102 @@ test('encodes full 2x Retina dimensions (2560x1440) when deviceScaleFactor is 2'
       '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
     ]);
     assert.equal(stdout.trim(), '2560,1440,6');
+  } finally {
+    await host.close();
+  }
+});
+
+test('extractMonacoCodeMap reads Monaco geometry, NBSP text, symbols, and geometry-only mode', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    // Render out-of-order virtualized .view-line nodes positioned via top, with NBSP indentation.
+    await page.setContent(`
+      <style>
+        body { margin: 0; background: #111; color: #eee; font: 14px/20px monospace; }
+        .editor-instance { position: relative; left: 100px; top: 80px; width: 640px; height: 200px; }
+        .monaco-editor { position: relative; width: 640px; height: 200px; }
+        .margin-view-overlays { position: absolute; left: 0; top: 0; width: 40px; height: 200px; }
+        .view-lines { position: absolute; left: 48px; top: 0; width: 592px; height: 200px; }
+        .line-numbers, .view-line { position: absolute; height: 20px; line-height: 20px; white-space: pre; }
+      </style>
+      <div role="tab" aria-selected="true" aria-label="server.ts, modified">server.ts</div>
+      <div class="editor-instance">
+        <div class="monaco-editor">
+          <div class="margin-view-overlays">
+            <div class="line-numbers" style="top: 40px">12</div>
+            <div class="line-numbers" style="top: 0px">10</div>
+            <div class="line-numbers" style="top: 20px">11</div>
+          </div>
+          <div class="view-lines">
+            <div class="view-line" style="top: 40px"><span>}</span></div>
+            <div class="view-line" style="top: 0px"><span>export function greet() {</span></div>
+            <div class="view-line" style="top: 20px"><span>\u00a0\u00a0return 'hi';</span></div>
+          </div>
+        </div>
+      </div>
+    `);
+
+    const full = await extractMonacoCodeMap(page);
+    assert.ok(full);
+    assert.equal(full.mode, 'static');
+    assert.equal(full.file, 'server.ts');
+    assert.ok(full.charWidth && full.charWidth > 0);
+    assert.deepEqual(full.lines.map(l => l.line), [10, 11, 12]);
+    assert.equal(full.lines[0]?.text, 'export function greet() {');
+    assert.equal(full.lines[1]?.text, "  return 'hi';");
+    assert.deepEqual(full.symbols, [{ name: 'greet', kind: 'function', startLine: 10, endLine: 12 }]);
+
+    const geomOnly = await extractMonacoCodeMap(page, { includeText: false });
+    assert.ok(geomOnly);
+    assert.deepEqual(geomOnly.lines.map(l => l.line), [10, 11, 12]);
+    assert.equal(geomOnly.lines[0]?.text, undefined);
+    assert.deepEqual(geomOnly.symbols, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('generic web recording example records valid v2 evidence with code map and exports MP4 + WebVTT', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-web-example-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const pin = await recordWebExample(root);
+  assert.match(pin, /^web-deploy@/);
+
+  const store = await openProject(root, 'web-demo', [pin]);
+  const { cut, takes } = store.project;
+  const take = takeFor(takes, pin);
+  assert.equal(take.media.kind, 'video');
+  assert.ok(take.media.frameCount > 0);
+  assert.ok(take.events.some(event => event.kind === 'press'));
+  assert.ok(take.events.some(event => event.kind === 'wait-start' && event.reason === 'preview-check'));
+  assert.ok(take.events.some(event => event.kind === 'protect-start' && event.reason === 'approval'));
+  assert.ok(take.bounds.some(frame => frame.boxes.controls));
+  assert.ok(take.bounds.some(frame => frame.boxes.confirm));
+  assert.equal(take.code?.file, 'deploy.ts');
+  assert.deepEqual(take.code?.symbols, [{ name: 'deploy', kind: 'function', startLine: 1, endLine: 4 }]);
+
+  const clip = cut.clips[0];
+  expect(clip, 'Missing recorded web clip');
+  clip.captions = [{ startMs: 0, endMs: 500, text: 'Triggering preview check.' }];
+  clip.spotlights = [{ startMs: 0, endMs: 500, target: 'lines:2' }];
+
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'web-demo.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+    ]);
+    const [w, h, frames] = stdout.trim().split(',').map(Number);
+    assert.equal(w, 1280);
+    assert.equal(h, 720);
+    assert.equal(frames, take.media.frameCount);
+
+    const vtt = await readFile(join(root, 'web-demo.vtt'), 'utf8');
+    assert.match(vtt, /Triggering preview check\./);
   } finally {
     await host.close();
   }

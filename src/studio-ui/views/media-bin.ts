@@ -1,5 +1,4 @@
-import { initialClip, sceneTitle } from '../../clips.ts';
-import { TakeSchema, TakeSummarySchema, type TakeSummary } from '../../core/index.ts';
+import { TakeSchema, TakeSummarySchema, initialClip, sceneTitle, type TakeSummary } from '../../core/index.ts';
 import { button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import type { StudioStore } from '../state/store.ts';

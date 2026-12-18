@@ -1,27 +1,25 @@
 import { expect as requireValue } from '../src/expect.ts';
 import { describe, expect, it } from 'vitest';
-import { renderOverlay } from '../src/overlay-svg.ts';
-import { openProject } from '../src/project.ts';
 import {
   BoundFrameSchema,
   CutManifestSchema,
   EvidenceEventSchema,
-  SceneManifestSchema,
-  TakeEventSchema,
+  LegacyTakeEventSchema,
+  TakeManifestV2Schema,
   TakeSchema,
-  previewLabel,
-} from '../src/schema.ts';
-import {
   boxAt,
   codeRangeBoxes,
   evaluateCutAt,
   layout,
   parseLineTarget,
+  previewLabel,
+  renderOverlay,
   sourceToOutput,
   takeFor,
   validateCut,
   webVtt,
-} from '../src/timeline.ts';
+} from '../src/core/index.ts';
+import { openProject } from '../src/node/index.ts';
 
 async function fixture() {
   const { project } = await openProject(import.meta.dirname, 'test');
@@ -34,20 +32,26 @@ async function fixture() {
 }
 
 describe('versioned evidence', () => {
-  it('keeps scene identity separate from editorial data', () => {
-    const scene = {
-      schemaVersion: 1,
-      id: 'blob-connect',
-      profile: 'internal',
-      fixture: 'linked-app-unused-store',
-      driver: 'blob.connect',
-      requires: ['kit-ready'],
-      until: 'development-verified',
+  it('keeps immutable take manifests separate from editorial data', () => {
+    const manifest = {
+      schemaVersion: 2 as const,
+      media: {
+        kind: 'still' as const,
+        file: 'capture.svg' as const,
+        width: 1280,
+        height: 720,
+        scale: 1 as const,
+        durationMs: 3000,
+      },
+      provenance: {
+        recordedAt: '2026-01-01T00:00:00.000Z',
+        producer: { name: 'test-producer' },
+      },
     };
 
-    expect(SceneManifestSchema.parse(scene)).toEqual(scene);
-    expect(SceneManifestSchema.safeParse({ ...scene, captions: [] }).success).toBe(false);
-    expect(TakeEventSchema.safeParse({ schemaVersion: 2, event: 'verified', tMs: 1 }).success).toBe(false);
+    expect(TakeManifestV2Schema.parse(manifest)).toEqual(manifest);
+    expect(TakeManifestV2Schema.safeParse({ ...manifest, captions: [] }).success).toBe(false);
+    expect(LegacyTakeEventSchema.safeParse({ schemaVersion: 2, event: 'verified', tMs: 1 }).success).toBe(false);
   });
 
   it('rejects unbounded rectangles, unordered frames and invalid time tracks', async () => {

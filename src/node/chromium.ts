@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 import { z } from 'zod';
-import { expect } from './expect.ts';
-import type { ExportHost } from './exporter.ts';
-import { canvas, fps, takeFor, typography } from './core/index.ts';
-import { geist, type ProjectStore } from './project.ts';
+import { canvas, fps, takeFor, typography } from '../core/index.ts';
+import { expect } from '../expect.ts';
+import { geist } from './assets.ts';
+import type { ExportHost } from './export.ts';
+import type { ProjectStore } from './project.ts';
 
 const run = promisify(execFile);
 

@@ -1,6 +1,5 @@
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect } from './expect.ts';
 import {
   CutManifestSchema,
   canvas,
@@ -13,7 +12,8 @@ import {
   type CutManifest,
   type Rect,
   type Takes,
-} from './core/index.ts';
+} from '../core/index.ts';
+import { expect } from '../expect.ts';
 
 export interface ExportHost {
   rasterize(svg: string): Promise<Uint8Array>;
@@ -41,6 +41,7 @@ export function planFrames(first: Composition | CutManifest, takes?: Takes) {
   const composition = takes ? compose(first as CutManifest, takes) : (first as Composition);
   const count = composition.output.frameCount;
   const runs: FrameRun[] = [];
+
   for (let i = 0; i < count; i++) {
     const state = composition.frameAtIndex(i);
     const { take, crop, viewport } = state;
@@ -50,6 +51,7 @@ export function planFrames(first: Composition | CutManifest, takes?: Takes) {
     const startFrame = Math.min(rawFrame, maxFrame);
     const stride = state.chapter ? 0 : state.rate;
     const previous = runs.at(-1);
+
     if (previous && previous.take === take && previous.stride === stride &&
         previous.startFrame + previous.frames * stride === startFrame && sameRect(previous.crop, crop)) {
       previous.frames++;
@@ -77,6 +79,7 @@ export function ffmpegArgs(
   const width = canvas.width * d;
   const height = canvas.height * d;
   const rate = String(fps);
+
   for (const [index, run] of runs.entries()) {
     const { crop, viewport, take, frames, startFrame, stride } = run;
     const path = paths.get(take);

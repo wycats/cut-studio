@@ -1,11 +1,9 @@
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
-import { expect } from './expect.ts';
-import { CutConflictError, geist, type ProjectStore } from './project.ts';
+import { loadStudioAssets } from './assets.ts';
+import { CutConflictError, type ProjectStore } from './project.ts';
 
 const mediaTypes = {
   'capture.mp4': 'video/mp4',
@@ -45,7 +43,6 @@ async function body(req: IncomingMessage) {
   for await (const chunk of req) {
     size += chunk.length;
     if (size > 1024 * 1024) throw new Error('Cut exceeds 1 MiB');
-
     chunks.push(chunk);
   }
 
@@ -53,33 +50,7 @@ async function body(req: IncomingMessage) {
 }
 
 export async function startStudio(store: ProjectStore, port = 0) {
-  const ui = new URL('./studio-ui/', import.meta.url);
-  const [jsBuild, cssBuild] = await Promise.all([
-    build({
-      entryPoints: [fileURLToPath(new URL('main.ts', ui))],
-      bundle: true,
-      write: false,
-      format: 'esm',
-      target: 'es2022',
-    }),
-    build({
-      entryPoints: [fileURLToPath(new URL('css/studio.css', ui))],
-      bundle: true,
-      write: false,
-      external: ['/geist.woff2'],
-    }),
-  ]);
-  const jsBundle = jsBuild.outputFiles[0];
-  const cssBundle = cssBuild.outputFiles[0];
-  expect(jsBundle, 'No studio JS bundle');
-  expect(cssBundle, 'No studio CSS bundle');
-
-  const assets = new Map<string, [string, Uint8Array]>([
-    ['/', ['text/html; charset=utf-8', await readFile(new URL('index.html', ui))]],
-    ['/studio.css', ['text/css', cssBundle.contents]],
-    ['/studio.js', ['text/javascript', jsBundle.contents]],
-    ['/geist.woff2', ['font/woff2', await readFile(geist)]],
-  ]);
+  const assets = await loadStudioAssets();
 
   let origin: string;
   function allowedHost(host: string | undefined): boolean {
@@ -190,7 +161,6 @@ export async function startStudio(store: ProjectStore, port = 0) {
         await sendMedia(req, res, path, mediaTypes[media]);
       } catch (error) {
         if (res.headersSent) throw error;
-
         res.writeHead(404).end('Missing or invalid take');
       }
 

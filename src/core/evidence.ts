@@ -47,28 +47,36 @@ const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   ]),
 );
 
+export const MediaScaleSchema = z.literal([1, 2]);
+
 const mediaDimensions = {
   width: z.int().min(2).max(16384),
   height: z.int().min(2).max(16384),
-  scale: z.literal([1, 2]),
+  scale: MediaScaleSchema,
 };
 
+export const VideoMediaSchema = z.strictObject({
+  kind: z.literal('video'),
+  file: z.literal('capture.mp4'),
+  ...mediaDimensions,
+  fps: z.literal(fps),
+  frameCount: z.int().positive(),
+});
+
+export const StillMediaSchema = z.strictObject({
+  kind: z.literal('still'),
+  file: z.enum(['capture.png', 'capture.svg']),
+  ...mediaDimensions,
+  durationMs: durationSchema,
+});
+
 export const MediaSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('video'),
-    file: z.literal('capture.mp4'),
-    ...mediaDimensions,
-    fps: z.literal(fps),
-    frameCount: z.int().positive(),
-  }),
-  z.strictObject({
-    kind: z.literal('still'),
-    file: z.enum(['capture.png', 'capture.svg']),
-    ...mediaDimensions,
-    durationMs: durationSchema,
-  }),
+  VideoMediaSchema,
+  StillMediaSchema,
 ]);
 
+export type VideoMedia = z.infer<typeof VideoMediaSchema>;
+export type StillMedia = z.infer<typeof StillMediaSchema>;
 export type Media = z.infer<typeof MediaSchema>;
 
 /** Exact internal clock: 12 ticks/ms = 12,000 ticks/s = 400 ticks per 30 fps frame = 3 ticks per 4× compressed ms. */

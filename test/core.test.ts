@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expect as requireValue } from '../src/expect.ts';
-import { openProject } from '../src/project.ts';
-import { planFrames } from '../src/exporter.ts';
+import { openProject, planFrames } from '../src/node/index.ts';
 import {
   CutManifestSchema,
   availableLatency,

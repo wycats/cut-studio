@@ -1,8 +1,9 @@
-import { ClipSchema, type Take } from './core/index.ts';
+import { ClipSchema } from './cut.ts';
+import type { Take } from './evidence.ts';
 
 export function sceneTitle(pin: string) {
   const scene = pin.split('@')[0] ?? pin;
-  return scene.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 60).trim();
+  return scene.replace(/[-_]+/g, ' ').replace(/\b\w/g, char => char.toUpperCase()).slice(0, 60).trim();
 }
 
 export function initialClip(pin: string, take: Take, title?: string) {

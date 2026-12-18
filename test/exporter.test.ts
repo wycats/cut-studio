@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect as requireValue } from '../src/expect.ts';
 import { expect, it } from 'vitest';
-import { exportCut, ffmpegArgs, planFrames, type ExportHost } from '../src/exporter.ts';
-import { openProject } from '../src/project.ts';
-import { evaluateCutAt, fps, takeFor } from '../src/timeline.ts';
+import { evaluateCutAt, fps, takeFor } from '../src/core/index.ts';
+import { exportCut, ffmpegArgs, openProject, planFrames, type ExportHost } from '../src/node/index.ts';
 
 it('selects exactly the preview frames across off-grid 4× edits and native punch-ins', async () => {
   const { project: { cut, takes } } = await openProject(import.meta.dirname, 'video');

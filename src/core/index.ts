@@ -1,6 +1,7 @@
 export * from './constants.ts';
 export * from './evidence.ts';
 export * from './cut.ts';
+export * from './clips.ts';
 export * from './legacy-v1.ts';
 export * from './geometry.ts';
 export * from './targets.ts';

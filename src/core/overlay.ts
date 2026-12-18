@@ -1,4 +1,4 @@
-import type { Rect } from '../schema.ts';
+import type { Rect } from './evidence.ts';
 import type { ChapterItem, TimelineFrameState } from './composition.ts';
 import { canvas } from './constants.ts';
 

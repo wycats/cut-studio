@@ -1,43 +1,75 @@
+#!/usr/bin/env node
 import { access, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { NameSchema, compose } from './core/index.ts';
 import { expect } from './expect.ts';
-import { exportCut } from './exporter.ts';
-import { openExportHost } from './playwright-host.ts';
-import { openProject } from './project.ts';
-import { record } from './recorder.ts';
-import { NameSchema } from './schema.ts';
-import { macStage, ProfileSchema } from './stage.ts';
-import { startStudio } from './studio-server.ts';
+import {
+  exportCut,
+  listTakesInRoot,
+  openExportHost,
+  openProject,
+  startStudio,
+} from './node/index.ts';
+import { createMacStage } from './vscode/index.ts';
 
-const root = process.env.CUT_STUDIO_ROOT ?? fileURLToPath(new URL('../.local/demo-takes/', import.meta.url));
-const [command, ...args] = process.argv.slice(2);
+const usage = `Usage:
+  cut-studio studio [name] [pins...] [--root <dir>] [--port <port>]
+  cut-studio export [name] [pins...] [--root <dir>] [--out <file.mp4>]
+  cut-studio validate [name] [--root <dir>]
+  cut-studio takes [--root <dir>] [--sample]
+  cut-studio vscode stage open <workspace> [--profile <name>] [--vsix <path>] [--port <port>]
+  cut-studio vscode stage status [--profile <name>]
+  cut-studio vscode stage close [--profile <name>]`;
 
-async function stageCommand([action, ...args]: string[]) {
-  const stage = macStage();
-  if (action === 'status' && !args.length) {
-    for (const profile of ProfileSchema.options) {
-      const handle = await stage.status(profile);
-      console.log(`${profile}: ${handle ? `${handle.cdpUrl} (pid ${handle.pid})` : 'closed'}`);
-    }
-    return;
-  }
+function resolveRoot(flag: string | undefined): string {
+  return resolve(flag ?? process.env.CUT_STUDIO_ROOT ?? process.cwd());
+}
 
-  if (action === 'close' && args.length === 1) {
-    await stage.close(ProfileSchema.parse(args[0]));
-    return;
-  }
-
-  if (action !== 'open') throw new Error('Expected stage open, status or close');
+async function runVscodeStage(args: string[]) {
+  const [action, ...rest] = args;
   const { positionals, values } = parseArgs({
-    args, allowPositionals: true, options: { vsix: { type: 'string' }, port: { type: 'string' } },
+    args: rest,
+    allowPositionals: true,
+    options: {
+      profile: { type: 'string' },
+      vsix: { type: 'string' },
+      port: { type: 'string' },
+      'stage-root': { type: 'string' },
+    },
   });
-  const [name, workspace] = positionals;
-  if (!workspace || positionals.length !== 2) throw new Error('Expected profile and workspace');
 
-  const profile = ProfileSchema.parse(name);
-  console.log(`Opening isolated ${profile} VS Code window; startup may activate it.`);
+  const profile = NameSchema.parse(values.profile ?? 'default');
+  const stage = createMacStage({
+    ...(values['stage-root'] ? { root: resolve(values['stage-root']) } : {}),
+    profiles: {
+      [profile]: { defaultPort: values.port ? Number(values.port) : 9322 },
+    },
+  });
+
+  if (action === 'status') {
+    const handle = await stage.status(profile);
+    console.log(`${profile}: ${handle ? `${handle.cdpUrl} (pid ${handle.pid})` : 'closed'}`);
+    return;
+  }
+
+  if (action === 'close') {
+    await stage.close(profile);
+    console.log(`${profile}: closed`);
+    return;
+  }
+
+  if (action !== 'open') {
+    throw new Error('Expected: cut-studio vscode stage <open|status|close>');
+  }
+
+  const [workspace] = positionals;
+  expect(workspace, 'Expected a workspace directory');
+  if (positionals.length !== 1) {
+    throw new Error('Expected one workspace directory');
+  }
+
+  console.log(`Opening isolated ${profile} VS Code stage; startup may activate the window.`);
   const handle = await stage.open(profile, workspace, {
     ...(values.vsix !== undefined ? { vsix: values.vsix } : {}),
     ...(values.port !== undefined ? { port: Number(values.port) } : {}),
@@ -45,48 +77,111 @@ async function stageCommand([action, ...args]: string[]) {
   console.log(`Stage ready: ${handle.cdpUrl}`);
 }
 
-if (command === 'stage') {
-  await stageCommand(args);
-} else if (command === 'record') {
-  const { values, positionals } = parseArgs({
-    args, allowPositionals: true, options: { cdp: { type: 'string' }, rehearse: { type: 'boolean' } },
-  });
-  const [scene] = positionals;
-  expect(scene, 'Expected a scene path');
-  if (positionals.length !== 1) throw new Error('Expected one scene path');
-
-  const pin = await record(macStage(), root, scene, { ...values });
-  console.log(`Recorded ${pin}`);
-} else {
-  await edit();
-}
-
-async function edit() {
-  if (command !== 'studio' && command !== 'export') throw new Error('Expected stage, record, studio or export');
-  const [name = 'example', ...pins] = args;
-  if (command === 'export' && name !== 'example') {
-    await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
+export async function runCli(argv: string[]) {
+  const [command, ...args] = argv;
+  if (!command || command === '--help' || command === '-h') {
+    console.log(usage);
+    return;
   }
 
-  const store = await openProject(root, name, pins);
+  if (command === 'vscode') {
+    const [sub, ...rest] = args;
+    if (sub !== 'stage') {
+      throw new Error('Expected: cut-studio vscode stage <open|status|close>');
+    }
+    await runVscodeStage(rest);
+    return;
+  }
+
+  if (command === 'takes') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        root: { type: 'string' },
+        sample: { type: 'boolean' },
+      },
+    });
+    const takes = await listTakesInRoot(resolveRoot(values.root), values.sample ?? false);
+    for (const take of takes) {
+      const badges = take.badges.map(badge => `[${badge.label}]`).join(' ');
+      console.log(`${take.pin}\t${take.durationMs}ms\t${take.media}${badges ? `\t${badges}` : ''}`);
+    }
+    return;
+  }
+
+  if (command === 'validate') {
+    const { positionals, values } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: { root: { type: 'string' } },
+    });
+    const [name = 'example'] = positionals;
+    const root = resolveRoot(values.root);
+    if (name !== 'example') {
+      await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
+    }
+
+    const store = await openProject(root, name);
+    const composition = compose(store.project.cut, store.project.takes);
+    const { width, height, frameCount, deviceScaleFactor } = composition.output;
+    console.log(`Valid cut "${name}": ${composition.clips.length} clip(s), ${frameCount} frames (${composition.durationMs}ms) at ${width}x${height} (${deviceScaleFactor}x)`);
+    return;
+  }
+
   if (command === 'studio') {
-    const parsedPort = Number(process.env.PORT);
+    const { positionals, values } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        root: { type: 'string' },
+        port: { type: 'string' },
+      },
+    });
+    const [name = 'example', ...pins] = positionals;
+    const root = resolveRoot(values.root);
+    const store = await openProject(root, name, pins);
+
+    const parsedPort = Number(values.port ?? process.env.PORT);
     const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 4178;
     const server = await startStudio(store, port);
     console.log(`Cut Studio: ${server.origin}`);
     return;
   }
 
-  const directory = join(root, 'exports');
-  await mkdir(directory, { recursive: true });
+  if (command === 'export') {
+    const { positionals, values } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        root: { type: 'string' },
+        out: { type: 'string' },
+      },
+    });
+    const [name = 'example', ...pins] = positionals;
+    const root = resolveRoot(values.root);
+    if (name !== 'example' && !pins.length) {
+      await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
+    }
 
-  const host = await openExportHost(store);
-  try {
-    const output = join(directory, `${name}.mp4`);
-    const { cut, takes } = store.project;
-    await exportCut(host, cut, takes, output);
-    console.log(`Rendered ${output} and WebVTT sidecar`);
-  } finally {
-    await host.close();
+    const store = await openProject(root, name, pins);
+    const output = values.out ? resolve(values.out) : join(root, 'exports', `${name}.mp4`);
+    await mkdir(dirname(output), { recursive: true });
+
+    const host = await openExportHost(store);
+    try {
+      const { cut, takes } = store.project;
+      await exportCut(host, cut, takes, output);
+      console.log(`Rendered ${output} and WebVTT sidecar`);
+    } finally {
+      await host.close();
+    }
+    return;
   }
+
+  throw new Error(`Unknown command: ${command}\n\n${usage}`);
+}
+
+const isEntrypoint = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'));
+if (isEntrypoint) {
+  await runCli(process.argv.slice(2));
 }

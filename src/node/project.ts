@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { initialClip, sceneTitle } from './clips.ts';
 import {
   CutManifestSchema,
   NameSchema,
   PinSchema,
+  initialClip,
   parseTakeFiles,
+  sceneTitle,
   summarizeTakeManifest,
   takeFor,
   validateCut,
@@ -15,10 +15,8 @@ import {
   type StudioProject,
   type Take,
   type TakeSummary,
-} from './core/index.ts';
-
-export const sampleRoot = fileURLToPath(new URL('../sample/', import.meta.url));
-export const geist = new URL(import.meta.resolve('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'));
+} from '../core/index.ts';
+import { sampleRoot } from './assets.ts';
 
 export class CutConflictError extends Error {
   readonly current: CutManifest;
@@ -32,7 +30,7 @@ export class CutConflictError extends Error {
   }
 }
 
-interface TakeMedia {
+export interface TakeMedia {
   path: string;
   media: TakeSummary['media'];
 }
@@ -77,7 +75,7 @@ async function readManifestFile(root: string, parts: string[]): Promise<{ raw: u
   throw Object.assign(new Error('Missing take manifest'), { code: 'ENOENT' });
 }
 
-async function loadTake(root: string, pin: string) {
+export async function loadTakeFromRoot(root: string, pin: string) {
   const parts = PinSchema.parse(pin).split('@');
   if (pin !== 'studio@example') {
     try {
@@ -121,17 +119,18 @@ async function loadTake(root: string, pin: string) {
 async function directories(path: string) {
   try {
     const entries = await readdir(path, { withFileTypes: true });
-    return entries.filter(entry => entry.isDirectory() && NameSchema.safeParse(entry.name).success)
+    return entries
+      .filter(entry => entry.isDirectory() && NameSchema.safeParse(entry.name).success)
       .map(entry => entry.name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-
     throw error;
   }
 }
 
-async function listTakes(root: string, sample: boolean) {
+export async function listTakesInRoot(root: string, includeSample = false): Promise<TakeSummary[]> {
   const results: TakeSummary[] = [];
+
   async function include(source: string, scene: string, id: string, ...parts: string[]) {
     try {
       const { raw, recordedAt } = await readManifestFile(source, [...parts, scene, id]);
@@ -145,12 +144,13 @@ async function listTakes(root: string, sample: boolean) {
   for (const scene of await directories(directory)) {
     for (const id of await directories(join(directory, scene))) {
       if (scene === 'studio' && id === 'example') continue;
-
       await include(root, scene, id, 'takes');
     }
   }
 
-  if (sample) await include(sampleRoot, 'studio', 'example');
+  if (includeSample) {
+    await include(sampleRoot, 'studio', 'example');
+  }
 
   return results.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 }
@@ -159,8 +159,7 @@ async function readCut(path: string) {
   try {
     return CutManifestSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
 }
@@ -179,7 +178,9 @@ export async function openProject(root: string, name: string, pins: string[] = [
   const directory = join(root, 'cuts');
   const path = join(directory, `${NameSchema.parse(name)}.json`);
   const saved = await readCut(path);
-  if (saved && pins.length) throw new Error('Cut already exists. Omit pins to reopen it.');
+  if (saved && pins.length) {
+    throw new Error('Cut already exists. Omit pins to reopen it.');
+  }
 
   const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
   const takeCache: Record<string, Take> = {};
@@ -187,8 +188,8 @@ export async function openProject(root: string, name: string, pins: string[] = [
 
   async function readTake(pin: string) {
     const source = pin === 'studio@example' ? sampleRoot : root;
-    const { take, path } = await loadTake(source, pin);
-    const capture = { path, media: take.media.file };
+    const { take, path: mediaFilePath } = await loadTakeFromRoot(source, pin);
+    const capture = { path: mediaFilePath, media: take.media.file };
     media.set(pin, capture);
 
     return { take, capture };
@@ -204,8 +205,10 @@ export async function openProject(root: string, name: string, pins: string[] = [
     return take;
   }
 
-  async function ensureTakes(pins: string[]) {
-    for (const pin of new Set(pins)) await ensureTake(pin);
+  async function ensureTakes(targetPins: string[]) {
+    for (const pin of new Set(targetPins)) {
+      await ensureTake(pin);
+    }
   }
 
   await ensureTakes(selected);
@@ -252,13 +255,12 @@ export async function openProject(root: string, name: string, pins: string[] = [
       return revision;
     },
     snapshot,
-    listTakes: () => listTakes(root, selected.includes('studio@example')),
+    listTakes: () => listTakesInRoot(root, selected.includes('studio@example')),
     loadTake: ensureTake,
     mediaPath(pin) {
-      const path = media.get(pin)?.path;
-      if (!path) throw new Error('Unknown media');
-
-      return path;
+      const mediaFilePath = media.get(pin)?.path;
+      if (!mediaFilePath) throw new Error('Unknown media');
+      return mediaFilePath;
     },
     async mediaFor(pin) {
       // Browsing the bin must not add unused event and bounds logs to /api/project.
