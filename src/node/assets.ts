@@ -1,6 +1,5 @@
 import { access, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import { expect } from '../expect.ts';
 
 export const sampleRoot = fileURLToPath(new URL('../../sample/', import.meta.url));
@@ -35,6 +34,7 @@ export async function loadStudioAssets(): Promise<Map<string, [string, Uint8Arra
     ]);
   }
 
+  const { build } = await import('esbuild');
   const ui = new URL('../studio-ui/', import.meta.url);
   const [jsBuild, cssBuild, html, font] = await Promise.all([
     build({
