@@ -93,13 +93,13 @@ it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder f
   clip.spotlights = [];
   clip.captions = [{ startMs: 20, endMs: 90, text: 'Tiny take' }];
 
-  const steps: number[] = [];
+  const overlays: string[] = [];
   const host: ExportHost = {
     async prepareSource() {
       return 'still.png';
     },
-    async seek(ms) {
-      steps.push(ms);
+    async rasterize(svg) {
+      overlays.push(svg);
       return Buffer.from('frame');
     },
     async ffmpeg(args) {
@@ -116,7 +116,10 @@ it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder f
   try {
     const output = join(root, 'result.mp4');
     await exportCut(host, cut, takes, output);
-    expect(steps).toEqual([0, 1000 / 30, 2000 / 30]);
+    expect(overlays).toHaveLength(3);
+    expect(overlays[0]).not.toContain('Tiny take');
+    expect(overlays[1]).toContain('Tiny take');
+    expect(overlays[2]).toContain('Tiny take');
     expect(await readFile(join(root, 'result.vtt'), 'utf8')).toContain('00:00:00.020 --> 00:00:00.090\nTiny take');
 
     host.ffmpeg = async () => { throw new Error('Encoding failed'); };

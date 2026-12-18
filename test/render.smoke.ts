@@ -12,7 +12,7 @@ import { openExportHost } from '../src/playwright-host.ts';
 import { openProject, sampleRoot } from '../src/project.ts';
 import { ClipSchema, previewLabel, type Rect } from '../src/schema.ts';
 import { startStudio } from '../src/studio-server.ts';
-import { canvas, takeFor } from '../src/timeline.ts';
+import { canvas, compose, renderOverlay, takeFor } from '../src/core/index.ts';
 
 async function inStudio(
   t: TestContext,
@@ -841,11 +841,16 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
 
   const host = await openExportHost(reopened);
   try {
-    const card = await host.seek(0);
-    const overlay = await host.seek(100);
+    const composition = compose(cut, takes);
+    const card = await host.rasterize(renderOverlay(composition.frameAt(0)));
+    const overlay = await host.rasterize(renderOverlay(composition.frameAt(100)));
     // PNG IHDR color type must remain RGBA across the transition.
     assert.equal(card[25], 6);
     assert.equal(overlay[25], 6);
+
+    // Consecutive identical SVG strings return the cached PNG buffer.
+    const cached = await host.rasterize(renderOverlay(composition.frameAt(100)));
+    assert.equal(cached, overlay);
 
     const movie = join(root, 'test.mp4');
     await exportCut(host, cut, takes, movie);

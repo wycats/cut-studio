@@ -1,11 +1,14 @@
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect } from './expect.ts';
-import { type CutManifest, type Takes, type Rect, CutManifestSchema } from './schema.ts';
-import { canvas, evaluateCutAt, fps, layout, takeFor, validateCut, webVtt } from './timeline.ts';
+import { CutManifestSchema, type CutManifest, type Rect, type Takes } from './schema.ts';
+import { compose, takeFor, type Composition } from './core/composition.ts';
+import { formatWebVtt } from './core/captions.ts';
+import { canvas, fps } from './core/constants.ts';
+import { renderOverlay } from './core/overlay.ts';
 
 export interface ExportHost {
-  seek(outputTimeMs: number): Promise<Uint8Array>;
+  rasterize(svg: string): Promise<Uint8Array>;
   prepareSource(pin: string, directory: string): Promise<string>;
   ffmpeg(args: string[], expectedFrames: number): Promise<void>;
 }
@@ -24,14 +27,16 @@ function sameRect(a: Rect, b: Rect) {
 }
 
 // Group output samples rather than rounding each edit to a whole frame independently.
-export function planFrames(cut: CutManifest, takes: Takes) {
-  const { durationMs } = layout(cut, takes);
-  const count = Math.ceil(durationMs * fps / 1000);
+export function planFrames(composition: Composition): { count: number; runs: FrameRun[] };
+export function planFrames(cut: CutManifest, takes: Takes): { count: number; runs: FrameRun[] };
+export function planFrames(first: Composition | CutManifest, takes?: Takes) {
+  const composition = takes ? compose(first as CutManifest, takes) : (first as Composition);
+  const count = Math.ceil(composition.durationMs * fps / 1000);
   const runs: FrameRun[] = [];
   for (let i = 0; i < count; i++) {
-    const state = evaluateCutAt(cut, takes, i * 1000 / fps);
+    const state = composition.frameAtIndex(i);
     const { take, crop, viewport } = state;
-    const { provenance } = takeFor(takes, take);
+    const { provenance } = takeFor(composition.takes, take);
     const rawFrame = Math.floor(state.sourceMs * fps / 1000 + 1e-8);
     // A CFR video's duration rounded to integer ms (e.g. 10 frames = 333 or 334 ms at 30 fps)
     // must never request a nonexistent frame past the last available source frame nor drop the last valid frame.
@@ -39,7 +44,7 @@ export function planFrames(cut: CutManifest, takes: Takes) {
       ? Math.max(0, Math.round(provenance.durationMs * fps / 1000) - 1)
       : rawFrame;
     const startFrame = Math.min(rawFrame, maxFrame);
-    const stride = state.chapter ? 0 : state.accelerated ? 4 : 1;
+    const stride = state.chapter ? 0 : state.rate;
     const previous = runs.at(-1);
     if (previous && previous.take === take && previous.stride === stride &&
         previous.startFrame + previous.frames * stride === startFrame && sameRect(previous.crop, crop)) {
@@ -109,12 +114,10 @@ export function ffmpegArgs(
     '-c:v', 'libx264', '-crf', '16', '-movflags', '+faststart', destination];
 }
 
-export async function exportCut(host: ExportHost, cut: CutManifest, takes: Takes, output: string) {
-  const parsed = CutManifestSchema.parse(cut);
-  validateCut(parsed, takes);
+export async function exportComposition(host: ExportHost, composition: Composition, output: string) {
   if (!output.endsWith('.mp4')) throw new Error('Expected MP4 destination');
 
-  const { count, runs } = planFrames(parsed, takes);
+  const { count, runs } = planFrames(composition);
   const work = await mkdtemp(join(dirname(output), '.render-'));
   try {
     const paths = new Map<string, string>();
@@ -123,17 +126,24 @@ export async function exportCut(host: ExportHost, cut: CutManifest, takes: Takes
     }
 
     for (let i = 0; i < count; i++) {
-      const png = await host.seek(i * 1000 / fps);
+      const svg = renderOverlay(composition.frameAtIndex(i));
+      const png = await host.rasterize(svg);
       await writeFile(join(work, `${i}.png`), png);
     }
 
     const movie = join(work, 'cut.mp4');
     const captions = join(work, 'cut.vtt');
-    await host.ffmpeg(ffmpegArgs(runs, takes, paths, join(work, '%d.png'), movie), count);
-    await writeFile(captions, webVtt(parsed, takes));
+    await host.ffmpeg(ffmpegArgs(runs, composition.takes, paths, join(work, '%d.png'), movie), count);
+    await writeFile(captions, formatWebVtt(composition.captions()));
     await rename(movie, output);
     await rename(captions, output.slice(0, -4) + '.vtt');
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+export async function exportCut(host: ExportHost, cut: CutManifest, takes: Takes, output: string) {
+  const parsed = CutManifestSchema.parse(cut);
+  const composition = compose(parsed, takes);
+  await exportComposition(host, composition, output);
 }

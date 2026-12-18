@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { textLimits } from './core/constants.ts';
 
 const version = z.literal(1);
 export const NameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
@@ -180,15 +181,15 @@ export const previewLabel = 'Internal preview · Not in Marketplace';
 export const ClipSchema = z.strictObject({
   take: PinSchema,
   chapter: z.strictObject({
-    title: line(60),
-    subtitle: line(120).optional(),
+    title: line(textLimits.chapterTitle),
+    subtitle: line(textLimits.chapterSubtitle).optional(),
     durationMs: duration.min(34),
   }).optional(),
-  boundary: line(48).nullable().default(null),
+  boundary: line(textLimits.boundary).nullable().default(null),
   tint: z.enum(['light', 'dark', 'preview']).default('dark'),
   spotlights: track(anchor),
   punches: track(anchor),
-  captions: track(z.strictObject({ ...interval, text: line(86) })),
+  captions: track(z.strictObject({ ...interval, text: line(textLimits.caption) })),
   compression: track(z.strictObject({ ...interval, rate: z.literal(4) })),
   pressRings: z.boolean().default(true),
 });

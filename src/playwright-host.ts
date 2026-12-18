@@ -6,9 +6,10 @@ import { chromium } from 'playwright-core';
 import { z } from 'zod';
 import { expect } from './expect.ts';
 import type { ExportHost } from './exporter.ts';
-import { renderOverlay, typography } from './overlay-svg.ts';
+import { typography } from './core/overlay.ts';
 import { geist, type ProjectStore } from './project.ts';
-import { canvas, evaluateCutAt, fps, takeFor } from './timeline.ts';
+import { takeFor } from './core/composition.ts';
+import { canvas, fps } from './core/constants.ts';
 
 const run = promisify(execFile);
 
@@ -51,8 +52,7 @@ export async function openExportHost(store: ProjectStore): Promise<ExportHost & 
     let lastPng: Uint8Array | undefined;
 
     return {
-      async seek(outputTimeMs) {
-        const svg = renderOverlay(evaluateCutAt(cut, takes, outputTimeMs));
+      async rasterize(svg) {
         if (svg === lastSvg && lastPng) return lastPng;
 
         await page.evaluate(html => { document.body.innerHTML = html; }, svg);
