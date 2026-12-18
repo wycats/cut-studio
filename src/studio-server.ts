@@ -134,9 +134,18 @@ export async function startStudio(store: ProjectStore, port = 0) {
 
     if (url === '/api/project') {
       const { project, revision } = await store.reload();
+      const etag = `"${revision}"`;
+      const ifNoneMatch = typeof req.headers['if-none-match'] === 'string'
+        ? req.headers['if-none-match'].replace(/^"|"$/g, '')
+        : undefined;
+      if (ifNoneMatch === revision) {
+        res.writeHead(304, { ETag: etag }).end();
+        return;
+      }
+
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        ETag: `"${revision}"`,
+        ETag: etag,
       }).end(JSON.stringify(project));
       return;
     }

@@ -1,5 +1,5 @@
-import type { Rect, Take } from '../schema.ts';
 import { canvas } from './constants.ts';
+import type { Rect, Take } from './evidence.ts';
 
 /** Normalized 0..1 coordinates relative to the captured surface. */
 export type NormalizedRect = Rect;
@@ -47,7 +47,7 @@ export function computeGeometry(
   focus: NormalizedRect | undefined,
   zoom: number,
 ): ProjectionView {
-  const { width, height, deviceScaleFactor: d } = take.provenance;
+  const { width, height, scale: d } = take.media;
   const fit = Math.min(1, canvas.width * d * inset / width, canvas.height * d * inset / height);
   const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
   const w = even(width * fit);
@@ -89,7 +89,7 @@ export function computeGeometry(
 }
 
 export function project(box: NormalizedRect, take: Take, { crop, viewport }: ProjectionView): CanvasRect {
-  const { width, height } = take.provenance;
+  const { width, height } = take.media;
   const sx = viewport.width / crop.width;
   const sy = viewport.height / crop.height;
 

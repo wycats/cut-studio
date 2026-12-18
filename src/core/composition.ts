@@ -1,14 +1,13 @@
 import { expect } from '../expect.ts';
+import { canvas, fps } from './constants.ts';
+import type { Clip, CutManifest, Interval } from './cut.ts';
 import {
-  previewLabel,
-  type Clip,
-  type CutManifest,
-  type Interval,
-  type Rect,
+  TICKS_PER_FRAME,
+  TICKS_PER_MS,
+  mediaExactDurationMs,
   type Take,
   type Takes,
-} from '../schema.ts';
-import { canvas, fps } from './constants.ts';
+} from './evidence.ts';
 import {
   computeGeometry,
   easeInOutCubic,
@@ -19,7 +18,7 @@ import {
   type PixelRect,
 } from './geometry.ts';
 import { resolveTarget } from './targets.ts';
-import { containsInterval, latencyWindows, outputToSource, sourceToOutput } from './time.ts';
+import { clipOutputTicks, containsInterval, latencyWindows, outputToSource, sourceToOutput } from './time.ts';
 
 export interface ChapterItem {
   readonly clipIndex: number;
@@ -34,6 +33,7 @@ export interface OutputSpec {
   readonly height: number;
   readonly deviceScaleFactor: 1 | 2;
   readonly fps: typeof fps;
+  readonly frameCount: number;
 }
 
 export interface ResolvedPresentation {
@@ -72,6 +72,8 @@ export interface ResolvedClip {
   readonly take: Take;
   readonly offset: number;
   readonly end: number;
+  readonly offsetTicks: number;
+  readonly endTicks: number;
   readonly durationMs: number;
   readonly latencyWindows: readonly Interval[];
   readonly presentation: ResolvedPresentation;
@@ -113,6 +115,7 @@ export interface Composition {
   readonly cut: CutManifest;
   readonly takes: Takes;
   readonly durationMs: number;
+  readonly durationTicks: number;
   readonly output: OutputSpec;
   readonly clips: readonly ResolvedClip[];
   readonly diagnostics: readonly CompositionDiagnostic[];
@@ -132,11 +135,15 @@ export function takeFor(takes: Takes, pin: string): Take {
 }
 
 export function resolvePresentation(clip: Clip, take: Take): ResolvedPresentation {
-  if (take.provenance.buildTarget === 'internal-preview') {
+  const disclosure = take.policy?.disclosure;
+  if (disclosure) {
     return {
-      boundary: previewLabel,
-      tint: 'preview',
-      editable: { boundary: false, tint: false },
+      boundary: disclosure.text,
+      tint: disclosure.tint ?? clip.tint,
+      editable: {
+        boundary: false,
+        tint: disclosure.tint === undefined,
+      },
     };
   }
 
@@ -167,12 +174,13 @@ export function chapterOutline(cut: CutManifest, current: number, title: string)
 function buildDiagnostics(clips: readonly ResolvedClip[]): CompositionDiagnostic[] {
   const groups = new Map<string, { fingerprints: Set<string>; clipIndices: number[] }>();
   for (const { clipIndex, take } of clips) {
-    const scope = take.provenance.buildTarget;
-    const fingerprint = take.provenance.vsixSha256;
-    const group = groups.get(scope) ?? { fingerprints: new Set<string>(), clipIndices: [] };
-    group.fingerprints.add(fingerprint);
+    const build = take.provenance.build;
+    if (!build) continue;
+
+    const group = groups.get(build.scope) ?? { fingerprints: new Set<string>(), clipIndices: [] };
+    group.fingerprints.add(build.fingerprint);
     group.clipIndices.push(clipIndex);
-    groups.set(scope, group);
+    groups.set(build.scope, group);
   }
 
   const diagnostics: CompositionDiagnostic[] = [];
@@ -192,58 +200,66 @@ function buildDiagnostics(clips: readonly ResolvedClip[]): CompositionDiagnostic
 
 function resolveClips(cut: CutManifest, takes: Takes): {
   clips: ResolvedClip[];
+  durationTicks: number;
   durationMs: number;
   deviceScaleFactor: 1 | 2;
 } {
-  let durationMs = 0;
+  let durationTicks = 0;
   let deviceScaleFactor: 1 | 2 = 1;
   const clips: ResolvedClip[] = cut.clips.map((clip, clipIndex) => {
     const take = takeFor(takes, clip.take);
-    if (clipIndex === 0) deviceScaleFactor = take.provenance.deviceScaleFactor;
+    if (clipIndex === 0) deviceScaleFactor = take.media.scale;
 
-    const offset = durationMs;
-    const clipDuration = sourceToOutput(clip, take.provenance.durationMs);
-    durationMs += clipDuration;
+    const offsetTicks = durationTicks;
+    const clipTicks = clipOutputTicks(clip, take);
+    durationTicks += clipTicks;
 
     return {
       clip,
       clipIndex,
       take,
-      offset,
-      end: durationMs,
-      durationMs: clipDuration,
+      offset: offsetTicks / TICKS_PER_MS,
+      end: durationTicks / TICKS_PER_MS,
+      offsetTicks,
+      endTicks: durationTicks,
+      durationMs: clipTicks / TICKS_PER_MS,
       latencyWindows: latencyWindows(take.events),
       presentation: resolvePresentation(clip, take),
     };
   });
 
-  return { clips, durationMs, deviceScaleFactor };
+  return {
+    clips,
+    durationTicks,
+    durationMs: durationTicks / TICKS_PER_MS,
+    deviceScaleFactor,
+  };
 }
 
 export function validateCut(cut: CutManifest, takes: Takes): void {
   const scales = new Set<number>();
   for (const clip of cut.clips) {
     const take = takeFor(takes, clip.take);
-    const { durationMs, deviceScaleFactor } = take.provenance;
-    scales.add(deviceScaleFactor);
+    const maxMs = Math.ceil(mediaExactDurationMs(take.media));
+    scales.add(take.media.scale);
 
     const presentation = resolvePresentation(clip, take);
     if (
       (!presentation.editable.boundary && clip.boundary !== presentation.boundary) ||
       (!presentation.editable.tint && clip.tint !== presentation.tint)
     ) {
-      throw new Error('Internal preview requires its disclosure and preview tint');
+      throw new Error('Take policy requires its mandatory disclosure and tint');
     }
 
     const spans = [...clip.captions, ...clip.punches, ...clip.spotlights, ...clip.compression];
-    if (spans.some(span => span.endMs > durationMs)) {
+    if (spans.some(span => span.endMs > maxMs)) {
       throw new Error('Interval exceeds take duration');
     }
 
     const windows = latencyWindows(take.events);
     for (const span of clip.compression) {
       if (!windows.some(w => span.startMs >= w.startMs && span.endMs <= w.endMs)) {
-        throw new Error('Compress only uninterrupted model or network latency');
+        throw new Error('Compress only uninterrupted eligible latency');
       }
     }
 
@@ -263,15 +279,16 @@ function evaluateResolved(
   durationMs: number,
   outputTimeMs: number,
 ): TimelineFrameState {
-  if (!Number.isFinite(outputTimeMs) || outputTimeMs < 0 || outputTimeMs > durationMs) {
+  if (!Number.isFinite(outputTimeMs) || outputTimeMs < 0 || outputTimeMs > durationMs + 1e-6) {
     throw new RangeError('Time outside cut');
   }
 
-  const active = clips.find(entry => outputTimeMs < entry.end) ?? clips.at(-1);
+  const clampedTime = Math.min(outputTimeMs, durationMs);
+  const active = clips.find(entry => clampedTime < entry.end) ?? clips.at(-1);
   expect(active, 'Empty cut');
 
   const { clip, clipIndex, take, offset, presentation } = active;
-  const localMs = outputTimeMs - offset;
+  const localMs = clampedTime - offset;
   const time = outputToSource(clip, localMs);
   const { sourceMs, chapter } = time;
   const current = (span: Interval) => !chapter && containsInterval(span, sourceMs);
@@ -300,12 +317,12 @@ function evaluateResolved(
   const caption = clip.captions.find(current);
   const captionOpacity = caption ? motion(caption, 160, 140) : 0;
 
-  const click = take.events.findLast(e => e.event === 'cdp-click' && e.tMs <= sourceMs);
+  const press = take.events.findLast(e => e.kind === 'press' && e.at <= sourceMs);
   let ring = null;
-  if (clip.pressRings && !chapter && click?.event === 'cdp-click') {
-    const progress = (localMs - sourceToOutput(clip, click.tMs)) / 360;
+  if (clip.pressRings && !chapter && press?.kind === 'press') {
+    const progress = (localMs - sourceToOutput(clip, press.at)) / 360;
     if (progress >= 0 && progress < 1) {
-      const { x, y } = project({ ...click.meta, width: 0, height: 0 }, take, view);
+      const { x, y } = project({ x: press.x, y: press.y, width: 0, height: 0 }, take, view);
       ring = {
         x,
         y,
@@ -322,7 +339,7 @@ function evaluateResolved(
     ...view,
     clipIndex,
     take: clip.take,
-    outputMs: outputTimeMs,
+    outputMs: clampedTime,
     inset: cut.inset,
     tint: presentation.tint,
     boundary: presentation.boundary,
@@ -341,8 +358,9 @@ function evaluateResolved(
 
 export function compose(cut: CutManifest, takes: Takes): Composition {
   validateCut(cut, takes);
-  const { clips, durationMs, deviceScaleFactor } = resolveClips(cut, takes);
+  const { clips, durationTicks, durationMs, deviceScaleFactor } = resolveClips(cut, takes);
   const diagnostics = buildDiagnostics(clips);
+  const frameCount = Math.ceil(durationTicks / TICKS_PER_FRAME);
   const output: OutputSpec = {
     logicalWidth: canvas.width,
     logicalHeight: canvas.height,
@@ -350,6 +368,7 @@ export function compose(cut: CutManifest, takes: Takes): Composition {
     height: canvas.height * deviceScaleFactor,
     deviceScaleFactor,
     fps,
+    frameCount,
   };
 
   const frameAt = (outputTimeMs: number) => evaluateResolved(cut, clips, durationMs, outputTimeMs);
@@ -358,12 +377,13 @@ export function compose(cut: CutManifest, takes: Takes): Composition {
     cut,
     takes,
     durationMs,
+    durationTicks,
     output,
     clips,
     diagnostics,
     frameAt,
     frameAtIndex(index) {
-      return frameAt(index * 1000 / fps);
+      return frameAt((index * TICKS_PER_FRAME) / TICKS_PER_MS);
     },
     outputAt(clipIndex, sourceMs) {
       const entry = clips[clipIndex];
@@ -371,13 +391,14 @@ export function compose(cut: CutManifest, takes: Takes): Composition {
       return entry.offset + sourceToOutput(entry.clip, sourceMs);
     },
     sourceAt(outputTimeMs) {
-      if (!Number.isFinite(outputTimeMs) || outputTimeMs < 0 || outputTimeMs > durationMs) {
+      if (!Number.isFinite(outputTimeMs) || outputTimeMs < 0 || outputTimeMs > durationMs + 1e-6) {
         throw new RangeError('Time outside cut');
       }
 
-      const active = clips.find(entry => outputTimeMs < entry.end) ?? clips.at(-1);
+      const clamped = Math.min(outputTimeMs, durationMs);
+      const active = clips.find(entry => clamped < entry.end) ?? clips.at(-1);
       expect(active, 'Empty cut');
-      const localMs = outputTimeMs - active.offset;
+      const localMs = clamped - active.offset;
       const mapped = outputToSource(active.clip, localMs);
 
       return {
@@ -400,8 +421,8 @@ export function compose(cut: CutManifest, takes: Takes): Composition {
 }
 
 export function layout(cut: CutManifest, takes: Takes) {
-  const { clips, durationMs } = resolveClips(cut, takes);
-  return { clips, durationMs };
+  const { clips, durationMs, durationTicks } = resolveClips(cut, takes);
+  return { clips, durationMs, durationTicks };
 }
 
 export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: number): TimelineFrameState {

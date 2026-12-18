@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import { expect } from './expect.ts';
 import { sceneDriver, type SceneDriver } from './drivers.ts';
-import { SceneManifestSchema, TakeSchema, type SceneManifest, type TakeCodeMap, type TakeEvent } from './schema.ts';
+import {
+  TakeSchema,
+  previewLabel,
+  type CodeMap,
+  type EvidenceEvent,
+} from './core/index.ts';
+import { SceneManifestSchema, type SceneManifest } from './schema.ts';
 import { capture, ffmpeg, workbenchCapture, type CaptureHost, type Encoder } from './screencast.ts';
 import type { DemoStage, DemoStageHandle } from './stage.ts';
 
@@ -12,13 +18,13 @@ interface Recording {
   scene: SceneManifest;
   handle: DemoStageHandle;
   driver: SceneDriver & {
-    readonly codeMap?: () => Promise<TakeCodeMap | undefined>;
+    readonly codeMap?: () => Promise<CodeMap | undefined>;
   };
   host: CaptureHost;
   encoder: Encoder;
 }
 
-function rows(data: unknown[]) {
+function rows(data: readonly unknown[]) {
   return data.map(row => JSON.stringify(row) + '\n').join('');
 }
 
@@ -31,48 +37,98 @@ export async function writeTake({ root, scene, handle, driver, host, encoder }: 
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const directory = await mkdtemp(join(parent, '.recording-'));
   try {
-    const events: TakeEvent[] = [];
+    const events: EvidenceEvent[] = [];
     const { media, bounds } = await capture(host, encoder, directory, driver.trackedSelectors, clock =>
       driver.perform({
         ...clock,
         mark(event) {
           clock.check();
-          events.push({ schemaVersion: 1, event, tMs: clock.elapsed(), meta: {} });
+          const at = clock.elapsed();
+          switch (event) {
+            case 'prompt-submitted':
+              events.push({ kind: 'marker', at, name: event, label: 'Prompt' });
+              break;
+            case 'approval-visible':
+              events.push(
+                { kind: 'marker', at, name: event, label: 'Approval' },
+                { kind: 'protect-start', at, reason: 'approval' },
+              );
+              break;
+            case 'approved':
+              events.push(
+                { kind: 'marker', at, name: event },
+                { kind: 'protect-start', at, reason: 'approval' },
+              );
+              break;
+            case 'verification-started':
+              events.push(
+                { kind: 'marker', at, name: event },
+                { kind: 'protect-start', at, reason: 'verification' },
+              );
+              break;
+            case 'verified':
+              events.push(
+                { kind: 'protect-end', at },
+                { kind: 'marker', at, name: event, label: 'Verified' },
+              );
+              break;
+            default:
+              events.push({ kind: 'marker', at, name: event });
+              break;
+          }
         },
         latency(kind, active) {
           clock.check();
+          const at = clock.elapsed();
           if (active) {
-            events.push({ schemaVersion: 1, event: 'latency-start', tMs: clock.elapsed(), meta: { kind } });
+            events.push({ kind: 'wait-start', at, reason: kind });
           } else {
-            events.push({ schemaVersion: 1, event: 'latency-end', tMs: clock.elapsed(), meta: {} });
+            events.push({ kind: 'wait-end', at });
           }
         },
         press(x, y, at) {
-          const tMs = Math.max(events.at(-1)?.tMs ?? 0, Math.min(at, clock.elapsed()));
-          events.push({ schemaVersion: 1, event: 'cdp-click', tMs, meta: { x, y } });
+          const clamped = Math.max(events.at(-1)?.at ?? 0, Math.min(at, clock.elapsed()));
+          events.push({ kind: 'press', at: clamped, x, y });
         },
       }));
 
     const code = await driver.codeMap?.();
-    const take = TakeSchema.parse({
-      events, bounds,
-      ...(code ? { code } : {}),
+    const buildTarget = scene.profile === 'internal' ? 'internal-preview' : 'marketplace';
+    const recordedAt = new Date().toISOString();
+    const manifest = {
+      schemaVersion: 2 as const,
+      media,
       provenance: {
-        schemaVersion: 1,
-        buildTarget: scene.profile === 'internal' ? 'internal-preview' : 'marketplace',
-        vsixSha256: handle.vsixSha256 ?? '0'.repeat(64),
-        vscodeVersion: handle.vscodeVersion,
-        copilotVersion: handle.copilotVersion,
-        modelId: driver.modelId,
-        ...media,
+        recordedAt,
+        producer: { name: 'vscode-vercel' },
+        ...(handle.vsixSha256 ? { build: { scope: buildTarget, fingerprint: handle.vsixSha256 } } : {}),
+        metadata: {
+          'vscode-vercel': {
+            buildTarget,
+            vscodeVersion: handle.vscodeVersion,
+            copilotVersion: handle.copilotVersion,
+            modelId: driver.modelId,
+          },
+        },
       },
+      ...(scene.profile === 'internal'
+        ? { policy: { disclosure: { text: previewLabel, tint: 'preview' as const } } }
+        : {}),
+    };
+
+    const take = TakeSchema.parse({
+      ...manifest,
+      events,
+      bounds: bounds.map(({ tMs, boxes }) => ({ tMs, boxes })),
+      ...(code ? { code } : {}),
     });
-    const file = await stat(join(directory, take.provenance.media));
+
+    const file = await stat(join(directory, take.media.file));
     if (!file.isFile() || !file.size) throw new Error('Missing encoded capture');
 
     await writeFile(join(directory, 'events.jsonl'), rows(take.events));
     await writeFile(join(directory, 'bounds.jsonl'), rows(take.bounds));
-    await writeFile(join(directory, 'provenance.json'), JSON.stringify(take.provenance, null, 2) + '\n');
+    await writeFile(join(directory, 'take.json'), JSON.stringify(manifest, null, 2) + '\n');
     if (take.code) {
       await writeFile(join(directory, 'code.json'), JSON.stringify(take.code, null, 2) + '\n');
     }

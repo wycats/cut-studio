@@ -1,5 +1,12 @@
 import { expect } from '../expect.ts';
-import type { Clip, Interval, Take, TakeEvent } from '../schema.ts';
+import type { Clip, Interval } from './cut.ts';
+import {
+  TICKS_PER_MS,
+  mediaDurationMs,
+  mediaDurationTicks,
+  type EvidenceEvent,
+  type Take,
+} from './evidence.ts';
 
 export type TrackKey = 'captions' | 'spotlights' | 'punches' | 'compression';
 
@@ -9,34 +16,28 @@ export interface TakeMarker {
   readonly label: string;
 }
 
-const legacyMarkerLabels: Readonly<Record<string, string>> = {
-  'prompt-submitted': 'Prompt',
-  'approval-visible': 'Approval',
-  verified: 'Verified',
-};
-
 export function containsInterval(span: Interval, t: number): boolean {
   return span.startMs <= t && t < span.endMs;
 }
 
-export function latencyWindows(events: readonly TakeEvent[]): Interval[] {
+export function latencyWindows(events: readonly EvidenceEvent[]): Interval[] {
   const windows: Interval[] = [];
   let protectedSpan = false;
   let startMs: number | undefined;
 
-  for (const { event, tMs } of events) {
-    if (event === 'latency-end' && startMs !== undefined && tMs > startMs) {
-      windows.push({ startMs, endMs: tMs });
+  for (const event of events) {
+    if (event.kind === 'wait-end' && startMs !== undefined && event.at > startMs) {
+      windows.push({ startMs, endMs: event.at });
     }
 
-    // Any intervening transition breaks evidence of uninterrupted waiting.
+    // Any intervening event breaks evidence of uninterrupted waiting.
     startMs = undefined;
-    if (event === 'approval-visible' || event === 'approved' || event === 'verification-started') {
+    if (event.kind === 'protect-start') {
       protectedSpan = true;
-    } else if (event === 'verified') {
+    } else if (event.kind === 'protect-end') {
       protectedSpan = false;
-    } else if (event === 'latency-start' && !protectedSpan) {
-      startMs = tMs;
+    } else if (event.kind === 'wait-start' && !protectedSpan) {
+      startMs = event.at;
     }
   }
 
@@ -72,7 +73,7 @@ export function editableTrimLimits(
   expect(item, 'Missing selected interval');
 
   let min = items[index - 1]?.endMs ?? 0;
-  let max = items[index + 1]?.startMs ?? take.provenance.durationMs;
+  let max = items[index + 1]?.startMs ?? mediaDurationMs(take.media);
 
   if (track === 'compression') {
     const eligible = latencyWindows(take.events).find(window =>
@@ -102,13 +103,24 @@ export function settledOpeningTime(clip: Pick<Clip, 'chapter'>): number {
 export function takeMarkers(take: Take): TakeMarker[] {
   const markers: TakeMarker[] = [];
   for (const event of take.events) {
-    const label = legacyMarkerLabels[event.event];
-    if (label) {
-      markers.push({ at: event.tMs, name: event.event, label });
+    if (event.kind === 'marker' && event.label) {
+      markers.push({ at: event.at, name: event.name, label: event.label });
     }
   }
 
   return markers;
+}
+
+export function clipOutputTicks(clip: Clip, take: Take): number {
+  const chapterTicks = (clip.chapter?.durationMs ?? 0) * TICKS_PER_MS;
+  const sourceTicks = mediaDurationTicks(take.media);
+  let savedTicks = 0;
+  for (const { startMs, endMs, rate } of clip.compression) {
+    const spanTicks = (endMs - startMs) * TICKS_PER_MS;
+    savedTicks += spanTicks - spanTicks / rate;
+  }
+
+  return chapterTicks + sourceTicks - savedTicks;
 }
 
 export function sourceToOutput(clip: Clip, sourceMs: number): number {

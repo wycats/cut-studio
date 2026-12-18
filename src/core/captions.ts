@@ -1,4 +1,5 @@
-import type { CutManifest, Takes } from '../schema.ts';
+import type { CutManifest } from './cut.ts';
+import type { Takes } from './evidence.ts';
 import { compose, type CaptionCue, type Composition } from './composition.ts';
 
 function formatClock(ms: number): string {

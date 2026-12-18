@@ -1,6 +1,17 @@
 import { expect } from '../expect.ts';
-import type { Clip, Interval, Take, TakeEvent } from '../schema.ts';
-import { targetBoxAt, latencyWindows } from '../timeline.ts';
+import {
+  availableLatency,
+  describeTarget,
+  editableTrimLimits,
+  latencyWindows,
+  mediaDurationMs,
+  takeMarkers,
+  targetBoxAt,
+  type Clip,
+  type Interval,
+  type Take,
+  type TakeMarker,
+} from '../core/index.ts';
 
 export const trackNames = {
   captions: 'Caption',
@@ -25,16 +36,8 @@ export function time(ms: number) {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export const anchorNames = {
-  'prompt-submitted': 'Prompt',
-  'approval-visible': 'Approval',
-  verified: 'Verified',
-};
-
-type Anchor = TakeEvent & { event: keyof typeof anchorNames };
-
-export function anchors(take: Take) {
-  return take.events.filter((pin): pin is Anchor => Object.hasOwn(anchorNames, pin.event));
+export function anchors(take: Take): TakeMarker[] {
+  return takeMarkers(take);
 }
 
 export function selectedItem(clip: Clip, { track, index }: Selection) {
@@ -45,22 +48,7 @@ export function selectedItem(clip: Clip, { track, index }: Selection) {
 }
 
 export function limits(clip: Clip, take: Take, selection: Selection) {
-  const { track, index } = selection;
-  const items = clip[track];
-  let min = items[index - 1]?.endMs ?? 0;
-  let max = items[index + 1]?.startMs ?? take.provenance.durationMs;
-
-  if (track === 'compression') {
-    const item = selectedItem(clip, selection);
-    const eligible = latencyWindows(take.events).find(window =>
-      window.startMs <= item.startMs && item.endMs <= window.endMs);
-    expect(eligible, 'Missing latency window');
-
-    min = Math.max(min, eligible.startMs);
-    max = Math.min(max, eligible.endMs);
-  }
-
-  return { min, max };
+  return editableTrimLimits(clip, take, selection.track, selection.index);
 }
 
 function boundaryLabel(clip: Clip, { track, index }: Selection, edge: Edge, limit: number) {
@@ -81,24 +69,6 @@ export function button(parent: HTMLElement, text: string, click: () => void) {
   return node;
 }
 
-function availableLatency(windows: Interval[], active: Interval[]) {
-  const gaps: Interval[] = [];
-  for (const window of windows) {
-    let startMs = window.startMs;
-    for (const span of active) {
-      if (span.endMs <= startMs) continue;
-      if (span.startMs >= window.endMs) break;
-
-      if (startMs < span.startMs) gaps.push({ startMs, endMs: span.startMs });
-      startMs = span.endMs;
-    }
-
-    if (startMs < window.endMs) gaps.push({ startMs, endMs: window.endMs });
-  }
-
-  return gaps;
-}
-
 interface Actions {
   go(ms: number): void;
   select(selection: Selection, edge?: Edge): void;
@@ -116,7 +86,7 @@ export function drawTracks(
   take: Take,
   actions: Actions,
 ) {
-  const duration = take.provenance.durationMs;
+  const duration = mediaDurationMs(take.media);
   const total = duration + opening;
   const percent = (ms: number) => `${100 * ms / total}%`;
   const position = (ms: number) => percent(opening + ms);
@@ -151,20 +121,20 @@ export function drawTracks(
     scale.append(tick);
   }
 
-  for (const [index, { event, tMs }] of pins.entries()) {
-    const pin = button(events, '', () => actions.go(tMs));
-    pin.style.left = position(tMs);
-    pin.dataset.ms = String(tMs);
-    pin.setAttribute('aria-label', `${event} · ${time(tMs)}`);
+  for (const [index, { name, label: text, at }] of pins.entries()) {
+    const pin = button(events, '', () => actions.go(at));
+    pin.style.left = position(at);
+    pin.dataset.ms = String(at);
+    pin.setAttribute('aria-label', `${name} · ${time(at)}`);
 
     const label = document.createElement('span');
-    label.textContent = anchorNames[event];
-    label.dataset.time = time(tMs);
+    label.textContent = text;
+    label.dataset.time = time(at);
     pin.append(label);
 
-    const next = pins[index + 1]?.tMs ?? duration;
-    const space = (next - tMs) / total * rail.clientWidth;
-    const remaining = (duration - tMs) / total * rail.clientWidth;
+    const next = pins[index + 1]?.at ?? duration;
+    const space = (next - at) / total * rail.clientWidth;
+    const remaining = (duration - at) / total * rail.clientWidth;
     label.style.setProperty('--space', `${Math.max(12, space - 14)}px`);
     label.style.setProperty('--remaining', `${remaining}px`);
   }
@@ -212,7 +182,7 @@ export function drawTracks(
       const upper = start ? item.endMs - 1 : max;
       const boundary = boundaryLabel(clip, selection, edge, start ? min : max);
       const unit = total / rail.clientWidth;
-      const stops = pins.map(pin => pin.tMs).filter(t => t >= lower && t <= upper);
+      const stops = pins.map(pin => pin.at).filter(t => t >= lower && t <= upper);
       rail.classList.add('trimming');
 
       rail.onpointermove = move => {
@@ -298,7 +268,7 @@ export function drawTracks(
         }
 
         place(bar, item);
-        const text = 'text' in item ? item.text : 'target' in item ? item.target : '4×';
+        const text = 'text' in item ? item.text : 'target' in item ? describeTarget(item.target, take.code) : '4×';
         const label = bar.firstElementChild;
         expect(label, 'Missing bar label');
         label.textContent = text;

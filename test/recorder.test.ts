@@ -113,9 +113,9 @@ it('resamples bursts and idle gaps on one clock and opens immutable evidence dir
   const { cut, takes } = store.project;
   const take = takeFor(takes, pin);
   expect(await readFile(store.mediaPath(pin), 'utf8')).toBe('ACCDDE');
-  expect(take.provenance).toMatchObject({ durationMs: 200, width: 200, height: 100, deviceScaleFactor: 2 });
+  expect(take.media).toMatchObject({ kind: 'video', frameCount: 6, width: 200, height: 100, scale: 2 });
   expect(JSON.stringify(take)).not.toContain(handle.workspace);
-  expect(take.events.map(event => event.tMs)).toEqual([22, 149]);
+  expect(take.events.filter(e => e.kind === 'press' || (e.kind === 'marker' && e.name === 'verified')).map(event => event.at)).toEqual([22, 149]);
   expect(take.bounds[0]?.boxes.command).toBeDefined();
   expect(host.stopped).toBe(true);
   validateCut(cut, takes);

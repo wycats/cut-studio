@@ -1,11 +1,19 @@
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect } from './expect.ts';
-import { CutManifestSchema, type CutManifest, type Rect, type Takes } from './schema.ts';
-import { compose, takeFor, type Composition } from './core/composition.ts';
-import { formatWebVtt } from './core/captions.ts';
-import { canvas, fps } from './core/constants.ts';
-import { renderOverlay } from './core/overlay.ts';
+import {
+  CutManifestSchema,
+  canvas,
+  compose,
+  formatWebVtt,
+  fps,
+  renderOverlay,
+  takeFor,
+  type Composition,
+  type CutManifest,
+  type Rect,
+  type Takes,
+} from './core/index.ts';
 
 export interface ExportHost {
   rasterize(svg: string): Promise<Uint8Array>;
@@ -31,18 +39,14 @@ export function planFrames(composition: Composition): { count: number; runs: Fra
 export function planFrames(cut: CutManifest, takes: Takes): { count: number; runs: FrameRun[] };
 export function planFrames(first: Composition | CutManifest, takes?: Takes) {
   const composition = takes ? compose(first as CutManifest, takes) : (first as Composition);
-  const count = Math.ceil(composition.durationMs * fps / 1000);
+  const count = composition.output.frameCount;
   const runs: FrameRun[] = [];
   for (let i = 0; i < count; i++) {
     const state = composition.frameAtIndex(i);
     const { take, crop, viewport } = state;
-    const { provenance } = takeFor(composition.takes, take);
+    const { media } = takeFor(composition.takes, take);
     const rawFrame = Math.floor(state.sourceMs * fps / 1000 + 1e-8);
-    // A CFR video's duration rounded to integer ms (e.g. 10 frames = 333 or 334 ms at 30 fps)
-    // must never request a nonexistent frame past the last available source frame nor drop the last valid frame.
-    const maxFrame = provenance.media === 'capture.mp4'
-      ? Math.max(0, Math.round(provenance.durationMs * fps / 1000) - 1)
-      : rawFrame;
+    const maxFrame = media.kind === 'video' ? Math.max(0, media.frameCount - 1) : rawFrame;
     const startFrame = Math.min(rawFrame, maxFrame);
     const stride = state.chapter ? 0 : state.rate;
     const previous = runs.at(-1);
@@ -69,7 +73,7 @@ export function ffmpegArgs(
   const first = runs[0];
   expect(first, 'No frames');
 
-  const d = takeFor(takes, first.take).provenance.deviceScaleFactor;
+  const d = takeFor(takes, first.take).media.scale;
   const width = canvas.width * d;
   const height = canvas.height * d;
   const rate = String(fps);
@@ -78,7 +82,7 @@ export function ffmpegArgs(
     const path = paths.get(take);
     expect(path, 'Missing prepared capture');
 
-    const video = takeFor(takes, take).provenance.media === 'capture.mp4';
+    const video = takeFor(takes, take).media.kind === 'video';
     if (!stride) {
       args.push('-f', 'lavfi', '-i', `color=black:s=${width}x${height}:r=${fps}`);
       filters.push(`[${index}:v]trim=end_frame=${frames},format=rgb24,setsar=1[v${index}]`);

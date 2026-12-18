@@ -1,4 +1,4 @@
-import { ClipSchema, previewLabel, type Take } from './schema.ts';
+import { ClipSchema, type Take } from './core/index.ts';
 
 export function sceneTitle(pin: string) {
   const scene = pin.split('@')[0] ?? pin;
@@ -6,13 +6,13 @@ export function sceneTitle(pin: string) {
 }
 
 export function initialClip(pin: string, take: Take, title?: string) {
-  const preview = take.provenance.buildTarget === 'internal-preview';
+  const disclosure = take.policy?.disclosure;
   const sample = pin === 'studio@example';
 
   return ClipSchema.parse({
     take: pin,
-    boundary: preview ? previewLabel : sample ? 'Synthetic example' : null,
-    tint: preview ? 'preview' : 'dark',
+    boundary: disclosure ? disclosure.text : sample ? 'Synthetic example' : null,
+    tint: disclosure?.tint ?? 'dark',
     chapter: title ? { title, durationMs: 1400 } : undefined,
     ...(sample ? {
       captions: [{ startMs: 0, endMs: 2500, text: 'Choose a tracked region to highlight it.' }],

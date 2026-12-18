@@ -27,7 +27,7 @@ async function inStudio(
     const { takes, cut } = store.project;
     const clip = cut.clips[0];
     expect(clip, 'Missing sample clip');
-    takeFor(takes, clip.take).provenance.buildTarget = 'internal-preview';
+    takeFor(takes, clip.take).policy = { disclosure: { text: previewLabel, tint: 'preview' } };
     clip.tint = 'preview';
     clip.boundary = previewLabel;
   }
@@ -60,14 +60,17 @@ test('add a new preview recording from the library and reopen the saved sequence
   const root = await inStudio(t, async (page, directory) => {
     const path = join(directory, 'takes', 'blob-connect', 'abc12345-6789');
     await cp(join(sampleRoot, 'studio', 'example'), path, { recursive: true });
-    const metadata = join(path, 'provenance.json');
-    const provenance = JSON.parse(await readFile(metadata, 'utf8'));
-    await writeFile(metadata, JSON.stringify({ ...provenance, buildTarget: 'internal-preview' }));
+    const metadata = join(path, 'take.json');
+    const manifest = JSON.parse(await readFile(metadata, 'utf8'));
+    await writeFile(metadata, JSON.stringify({
+      ...manifest,
+      policy: { disclosure: { text: previewLabel, tint: 'preview' } },
+    }));
 
     const toggle = page.getByRole('button', { name: 'Media', exact: true });
     await toggle.click();
     const row = page.locator('.take').filter({ hasText: 'Blob Connect' });
-    await row.getByTitle('Internal preview').waitFor();
+    await row.getByTitle(previewLabel).waitFor();
     await row.locator('img').evaluate(image => (image as HTMLImageElement).decode());
     assert.match(await row.innerText(), /7\.0s/);
     assert.doesNotMatch(await row.innerText(), /abc12345/);
@@ -114,13 +117,19 @@ test('skim an unused video, drop before the intro and append again by double-cli
   await inStudio(t, async (page, directory) => {
     const path = join(directory, 'takes', 'review-changes', 'one');
     await cp(join(sampleRoot, 'studio', 'example'), path, { recursive: true });
-    const metadata = join(path, 'provenance.json');
-    const provenance = JSON.parse(await readFile(metadata, 'utf8'));
+    const metadata = join(path, 'take.json');
+    const manifest = JSON.parse(await readFile(metadata, 'utf8'));
     await writeFile(metadata, JSON.stringify({
-      ...provenance,
-      media: 'capture.mp4',
-      width: 160,
-      height: 90,
+      ...manifest,
+      media: {
+        kind: 'video',
+        file: 'capture.mp4',
+        width: 160,
+        height: 90,
+        scale: 1,
+        fps: 30,
+        frameCount: 210,
+      },
     }));
     await promisify(execFile)('ffmpeg', [
       '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30:duration=7',
@@ -692,7 +701,8 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
   const store = await openProject(root, 'smoke');
   const { cut, takes } = store.project;
   assert.equal(cut.clips[1]?.chapter?.subtitle, revised);
-  takeFor(takes, 'studio@example').provenance.durationMs = 100;
+  const sampleTake = takeFor(takes, 'studio@example');
+  sampleTake.media = { ...sampleTake.media, kind: 'still', file: 'capture.svg', durationMs: 100 };
   cut.clips = cut.clips.map(({ take, chapter }) => ClipSchema.parse({
     take, chapter: { ...chapter, durationMs: 200 },
   }));
@@ -831,7 +841,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
   assert.equal(clip.punches[0]?.startMs, 3000);
 
   const take = takeFor(takes, clip.take);
-  take.provenance.durationMs = 900;
+  take.media = { ...take.media, kind: 'still', file: 'capture.svg', durationMs: 900 };
   take.events = [];
   clip.chapter.durationMs = 100;
   clip.compression = [];
@@ -874,7 +884,7 @@ test('supports code-range spotlighting via tool drag, symbol picker, inline drag
   const takeDir = join(root, 'takes', 'code', 'one');
   await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
   await writeFile(join(takeDir, 'code.json'), JSON.stringify({
-    schemaVersion: 1,
+    mode: 'static',
     file: 'src/compute.ts',
     x: 0.25,
     width: 0.65,
@@ -982,13 +992,18 @@ test('encodes full 2x Retina dimensions (2560x1440) when deviceScaleFactor is 2'
 
   const takeDir = join(root, 'takes', 'retina', 'one');
   await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
-  const prov = JSON.parse(await readFile(join(takeDir, 'provenance.json'), 'utf8'));
-  await writeFile(join(takeDir, 'provenance.json'), JSON.stringify({
-    ...prov,
-    width: 2560,
-    height: 1440,
-    deviceScaleFactor: 2,
-    durationMs: 200,
+  const manifestPath = join(takeDir, 'take.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  await writeFile(manifestPath, JSON.stringify({
+    ...manifest,
+    media: {
+      kind: 'still',
+      file: 'capture.svg',
+      width: 2560,
+      height: 1440,
+      scale: 2,
+      durationMs: 200,
+    },
   }, null, 2));
   await writeFile(join(takeDir, 'events.jsonl'), '');
 

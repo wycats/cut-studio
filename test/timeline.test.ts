@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { renderOverlay } from '../src/overlay-svg.ts';
 import { openProject } from '../src/project.ts';
 import {
+  BoundFrameSchema,
   CutManifestSchema,
+  EvidenceEventSchema,
   SceneManifestSchema,
-  TakeBoundFrameSchema,
   TakeEventSchema,
   TakeSchema,
   previewLabel,
@@ -55,7 +56,7 @@ describe('versioned evidence', () => {
     requireValue(frame, 'Missing example bounds');
     const badBox = { x: 0.9, width: 0.2, y: 0, height: 1 };
 
-    expect(() => TakeBoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
+    expect(() => BoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
     expect(() => TakeSchema.parse({ ...take, bounds: [frame, frame] })).toThrow();
     expect(CutManifestSchema.parse({ ...cut, clips: [clip, clip] }).clips).toHaveLength(2);
 
@@ -65,14 +66,16 @@ describe('versioned evidence', () => {
 
   it('requires latency evidence and preserves confirmation through verification', async () => {
     const { cut, clip, takes, take } = await fixture();
-    const wait = take.events.slice(1, 3);
-    take.events.splice(4, 0, ...wait.map((event, i) => ({ ...event, tMs: 3100 + i * 900 })));
+    take.events.splice(5, 0,
+      { kind: 'wait-start', at: 3100, reason: 'model' },
+      { kind: 'wait-end', at: 4000 },
+    );
     clip.compression = [{ startMs: 3100, endMs: 4000, rate: 4 }];
 
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
 
     clip.compression = [{ startMs: 900, endMs: 2000, rate: 4 }];
-    take.events.splice(2, 0, TakeEventSchema.parse({ schemaVersion: 1, event: 'retry', tMs: 1700 }));
+    take.events.splice(2, 0, EvidenceEventSchema.parse({ kind: 'marker', name: 'retry', at: 1700 }));
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
   });
 });
@@ -121,7 +124,7 @@ describe('deterministic timeline', () => {
   it('resolves lines:start-end spotlight and punch targets from take.code geometry', async () => {
     const { cut, clip, takes, take, at } = await fixture();
     take.code = {
-      schemaVersion: 1,
+      mode: 'static',
       file: 'packages/blob-setup/src/connection-work.ts',
       x: 0.25,
       width: 0.65,
@@ -306,9 +309,9 @@ describe('deterministic timeline', () => {
       { ...first, tMs: 4500, boxes: {} },
     );
     clip.punches = [...clip.spotlights];
-    take.provenance.deviceScaleFactor = 2;
-    take.provenance.width = 2560;
-    take.provenance.height = 1440;
+    take.media.scale = 2;
+    take.media.width = 2560;
+    take.media.height = 1440;
 
     const start = at(1920);
     const end = at(2500);
@@ -339,7 +342,7 @@ describe('deterministic timeline', () => {
 
   it('renders the preview disclosure through opening cards and escapes both caption formats', async () => {
     const { clip, cut, takes, take, at } = await fixture();
-    take.provenance.buildTarget = 'internal-preview';
+    take.policy = { disclosure: { text: previewLabel, tint: 'preview' } };
     expect(() => validateCut(cut, takes)).toThrow(/disclosure/);
 
     clip.boundary = previewLabel;
@@ -368,7 +371,7 @@ describe('deterministic timeline', () => {
     });
 
     const partial = codeRangeBoxes({
-      schemaVersion: 1,
+      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,
@@ -386,7 +389,7 @@ describe('deterministic timeline', () => {
 
     // Without charWidth, column selections fall back to whole-line boxes.
     const noCharWidth = codeRangeBoxes({
-      schemaVersion: 1,
+      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,
@@ -401,7 +404,7 @@ describe('deterministic timeline', () => {
 
     // Without text, charWidth still resolves safely on explicit columns.
     const noText = codeRangeBoxes({
-      schemaVersion: 1,
+      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,

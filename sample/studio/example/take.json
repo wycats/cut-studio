@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "media": {
+    "kind": "still",
+    "file": "capture.svg",
+    "width": 1920,
+    "height": 1080,
+    "scale": 1,
+    "durationMs": 7000
+  },
+  "provenance": {
+    "producer": {
+      "name": "cut-studio-sample"
+    }
+  }
+}

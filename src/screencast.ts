@@ -191,6 +191,7 @@ export async function capture(
     }
   }
 
+  let endMs = 0;
   try {
     await host.start((png, timestamp) => {
       // Check compositor clock sync on arrival, before any disk-write queueing delay.
@@ -214,6 +215,8 @@ export async function capture(
 
     sampling = sample().catch(fail);
     await perform(clock);
+    // Stamp the capture endpoint on the capture clock before draining disk writes.
+    endMs = clock.elapsed();
   } finally {
     active = false;
     try {
@@ -224,19 +227,20 @@ export async function capture(
   }
 
   clock.check();
-  await sequence.flush(clock.elapsed() + 1);
+  await sequence.flush(Math.max(endMs, sequence.previous - (sequence.origin ?? 0)) + 1);
   await encoder.encode(join(sequence.directory, '%d.png'), join(directory, 'capture.mp4'), sequence.count);
   await rm(sequence.directory, { recursive: true });
 
   return {
     bounds,
     media: {
+      kind: 'video' as const,
+      file: 'capture.mp4' as const,
       width: Math.ceil(nativeWidth / 2) * 2,
       height: Math.ceil(nativeHeight / 2) * 2,
-      deviceScaleFactor,
-      durationMs: Math.floor(sequence.count * 1000 / fps),
-      media: 'capture.mp4',
+      scale: deviceScaleFactor,
       fps,
+      frameCount: sequence.count,
     },
   };
 }

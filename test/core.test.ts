@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { expect as requireValue } from '../src/expect.ts';
 import { openProject } from '../src/project.ts';
-import { previewLabel } from '../src/schema.ts';
+import { planFrames } from '../src/exporter.ts';
 import {
+  CutManifestSchema,
   availableLatency,
   compose,
   describeTarget,
@@ -11,7 +12,9 @@ import {
   formatTarget,
   hitTestCodeCursor,
   intervalAtPlayhead,
+  parseTakeFiles,
   parseTarget,
+  previewLabel,
   resolvePresentation,
   settledOpeningTime,
   takeFor,
@@ -23,8 +26,8 @@ describe('core composition and targets', () => {
   it('parses, formats, describes, and hit-tests targets through one canonical codec', async () => {
     const { project: { takes } } = await openProject(import.meta.dirname, 'target-test');
     const take = takeFor(takes, 'studio@example');
-    take.code = {
-      schemaVersion: 1,
+    const code = {
+      mode: 'static' as const,
       file: 'src/demo.ts',
       x: 0.2,
       width: 0.6,
@@ -37,39 +40,41 @@ describe('core composition and targets', () => {
       ],
       symbols: [{ name: 'alpha', kind: 'function', startLine: 10, endLine: 12 }],
     };
+    take.code = code;
 
     const region = parseTarget('review');
     expect(region).toEqual({ kind: 'region', id: 'review' });
     expect(formatTarget(region!)).toBe('review');
-    expect(describeTarget(region!, take.code)).toBe('review');
+    expect(describeTarget(region!, code)).toBe('review');
 
     const lines = parseTarget('lines:10-12');
     expect(lines).toEqual({ kind: 'code', start: { line: 10 }, end: { line: 12 } });
     expect(formatTarget(lines!)).toBe('lines:10-12');
-    expect(describeTarget(lines!, take.code)).toBe('alpha (L10–12)');
+    expect(describeTarget(lines!, code)).toBe('alpha (L10–12)');
 
     const cols = parseTarget('lines:10:8-10:15');
     expect(cols).toEqual({ kind: 'code', start: { line: 10, column: 8 }, end: { line: 10, column: 15 } });
     expect(formatTarget(cols!)).toBe('lines:10:8-10:15');
-    expect(describeTarget(cols!, take.code)).toBe('L10:8–15');
+    expect(describeTarget(cols!, code)).toBe('L10:8–15');
 
     // Hit test in gutter selects whole lines; hit test inside text selects column.
     const view = {
-      crop: { x: 0, y: 0, width: take.provenance.width, height: take.provenance.height },
+      crop: { x: 0, y: 0, width: take.media.width, height: take.media.height },
       viewport: { x: 0, y: 0, width: 1280, height: 720 },
     };
-    const gutterHit = hitTestCodeCursor(take.code, take, view, 0.205 * 1280, 0.225 * 720);
+    const gutterHit = hitTestCodeCursor(code, take, view, 0.205 * 1280, 0.225 * 720);
     expect(gutterHit).toEqual({ line: 10, inText: false });
 
-    const textHit = hitTestCodeCursor(take.code, take, view, 0.255 * 1280, 0.225 * 720);
+    const textHit = hitTestCodeCursor(code, take, view, 0.255 * 1280, 0.225 * 720);
     expect(textHit).toEqual({ line: 10, col: 4, inText: true });
   });
 
   it('builds one validated Composition with OutputSpec, captions, source/output mapping, and diagnostics', async () => {
     const { project: { cut, takes } } = await openProject(import.meta.dirname, 'compose-test');
     const takeA = takeFor(takes, 'studio@example');
+    takeA.provenance.build = { scope: 'marketplace', fingerprint: 'a'.repeat(64) };
     const takeB = structuredClone(takeA);
-    takeB.provenance.vsixSha256 = 'f'.repeat(64);
+    takeB.provenance.build = { scope: 'marketplace', fingerprint: 'f'.repeat(64) };
     const allTakes = { ...takes, 'studio@second': takeB };
     const clipA = cut.clips[0];
     requireValue(clipA, 'Missing sample clip');
@@ -83,6 +88,7 @@ describe('core composition and targets', () => {
       height: 720,
       deviceScaleFactor: 1,
       fps: 30,
+      frameCount: 330,
     });
     expect(comp.diagnostics).toHaveLength(1);
     expect(comp.diagnostics[0]).toMatchObject({ code: 'mixed-build', scope: 'marketplace', clipIndices: [0, 1] });
@@ -96,7 +102,7 @@ describe('core composition and targets', () => {
     const clip = cut.clips[0];
     requireValue(clip, 'Missing sample clip');
 
-    take.provenance.buildTarget = 'internal-preview';
+    take.policy = { disclosure: { text: previewLabel, tint: 'preview' } };
     clip.boundary = 'Attempted override';
     clip.tint = 'light';
 
@@ -128,5 +134,74 @@ describe('core composition and targets', () => {
     expect(settledOpeningTime({ chapter: { title: 'Short', durationMs: 200 } })).toBe(100);
     expect(settledOpeningTime({})).toBe(0);
     expect(takeMarkers(take).map(m => m.label)).toEqual(['Prompt', 'Approval', 'Verified']);
+  });
+
+  it('translates legacy v1 takes read-only into Evidence v2 preserving policy, build scope, and protection', () => {
+    const translated = parseTakeFiles({
+      manifest: {
+        schemaVersion: 1,
+        buildTarget: 'internal-preview',
+        vsixSha256: 'b'.repeat(64),
+        vscodeVersion: '1.150.0',
+        copilotVersion: '0.78',
+        modelId: 'example-model',
+        media: 'capture.mp4',
+        width: 2560,
+        height: 1440,
+        deviceScaleFactor: 2,
+        durationMs: 333,
+        fps: 30,
+      },
+      events: [
+        { schemaVersion: 1, tMs: 50, event: 'latency-start', meta: { kind: 'model' } },
+        { schemaVersion: 1, tMs: 150, event: 'latency-end' },
+        { schemaVersion: 1, tMs: 200, event: 'approval-visible' },
+        { schemaVersion: 1, tMs: 250, event: 'cdp-click', meta: { x: 0.5, y: 0.5 } },
+        { schemaVersion: 1, tMs: 300, event: 'verified' },
+      ],
+      bounds: [{ schemaVersion: 1, tMs: 0, boxes: {} }],
+      recordedAt: '2026-12-18T00:00:00.000Z',
+    });
+
+    expect(translated.schemaVersion).toBe(2);
+    expect(translated.media).toEqual({
+      kind: 'video',
+      file: 'capture.mp4',
+      width: 2560,
+      height: 1440,
+      scale: 2,
+      fps: 30,
+      frameCount: 10,
+    });
+    expect(translated.policy).toEqual({
+      disclosure: { text: previewLabel, tint: 'preview' },
+    });
+    expect(translated.provenance.build).toEqual({
+      scope: 'internal-preview',
+      fingerprint: 'b'.repeat(64),
+    });
+    expect(takeMarkers(translated).map(m => m.label)).toEqual(['Approval', 'Verified']);
+  });
+
+  it('plans exact frame counts with zero drift across 101 repeated 10-frame 30fps videos', async () => {
+    const { project: { takes } } = await openProject(import.meta.dirname, 'exact-ticks');
+    const take = structuredClone(takeFor(takes, 'studio@example'));
+    take.media = {
+      kind: 'video',
+      file: 'capture.mp4',
+      width: 1280,
+      height: 720,
+      scale: 1,
+      fps: 30,
+      frameCount: 10,
+    };
+    take.events = [];
+
+    const cut = CutManifestSchema.parse({
+      schemaVersion: 1,
+      clips: Array.from({ length: 101 }, () => ({ take: 'short@one' })),
+    });
+    const { count } = planFrames(cut, { 'short@one': take });
+    expect(count).toBe(1010);
   });
 });

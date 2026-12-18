@@ -7,14 +7,15 @@ import {
   CutManifestSchema,
   NameSchema,
   PinSchema,
-  TakeProvenanceSchema,
-  TakeSchema,
+  parseTakeFiles,
+  summarizeTakeManifest,
+  takeFor,
+  validateCut,
+  type CutManifest,
+  type StudioProject,
   type Take,
   type TakeSummary,
-  type StudioProject,
-  type CutManifest,
-} from './schema.ts';
-import { takeFor, validateCut } from './timeline.ts';
+} from './core/index.ts';
 
 export const sampleRoot = fileURLToPath(new URL('../sample/', import.meta.url));
 export const geist = new URL(import.meta.resolve('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'));
@@ -39,6 +40,7 @@ interface TakeMedia {
 export interface ProjectStore {
   project: StudioProject;
   revision: string;
+  snapshot(): StudioProject;
   listTakes(): Promise<TakeSummary[]>;
   loadTake(pin: string): Promise<Take>;
   mediaPath(pin: string): string;
@@ -58,6 +60,21 @@ async function file(root: string, ...parts: string[]) {
   }
 
   return path;
+}
+
+async function readManifestFile(root: string, parts: string[]): Promise<{ raw: unknown; recordedAt: string }> {
+  // Prefer v2 `take.json`; fall back to read-only v1 `provenance.json`.
+  for (const name of ['take.json', 'provenance.json']) {
+    try {
+      const manifestPath = await file(root, ...parts, name);
+      const [content, info] = await Promise.all([readFile(manifestPath, 'utf8'), stat(manifestPath)]);
+      return { raw: JSON.parse(content), recordedAt: info.mtime.toISOString() };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+
+  throw Object.assign(new Error('Missing take manifest'), { code: 'ENOENT' });
 }
 
 async function loadTake(root: string, pin: string) {
@@ -89,14 +106,16 @@ async function loadTake(root: string, pin: string) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 
-  const take = TakeSchema.parse({
-    provenance: JSON.parse(await read('provenance.json')),
+  const { raw: manifest, recordedAt } = await readManifestFile(root, parts);
+  const take = parseTakeFiles({
+    manifest,
     events: await rows('events.jsonl'),
     bounds: await rows('bounds.jsonl'),
     ...(code !== undefined ? { code } : {}),
+    recordedAt,
   });
 
-  return { take, path: await file(root, ...parts, take.provenance.media) };
+  return { take, path: await file(root, ...parts, take.media.file) };
 }
 
 async function directories(path: string) {
@@ -115,12 +134,8 @@ async function listTakes(root: string, sample: boolean) {
   const results: TakeSummary[] = [];
   async function include(source: string, scene: string, id: string, ...parts: string[]) {
     try {
-      const path = await file(source, ...parts, scene, id, 'provenance.json');
-      const provenance = TakeProvenanceSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-      const { durationMs, buildTarget, media } = provenance;
-      const recordedAt = (await stat(path)).mtime.toISOString();
-
-      results.push({ pin: `${scene}@${id}`, scene, durationMs, buildTarget, media, recordedAt });
+      const { raw, recordedAt } = await readManifestFile(source, [...parts, scene, id]);
+      results.push(summarizeTakeManifest(raw, `${scene}@${id}`, scene, recordedAt));
     } catch {
       // Skip incomplete recordings. Validate the full take when previewing or adding it.
     }
@@ -150,6 +165,16 @@ async function readCut(path: string) {
   }
 }
 
+function activeTakesFor(cut: CutManifest, cache: Record<string, Take>): Record<string, Take> {
+  const active: Record<string, Take> = {};
+  for (const clip of cut.clips) {
+    const take = cache[clip.take];
+    if (take) active[clip.take] = take;
+  }
+
+  return active;
+}
+
 export async function openProject(root: string, name: string, pins: string[] = []): Promise<ProjectStore> {
   const directory = join(root, 'cuts');
   const path = join(directory, `${NameSchema.parse(name)}.json`);
@@ -157,24 +182,24 @@ export async function openProject(root: string, name: string, pins: string[] = [
   if (saved && pins.length) throw new Error('Cut already exists. Omit pins to reopen it.');
 
   const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
-  const takes: Record<string, Take> = {};
+  const takeCache: Record<string, Take> = {};
   const media = new Map<string, TakeMedia>();
 
   async function readTake(pin: string) {
     const source = pin === 'studio@example' ? sampleRoot : root;
     const { take, path } = await loadTake(source, pin);
-    const capture = { path, media: take.provenance.media };
+    const capture = { path, media: take.media.file };
     media.set(pin, capture);
 
     return { take, capture };
   }
 
   async function ensureTake(pin: string) {
-    const cached = takes[pin];
-    if (Object.hasOwn(takes, pin) && cached) return cached;
+    const cached = takeCache[pin];
+    if (Object.hasOwn(takeCache, pin) && cached) return cached;
 
     const { take } = await readTake(pin);
-    takes[pin] = take;
+    takeCache[pin] = take;
 
     return take;
   }
@@ -187,11 +212,11 @@ export async function openProject(root: string, name: string, pins: string[] = [
   const cut = saved ?? CutManifestSchema.parse({
     schemaVersion: 1,
     clips: selected.map((pin, index) =>
-      initialClip(pin, takeFor(takes, pin), index ? sceneTitle(pin) : undefined)),
+      initialClip(pin, takeFor(takeCache, pin), index ? sceneTitle(pin) : undefined)),
   });
-  validateCut(cut, takes);
+  validateCut(cut, takeCache);
 
-  const project = { name, takes, cut };
+  const project: StudioProject = { name, cut, takes: activeTakesFor(cut, takeCache) };
   let revision = cutRevision(cut);
   let pending: Promise<unknown> = Promise.resolve();
 
@@ -201,15 +226,24 @@ export async function openProject(root: string, name: string, pins: string[] = [
     return next;
   }
 
+  function snapshot(): StudioProject {
+    return {
+      name: project.name,
+      cut: project.cut,
+      takes: activeTakesFor(project.cut, takeCache),
+    };
+  }
+
   async function refreshFromDisk() {
     const onDisk = await readCut(path);
-    if (!onDisk) return { project, revision };
+    if (!onDisk) return { project: snapshot(), revision };
 
     await ensureTakes(onDisk.clips.map(clip => clip.take));
-    validateCut(onDisk, takes);
+    validateCut(onDisk, takeCache);
     project.cut = onDisk;
+    project.takes = activeTakesFor(onDisk, takeCache);
     revision = cutRevision(onDisk);
-    return { project, revision };
+    return { project: snapshot(), revision };
   }
 
   return {
@@ -217,6 +251,7 @@ export async function openProject(root: string, name: string, pins: string[] = [
     get revision() {
       return revision;
     },
+    snapshot,
     listTakes: () => listTakes(root, selected.includes('studio@example')),
     loadTake: ensureTake,
     mediaPath(pin) {
@@ -243,7 +278,7 @@ export async function openProject(root: string, name: string, pins: string[] = [
         throw new Error('Missing or invalid take');
       }
 
-      validateCut(next, takes);
+      validateCut(next, takeCache);
 
       await mkdir(directory, { recursive: true });
       const temporary = join(directory, `${randomUUID()}.tmp`);
@@ -255,6 +290,7 @@ export async function openProject(root: string, name: string, pins: string[] = [
       }
 
       project.cut = next;
+      project.takes = activeTakesFor(next, takeCache);
       revision = cutRevision(next);
       return { cut: next, revision };
     }),

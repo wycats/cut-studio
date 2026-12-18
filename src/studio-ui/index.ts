@@ -9,19 +9,24 @@ import {
   chapterOutline,
   codeLinesBox,
   codeRangeBoxes,
+  describeTarget,
   evaluateCutAt,
+  formatLineTarget,
   fps,
+  hitTestCodeCursor,
   layout,
+  mediaDurationMs,
   parseLineTarget,
   project,
+  resolvePresentation,
+  settledOpeningTime,
   sourceToOutput,
   takeFor,
   validateCut,
   type LineRangeTarget,
-} from '../timeline.ts';
+} from '../core/index.ts';
 import { setupLibrary, setupSequence } from './sequence.ts';
 import {
-  anchorNames,
   anchors,
   button,
   drawTracks,
@@ -66,16 +71,18 @@ validateCut(cut, takes);
 element('name').textContent = name;
 
 function updateBuilds() {
-  const buildsByTarget = new Map<string, string>();
+  const buildsByScope = new Map<string, string>();
   const mixed = timeline.clips.some(({ take }) => {
-    const { buildTarget, vsixSha256 } = take.provenance;
-    const previous = buildsByTarget.get(buildTarget);
-    buildsByTarget.set(buildTarget, vsixSha256);
+    const build = take.provenance.build;
+    if (!build) return false;
 
-    return previous !== undefined && previous !== vsixSha256;
+    const previous = buildsByScope.get(build.scope);
+    buildsByScope.set(build.scope, build.fingerprint);
+
+    return previous !== undefined && previous !== build.fingerprint;
   });
 
-  element('builds').textContent = mixed ? 'This cut includes multiple VSIX builds.' : '';
+  element('builds').textContent = mixed ? 'This cut includes multiple builds.' : '';
 }
 
 let timeline = layout(cut, takes);
@@ -138,11 +145,11 @@ function place(node: HTMLElement, rect: Rect, parent: Pick<Rect, 'width' | 'heig
 }
 
 function renderMedia(crop: Rect) {
-  const { provenance } = takeFor(takes, frame.take);
+  const { media: takeMedia } = takeFor(takes, frame.take);
   if (!media || media.dataset.take !== frame.take) {
     if (media instanceof HTMLVideoElement) media.pause();
 
-    media = provenance.media === 'capture.mp4' ? document.createElement('video') : new Image();
+    media = takeMedia.kind === 'video' ? document.createElement('video') : new Image();
     media.dataset.take = frame.take;
     media.onerror = () => { status.textContent = 'Unable to decode capture'; };
     media.src = `/media/${frame.take}`;
@@ -150,7 +157,7 @@ function renderMedia(crop: Rect) {
   }
 
   place(viewport, frame.viewport, canvas);
-  place(media, { x: -crop.x, y: -crop.y, width: provenance.width, height: provenance.height }, crop);
+  place(media, { x: -crop.x, y: -crop.y, width: takeMedia.width, height: takeMedia.height }, crop);
 
   if (media instanceof HTMLVideoElement) {
     media.muted = true;
@@ -183,9 +190,10 @@ function seek(t: number, refresh = false) {
   }
 
   const { offset, end, clip, take } = entry();
+  const duration = mediaDurationMs(take.media);
   const opening = clip.chapter?.durationMs ?? 0;
   const position = frame.chapter ? t - offset : opening + frame.sourceMs;
-  scrub.max = String(opening + take.provenance.durationMs);
+  scrub.max = String(opening + duration);
   scrub.value = String(position);
   rail.style.setProperty('--position', `${position / Number(scrub.max) * 100}%`);
   if (refresh) controls();
@@ -194,20 +202,20 @@ function seek(t: number, refresh = false) {
   element('time').textContent = (t / 1000).toFixed(2);
   element('source').textContent = (frame.sourceMs / 1000).toFixed(2);
 
-  const aligned = frame.chapter ? undefined : anchors(take).find(pin => pin.tMs === frame.sourceMs);
-  const label = frame.chapter ? 'Opening card' : aligned?.event ?? (frame.accelerated ? '4×' : '');
-  element('current-event').textContent = aligned ? anchorNames[aligned.event] : label;
+  const aligned = frame.chapter ? undefined : anchors(take).find(pin => pin.at === frame.sourceMs);
+  const label = frame.chapter ? 'Opening card' : aligned?.name ?? (frame.rate > 1 ? `${frame.rate}×` : '');
+  element('current-event').textContent = aligned ? aligned.label : label;
   const elapsed = time(frame.chapter ? position : frame.sourceMs);
   scrub.setAttribute('aria-valuetext', label ? `${label} · ${elapsed}` : elapsed);
   markPins();
 
-  element<HTMLButtonElement>('add').disabled = frame.sourceMs >= take.provenance.durationMs;
+  element<HTMLButtonElement>('add').disabled = frame.sourceMs >= duration;
   renderStage();
 }
 
 function renderStage() {
   // Pick regions on the full capture, even inside a punch or a dimmed spotlight.
-  const { width, height } = entry().take.provenance;
+  const { width, height } = entry().take.media;
   const view = tool ? {
     ...frame, crop: { x: 0, y: 0, width, height }, spotlight: null, spotlightRects: null, ring: null,
   } : frame;
@@ -273,7 +281,7 @@ function renderText(view: typeof frame) {
   const labels = overlayLayout(view);
   overlay.innerHTML = renderOverlay(view, labels);
   addOnStage.hidden = !!tool || playing || !!view.chapter || !!view.caption ||
-    frame.sourceMs >= entry().take.provenance.durationMs;
+    frame.sourceMs >= mediaDurationMs(entry().take.media);
   addSubtitle.hidden = !!tool || playing || !view.chapter || !!view.chapterSubtitle;
   if (tool || playing) return;
 
@@ -328,7 +336,7 @@ function jump(t: number) {
 
 function previewTime(ms: number) {
   // An exact cut boundary belongs to the next card, not the take being trimmed.
-  const last = entry().take.provenance.durationMs;
+  const last = mediaDurationMs(entry().take.media);
   return ms === last && frame.clipIndex < cut.clips.length - 1 ? ms - 1 : ms;
 }
 
@@ -366,7 +374,7 @@ function scrubTo(position: number, snap = 0) {
   if (ms < 0) return jump(offset + position);
 
   const nearest = anchors(take).reduce((best, pin) =>
-    Math.abs(ms - pin.tMs) < Math.abs(ms - best) ? pin.tMs : best, Infinity);
+    Math.abs(ms - pin.at) < Math.abs(ms - best) ? pin.at : best, Infinity);
   go(Math.abs(ms - nearest) <= snap ? nearest : ms);
 }
 
@@ -490,7 +498,7 @@ function applyEdit(change: (clip: Clip) => void, next: Selection | null) {
 }
 
 function openingTime(clip: Clip) {
-  return clip.chapter ? Math.min(250, Math.floor(clip.chapter.durationMs / 2)) : 0;
+  return settledOpeningTime(clip);
 }
 
 function edit(change: (clip: Clip) => void, next = selection, previewMs?: number) {
@@ -507,7 +515,7 @@ function edit(change: (clip: Clip) => void, next = selection, previewMs?: number
 function interval(track: Interval[]) {
   const startMs = Math.floor(frame.sourceMs);
   const next = track.find(item => item.startMs > startMs);
-  const duration = takeFor(takes, frame.take).provenance.durationMs;
+  const duration = mediaDurationMs(takeFor(takes, frame.take).media);
 
   return { startMs, endMs: Math.min(startMs + 1800, next?.startMs ?? duration) };
 }
@@ -524,36 +532,11 @@ function setTool(next: typeof tool) {
 }
 
 function formatTargetLabel(target: string, code: Take['code']) {
-  const range = parseLineTarget(target);
-  if (!range) return target;
-
-  const hasCols = range.startCol !== undefined || range.endCol !== undefined;
-  const symbol = !hasCols
-    ? code?.symbols.find(s => s.startLine === range.startLine && s.endLine === range.endLine)
-    : undefined;
-  const start = range.startCol !== undefined ? `L${range.startLine}:${range.startCol}` : `L${range.startLine}`;
-  const end = range.endCol !== undefined ? `${range.endLine}:${range.endCol}` : `${range.endLine}`;
-  const lines = range.startLine === range.endLine && !hasCols
-    ? start
-    : range.startLine === range.endLine && range.startCol !== undefined && range.endCol !== undefined
-      ? `L${range.startLine}:${range.startCol}–${range.endCol}`
-      : `${start}–${end}`;
-  return symbol ? `${symbol.name} (${lines})` : lines;
+  return describeTarget(target, code);
 }
 
 function lineTarget(startLine: number, endLine: number, startCol?: number, endCol?: number) {
-  if (startCol !== undefined && endCol !== undefined) {
-    const forward = startLine < endLine || (startLine === endLine && startCol <= endCol);
-    const aLine = forward ? startLine : endLine;
-    const aCol = forward ? startCol : endCol;
-    const bLine = forward ? endLine : startLine;
-    const bCol = forward ? endCol : startCol;
-    return `lines:${aLine}:${aCol}-${bLine}:${bCol}`;
-  }
-
-  const from = Math.min(startLine, endLine);
-  const to = Math.max(startLine, endLine);
-  return from === to ? `lines:${from}` : `lines:${from}-${to}`;
+  return formatLineTarget(startLine, endLine, startCol, endCol);
 }
 
 interface CodeCursor {
@@ -572,33 +555,7 @@ function nearestCodeCursor(
   const rect = targets.getBoundingClientRect();
   const canvasX = (clientX - rect.left) / rect.width * canvas.width;
   const canvasY = (clientY - rect.top) / rect.height * canvas.height;
-  let best = code.lines[0];
-  let bestDist = Infinity;
-  for (const entryLine of code.lines) {
-    const projected = project({ x: code.x, y: entryLine.y, width: code.width, height: entryLine.height }, take, view);
-    const center = projected.y + projected.height / 2;
-    const dist = Math.abs(canvasY - center);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = entryLine;
-    }
-  }
-  if (!best) return;
-
-  if (!code.charWidth) return { line: best.line, inText: false };
-
-  const originX = code.textX ?? code.x;
-  const originProjected = project({ x: originX, y: best.y, width: code.charWidth, height: best.height }, take, view);
-  const cellWidth = originProjected.width;
-  const text = best.text ?? '';
-  const maxCol = Math.max(1, text.length);
-  // Dragging in the left gutter margin (left of column 1) selects whole lines;
-  // dragging inside the text itself selects exact character columns.
-  const offset = (canvasX - originProjected.x) / Math.max(0.5, cellWidth);
-  if (offset < -0.5) return { line: best.line, inText: false };
-
-  const col = Math.max(1, Math.min(maxCol, Math.floor(offset) + 1));
-  return { line: best.line, col, inText: true };
+  return hitTestCodeCursor(code, take, view, canvasX, canvasY);
 }
 
 function renderBandRects(
@@ -823,7 +780,7 @@ function renderTargets(view: typeof frame) {
   const { bounds, code } = take;
   const current = bounds.findLast(row => row.tMs <= frame.sourceMs);
   hint.textContent = 'No tracked regions here · Scrub to a region or Esc to cancel';
-  if (frame.chapter || (!current && !code) || frame.sourceMs >= take.provenance.durationMs) {
+  if (frame.chapter || (!current && !code) || frame.sourceMs >= mediaDurationMs(take.media)) {
     targets.replaceChildren();
     return;
   }
@@ -1218,15 +1175,15 @@ function navigation() {
 
   const group = element('anchors');
   group.replaceChildren();
-  for (const { event, tMs } of anchors(entry().take)) {
-    const snap = button(group, anchorNames[event], () => {
-      if (selection) trim(selection, edge, tMs);
+  for (const { name, label: text, at } of anchors(entry().take)) {
+    const snap = button(group, text, () => {
+      if (selection) trim(selection, edge, at);
     });
-    snap.dataset.ms = String(tMs);
-    snap.setAttribute('aria-label', event);
+    snap.dataset.ms = String(at);
+    snap.setAttribute('aria-label', name);
 
     const timestamp = document.createElement('small');
-    timestamp.textContent = `${seconds(tMs)}s`;
+    timestamp.textContent = `${seconds(at)}s`;
     snap.append(timestamp);
   }
 }
@@ -1234,18 +1191,18 @@ function navigation() {
 function controls() {
   sequence.render(timeline.clips, frame.clipIndex);
   const { clip, take } = entry();
-  const preview = take.provenance.buildTarget === 'internal-preview';
+  const presentation = resolvePresentation(clip, take);
   element('duration').textContent = time(timeline.durationMs);
-  element('source-duration').textContent = time(take.provenance.durationMs);
+  element('source-duration').textContent = time(mediaDurationMs(take.media));
 
-  input('boundary').value = clip.boundary ?? '';
-  input('boundary').disabled = preview;
-  input('pill').checked = !!clip.boundary;
-  input('pill').disabled = preview;
+  input('boundary').value = presentation.boundary ?? '';
+  input('boundary').disabled = !presentation.editable.boundary;
+  input('pill').checked = !!presentation.boundary;
+  input('pill').disabled = !presentation.editable.boundary;
   input('rings').checked = clip.pressRings;
   for (const tile of tints) {
-    tile.disabled = preview;
-    tile.setAttribute('aria-pressed', String(tile.value === clip.tint));
+    tile.disabled = !presentation.editable.tint;
+    tile.setAttribute('aria-pressed', String(tile.value === presentation.tint));
   }
 
   showInset();

@@ -33,7 +33,7 @@ test('installed VS Code → attach-only take → pinned Cut Studio export', asyn
   const store = await openProject(root, 'smoke', [pin]);
   const { takes, cut } = store.project;
   const take = takeFor(takes, pin);
-  assert.deepEqual(take.events.map(e => e.event), ['cdp-click', 'state-change', 'verified']);
+  assert.deepEqual(take.events.map(e => e.kind), ['press', 'marker', 'marker']);
   assert.ok(take.bounds.some(frame => frame.boxes.command));
   assert.ok(take.bounds.some(frame => frame.boxes.quick));
   assert.ok(!take.bounds.at(-1)?.boxes.quick);

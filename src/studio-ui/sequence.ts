@@ -194,7 +194,7 @@ export function setupSequence(container: HTMLElement, actions: SequenceActions) 
       if (pin !== clip.take) {
         pin = clip.take;
         node.querySelector('.thumbnail')?.remove();
-        opening.after(thumbnail(pin, take.provenance.media));
+        opening.after(thumbnail(pin, take.media.file));
       }
 
       // Keep long clips proportional even when shorter clips hit their minimum width.
@@ -320,7 +320,7 @@ export function setupLibrary(
     }
   }
 
-  function card({ pin, media, buildTarget, durationMs }: TakeSummary) {
+  function card({ pin, media, badges, durationMs }: TakeSummary) {
     const item = document.createElement('div');
     const name = sceneTitle(pin);
     item.className = 'take';
@@ -340,11 +340,11 @@ export function setupLibrary(
     used.setAttribute('role', 'img');
     used.setAttribute('aria-label', used.title);
 
-    if (buildTarget === 'internal-preview') {
-      const preview = label(marks, 'preview');
-      preview.title = 'Internal preview';
-      preview.setAttribute('role', 'img');
-      preview.setAttribute('aria-label', preview.title);
+    for (const badge of badges) {
+      const mark = label(marks, badge.tone === 'accent' ? 'preview' : 'badge');
+      mark.title = badge.label;
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', badge.label);
     }
 
     async function insert(edge?: number) {

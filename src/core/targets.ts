@@ -1,5 +1,5 @@
 import { expect } from '../expect.ts';
-import type { Rect, Take, TakeBoundFrame, TakeCodeMap } from '../schema.ts';
+import type { BoundFrame, CodeMap, Rect, Take } from './evidence.ts';
 import { project, type ProjectionView } from './geometry.ts';
 
 export interface CodePosition {
@@ -113,7 +113,7 @@ export function formatTarget(target: Target): string {
   );
 }
 
-export function describeTarget(target: string | Target, code?: TakeCodeMap): string {
+export function describeTarget(target: string | Target, code?: CodeMap): string {
   const parsed = typeof target === 'string' ? parseTarget(target) : target;
   if (!parsed) return typeof target === 'string' ? target : '';
   if (parsed.kind === 'region') return parsed.id;
@@ -150,7 +150,7 @@ function preceding(rows: readonly { tMs: number }[], t: number) {
   return lo - 1;
 }
 
-export function boxAt(frames: readonly TakeBoundFrame[], target: string, t: number): Rect | undefined {
+export function boxAt(frames: readonly BoundFrame[], target: string, t: number): Rect | undefined {
   const index = preceding(frames, t);
   const before = frames[index];
   if (!before || !Object.hasOwn(before.boxes, target)) return;
@@ -168,7 +168,7 @@ export function boxAt(frames: readonly TakeBoundFrame[], target: string, t: numb
   return { x: mix('x'), y: mix('y'), width: mix('width'), height: mix('height') };
 }
 
-export function codeLinesBox(code: TakeCodeMap, startLine: number, endLine: number): Rect | undefined {
+export function codeLinesBox(code: CodeMap, startLine: number, endLine: number): Rect | undefined {
   const matched = code.lines.filter(entry => entry.line >= startLine && entry.line <= endLine);
   if (!matched.length) return;
 
@@ -179,7 +179,7 @@ export function codeLinesBox(code: TakeCodeMap, startLine: number, endLine: numb
   return { x: code.x, y: top, width: code.width, height: bottom - top };
 }
 
-export function codeRangeBoxes(code: TakeCodeMap, range: LineRangeTarget): Rect[] | undefined {
+export function codeRangeBoxes(code: CodeMap, range: LineRangeTarget): Rect[] | undefined {
   const matched = code.lines.filter(entry => entry.line >= range.startLine && entry.line <= range.endLine);
   if (!matched.length) return;
 
@@ -260,7 +260,7 @@ export function targetBoxAt(take: Take, target: string, t: number): Rect | undef
 }
 
 export function hitTestCodeCursor(
-  code: TakeCodeMap,
+  code: CodeMap,
   take: Take,
   view: ProjectionView,
   canvasX: number,
