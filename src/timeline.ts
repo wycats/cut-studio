@@ -6,6 +6,7 @@ import {
   type Interval,
   type Rect,
   type Take,
+  type TakeCodeMap,
   type Takes,
   type TakeBoundFrame,
   type TakeEvent,
@@ -109,7 +110,7 @@ export function validateCut(cut: CutManifest, takes: Takes) {
     }
 
     for (const span of [...clip.punches, ...clip.spotlights]) {
-      if (!boxAt(take.bounds, span.target, span.startMs)) {
+      if (!targetBoxAt(take, span.target, span.startMs)) {
         throw new Error(`Missing target at start: ${span.target}`);
       }
     }
@@ -193,6 +194,37 @@ function preceding(rows: { tMs: number }[], t: number) {
   }
 
   return lo - 1;
+}
+
+export function parseLineTarget(target: string): { startLine: number; endLine: number } | undefined {
+  const match = /^lines:([1-9]\d{0,5})(?:-([1-9]\d{0,5}))?$/.exec(target);
+  if (!match) return;
+
+  const startLine = Number(match[1]);
+  const endLine = match[2] ? Number(match[2]) : startLine;
+  if (endLine < startLine) return;
+
+  return { startLine, endLine };
+}
+
+export function codeLinesBox(code: TakeCodeMap, startLine: number, endLine: number): Rect | undefined {
+  const matched = code.lines.filter(entry => entry.line >= startLine && entry.line <= endLine);
+  if (!matched.length) return;
+
+  const top = Math.min(...matched.map(entry => entry.y));
+  const bottom = Math.max(...matched.map(entry => entry.y + entry.height));
+  if (bottom <= top) return;
+
+  return { x: code.x, y: top, width: code.width, height: bottom - top };
+}
+
+export function targetBoxAt(take: Take, target: string, t: number): Rect | undefined {
+  const range = parseLineTarget(target);
+  if (range) {
+    return take.code ? codeLinesBox(take.code, range.startLine, range.endLine) : undefined;
+  }
+
+  return boxAt(take.bounds, target, t);
 }
 
 export function boxAt(frames: TakeBoundFrame[], target: string, t: number): Rect | undefined {
@@ -328,12 +360,12 @@ export function evaluateCutAt(cut: CutManifest, takes: Takes, outputTimeMs: numb
   }
 
   const punch = clip.punches.find(current);
-  const focus = punch && boxAt(take.bounds, punch.target, punch.startMs);
+  const focus = punch && targetBoxAt(take, punch.target, punch.startMs);
   const zoom = punch ? motion(punch, 420, 360, easeInOutCubic, easeInOutCubic) : 0;
   const view = geometry(take, cut.inset, focus, zoom);
 
   const spotlight = clip.spotlights.find(current);
-  const box = spotlight && boxAt(take.bounds, spotlight.target, sourceMs);
+  const box = spotlight && targetBoxAt(take, spotlight.target, sourceMs);
   const caption = clip.captions.find(current);
   const captionOpacity = caption ? motion(caption, 160, 140) : 0;
 

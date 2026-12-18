@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const version = z.literal(1);
 export const NameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
+export const TargetSchema = z.string().regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|lines:[1-9]\d{0,5}(?:-[1-9]\d{0,5})?)$/);
 export const PinSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}@[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const timestamp = z.int().nonnegative();
 const duration = z.int().positive();
@@ -102,10 +103,38 @@ function chronological(rows: { tMs: number }[], end: number, strict: boolean) {
   return true;
 }
 
+export const CodeLineSchema = z.strictObject({
+  line: z.int().positive(),
+  y: unit,
+  height: unit.positive(),
+  text: z.string().max(400).optional(),
+}).refine(l => l.y + l.height <= 1, 'Code line exceeds capture');
+
+export const CodeSymbolSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  kind: z.string().trim().min(1).max(40),
+  startLine: z.int().positive(),
+  endLine: z.int().positive(),
+}).refine(s => s.endLine >= s.startLine, 'Code symbol endLine precedes startLine');
+
+export const TakeCodeMapSchema = z.strictObject({
+  schemaVersion: version,
+  file: z.string().trim().min(1).max(260),
+  x: unit,
+  width: unit.positive(),
+  lines: z.array(CodeLineSchema).min(1),
+  symbols: z.array(CodeSymbolSchema).default([]),
+}).refine(m => m.x + m.width <= 1, 'Code map exceeds capture');
+
+export type CodeLine = z.infer<typeof CodeLineSchema>;
+export type CodeSymbol = z.infer<typeof CodeSymbolSchema>;
+export type TakeCodeMap = z.infer<typeof TakeCodeMapSchema>;
+
 export const TakeSchema = z.strictObject({
   provenance: TakeProvenanceSchema,
   events: z.array(TakeEventSchema),
   bounds: z.array(TakeBoundFrameSchema),
+  code: TakeCodeMapSchema.optional(),
 }).refine(({ provenance, events, bounds }) =>
   chronological(events, provenance.durationMs, false) &&
   chronological(bounds, provenance.durationMs, true), 'Invalid take timestamps');
@@ -139,7 +168,7 @@ function track<T extends z.ZodType<Interval>>(item: T) {
   return z.array(item).refine(ordered, 'Expected ordered, disjoint, positive intervals').default([]);
 }
 
-const anchor = z.strictObject({ ...interval, target: NameSchema });
+const anchor = z.strictObject({ ...interval, target: TargetSchema });
 export const previewLabel = 'Internal preview · Not in Marketplace';
 
 export const ClipSchema = z.strictObject({

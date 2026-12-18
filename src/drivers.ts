@@ -12,6 +12,7 @@ type Marker = Exclude<TakeEvent['event'], 'cdp-click' | 'latency-start'>;
 
 export interface Evidence extends CaptureClock {
   mark(event: Marker): void;
+  latency(kind: 'model' | 'network', active: boolean): void;
   press(x: number, y: number, at: number): void;
 }
 

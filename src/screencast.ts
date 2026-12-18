@@ -117,11 +117,13 @@ class Sequence {
     if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
       throw new Error('Capture resolution differs from native viewport');
     }
-    if (timestamp < this.previous) throw new Error('Compositor clock moved backwards');
+    // CDP compositor wall-clock timestamps can jitter backwards by a few ms across long captures.
+    if (timestamp + 50 < this.previous) throw new Error('Compositor clock moved backwards');
+    const monotonic = Math.max(timestamp, this.previous);
 
-    this.origin ??= timestamp;
-    this.previous = timestamp;
-    await this.flush(timestamp - this.origin);
+    this.origin ??= monotonic;
+    this.previous = monotonic;
+    await this.flush(monotonic - this.origin);
     this.image = png;
     this.source = undefined;
   }

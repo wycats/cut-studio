@@ -154,6 +154,7 @@ it('declines rehearsals even with authorization and never resubmits an unverifie
   const evidence: Evidence = {
     check() {},
     elapsed: () => 0,
+    latency() {},
     press() {},
     mark(event) { calls.push(event); },
   };

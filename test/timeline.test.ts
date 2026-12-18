@@ -116,6 +116,31 @@ describe('deterministic timeline', () => {
     expect(at(offset + 600)).toMatchObject({ chapter: null, chapterSubtitle: null, toc: null });
   });
 
+  it('resolves lines:start-end spotlight and punch targets from take.code geometry', async () => {
+    const { cut, clip, takes, take, at } = await fixture();
+    take.code = {
+      schemaVersion: 1,
+      file: 'packages/blob-setup/src/connection-work.ts',
+      x: 0.25,
+      width: 0.65,
+      lines: [
+        { line: 40, y: 0.20, height: 0.04, text: 'plan({ team, project, stores }, { storeId }) {' },
+        { line: 41, y: 0.24, height: 0.04, text: '  const store = stores.find(...);' },
+        { line: 42, y: 0.28, height: 0.04, text: '  if (!store) return refuse("store-not-in-list");' },
+      ],
+      symbols: [{ name: 'plan', kind: 'method', startLine: 40, endLine: 42 }],
+    };
+    clip.spotlights = [{ startMs: 100, endMs: 1000, target: 'lines:40-42' }];
+    validateCut(cut, takes);
+
+    const frame = at(500);
+    expect(frame.spotlight).not.toBeNull();
+    expect(frame.spotlight!.height).toBeGreaterThan(0);
+
+    clip.spotlights = [{ startMs: 100, endMs: 1000, target: 'lines:99-100' }];
+    expect(() => validateCut(cut, takes)).toThrow(/Missing target at start: lines:99-100/);
+  });
+
   it('allows continuation clips without opening cards inside a multi-clip chapter outline', async () => {
     const { cut, clip, takes, at } = await fixture();
     cut.clips = [

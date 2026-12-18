@@ -98,6 +98,14 @@
         <div id="inspector" hidden>
           <input id="caption" aria-label="Caption text" maxlength="86">
           <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
+          <div id="code-picker" hidden>
+            <div id="code-symbols" role="group" aria-label="Code symbols"></div>
+            <div class="code-lines">
+              <label>Lines <input id="code-start" aria-label="Start line" type="number" min="1" step="1"></label>
+              <span>–</span>
+              <input id="code-end" aria-label="End line" type="number" min="1" step="1">
+            </div>
+          </div>
           <div class="timing">
             <label>Start <span class="seconds"><input id="startMs" aria-label="Start in seconds" type="number" min="0" step="0.001">s</span></label>
             <span>→</span>

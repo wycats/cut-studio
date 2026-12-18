@@ -2,14 +2,16 @@ import './browser-validation.ts';
 import { expect } from '@workspace/utils/expect';
 import { initialClip, sceneTitle } from '../clips.ts';
 import { overlayLayout, palettes, renderOverlay, subtitleLeading, typography } from '../overlay-svg.ts';
-import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect } from '../schema.ts';
+import { CutManifestSchema, StudioProjectSchema, type Clip, type Interval, type Rect, type Take } from '../schema.ts';
 import {
   boxAt,
   canvas,
   chapterOutline,
+  codeLinesBox,
   evaluateCutAt,
   fps,
   layout,
+  parseLineTarget,
   project,
   sourceToOutput,
   takeFor,
@@ -518,6 +520,23 @@ function setTool(next: typeof tool) {
   renderStage();
 }
 
+function formatTargetLabel(target: string, code: Take['code']) {
+  const range = parseLineTarget(target);
+  if (!range) return target;
+
+  const symbol = code?.symbols.find(s => s.startLine === range.startLine && s.endLine === range.endLine);
+  const lines = range.startLine === range.endLine
+    ? `L${range.startLine}`
+    : `L${range.startLine}–${range.endLine}`;
+  return symbol ? `${symbol.name} (${lines})` : lines;
+}
+
+function lineTarget(startLine: number, endLine: number) {
+  const from = Math.min(startLine, endLine);
+  const to = Math.max(startLine, endLine);
+  return from === to ? `lines:${from}` : `lines:${from}-${to}`;
+}
+
 function renderTargets(view: typeof frame) {
   if (!tool) {
     if (targets.childElementCount) targets.replaceChildren();
@@ -526,10 +545,10 @@ function renderTargets(view: typeof frame) {
 
   const hint = element('hint');
   const { take, clip } = entry();
-  const { bounds } = take;
+  const { bounds, code } = take;
   const current = bounds.findLast(row => row.tMs <= frame.sourceMs);
   hint.textContent = 'No tracked regions here · Scrub to a region or Esc to cancel';
-  if (frame.chapter || !current || frame.sourceMs >= take.provenance.durationMs) {
+  if (frame.chapter || (!current && !code) || frame.sourceMs >= take.provenance.durationMs) {
     targets.replaceChildren();
     return;
   }
@@ -540,25 +559,30 @@ function renderTargets(view: typeof frame) {
   const item = items[index];
   const replacing = item && item.startMs <= frame.sourceMs;
   const span = replacing ? item : interval(items);
-  const area = (r: Rect) => r.width * r.height;
-  const boxes = Object.entries(current.boxes).sort((a, b) => area(b[1]) - area(a[1]));
 
-  // An inspector field may commit on blur between pointerdown and click.
+  function commitTarget(target: string) {
+    const next = { track, index };
+    setTool(null);
+    const saved = edit(draft => {
+      draft[track].splice(index, replacing ? 1 : 0, { ...span, target });
+    }, next);
+    if (saved) revealSelection();
+  }
+
+  const area = (r: Rect) => r.width * r.height;
+  const boxes = current ? Object.entries(current.boxes).sort((a, b) => area(b[1]) - area(a[1])) : [];
+
+  // An inspector field may commit on blur between pointerdown and click, so reuse
+  // existing region buttons in place rather than detaching them mid-click.
   const buttons = Array.from(targets.querySelectorAll('button'));
   let count = 0;
+
   for (const [target] of boxes) {
     const box = boxAt(bounds, target, frame.sourceMs);
     if (!box || !boxAt(bounds, target, span.startMs)) continue;
 
     const node = buttons[count++] ?? document.createElement('button');
-    node.onclick = () => {
-      const next = { track, index };
-      setTool(null);
-      const saved = edit(draft => {
-        draft[track].splice(index, replacing ? 1 : 0, { ...span, target });
-      }, next);
-      if (saved) revealSelection();
-    };
+    node.onclick = () => commitTarget(target);
     if (!node.parentElement) targets.append(node);
 
     node.title = target;
@@ -571,9 +595,114 @@ function renderTargets(view: typeof frame) {
   }
 
   for (const extra of buttons.slice(count)) extra.remove();
+
+  // When the take includes Monaco code line geometry, overlay a line-snapping drag surface
+  // on the code area so the user can click or drag exact code lines directly on stage.
+  targets.querySelector('.code-grid')?.remove();
+  if (code) {
+    const firstLine = code.lines[0];
+    const lastLine = code.lines.at(-1);
+    const fullBox = firstLine && lastLine ? codeLinesBox(code, firstLine.line, lastLine.line) : undefined;
+    if (fullBox) {
+      count++;
+      const grid = document.createElement('div');
+      grid.className = 'code-grid';
+      const gridRegion = project(fullBox, take, view);
+      place(grid, gridRegion, canvas);
+
+      const band = document.createElement('div');
+      band.className = 'code-band';
+      band.hidden = true;
+      grid.append(band);
+
+      const badge = document.createElement('span');
+      badge.className = 'code-badge';
+      band.append(badge);
+
+      const lineAt = (clientY: number) => {
+        const rect = targets.getBoundingClientRect();
+        const canvasY = (clientY - rect.top) / rect.height * canvas.height;
+        let best = code.lines[0];
+        let bestDist = Infinity;
+        for (const entryLine of code.lines) {
+          const projected = project({ x: code.x, y: entryLine.y, width: code.width, height: entryLine.height }, take, view);
+          const center = projected.y + projected.height / 2;
+          const dist = Math.abs(canvasY - center);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = entryLine;
+          }
+        }
+        return best;
+      };
+
+      let anchorLine: number | undefined;
+      let activeLine: number | undefined;
+
+      function showBand(from: number, to: number) {
+        if (!code) return;
+        const start = Math.min(from, to);
+        const end = Math.max(from, to);
+        const box = codeLinesBox(code, start, end);
+        if (!box) return;
+
+        const projected = project(box, take, view);
+        band.hidden = false;
+        band.style.left = '0%';
+        band.style.width = '100%';
+        band.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
+        band.style.height = `${projected.height / gridRegion.height * 100}%`;
+        badge.textContent = formatTargetLabel(lineTarget(start, end), code);
+      }
+
+      grid.onpointermove = event => {
+        const hit = lineAt(event.clientY);
+        if (!hit) return;
+
+        activeLine = hit.line;
+        showBand(anchorLine ?? hit.line, hit.line);
+      };
+      grid.onpointerleave = () => {
+        if (anchorLine === undefined) band.hidden = true;
+      };
+      grid.onpointerdown = event => {
+        if (!event.isPrimary || event.button !== 0) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        const hit = lineAt(event.clientY);
+        if (!hit) return;
+
+        anchorLine = hit.line;
+        activeLine = hit.line;
+        grid.setPointerCapture(event.pointerId);
+        showBand(anchorLine, activeLine);
+      };
+      grid.onpointerup = event => {
+        if (anchorLine === undefined) return;
+
+        const end = lineAt(event.clientY)?.line ?? activeLine ?? anchorLine;
+        const target = lineTarget(anchorLine, end);
+        anchorLine = undefined;
+        activeLine = undefined;
+        if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
+        commitTarget(target);
+      };
+      grid.onpointercancel = () => {
+        anchorLine = undefined;
+        activeLine = undefined;
+        band.hidden = true;
+      };
+
+      targets.append(grid);
+    }
+  }
+
   if (count) {
-    const action = replacing ? `Retarget ${trackNames[track]} · ${item.target}` : `Add ${trackNames[track]}`;
-    hint.textContent = `${action} · Click a region or Esc to cancel`;
+    const label = replacing ? formatTargetLabel(item.target, code) : '';
+    const action = replacing ? `Retarget ${trackNames[track]} · ${label}` : `Add ${trackNames[track]}`;
+    const verb = code ? 'Drag code lines, click a region,' : 'Click a region';
+    hint.textContent = `${action} · ${verb} or Esc to cancel`;
   }
 }
 
@@ -689,17 +818,52 @@ function inspect() {
   element('selection').dataset.track = active?.track ?? '';
   if (!active) return;
 
-  const item = selectedItem(entry().clip, active);
+  const { clip, take } = entry();
+  const item = selectedItem(clip, active);
   input('caption').hidden = !('text' in item);
   if ('text' in item) input('caption').value = item.text;
 
   element('detail').hidden = 'text' in item;
+  const codePicker = element('code-picker');
   if ('target' in item) {
     element('detail-label').textContent = 'Region';
-    element('detail-value').textContent = item.target;
-  } else if ('rate' in item) {
-    element('detail-label').textContent = 'Time saved';
-    element('detail-value').textContent = time((item.endMs - item.startMs) * 0.75);
+    element('detail-value').textContent = formatTargetLabel(item.target, take.code);
+    const hasCode = !!take.code;
+    codePicker.hidden = !hasCode;
+    if (take.code) {
+      const code = take.code;
+      const range = parseLineTarget(item.target);
+      const startInput = input('code-start');
+      const endInput = input('code-end');
+      const minLine = code.lines[0]?.line ?? 1;
+      const maxLine = code.lines.at(-1)?.line ?? minLine;
+      startInput.min = endInput.min = String(minLine);
+      startInput.max = endInput.max = String(maxLine);
+      startInput.value = range ? String(range.startLine) : '';
+      endInput.value = range ? String(range.endLine) : '';
+
+      const symbols = element('code-symbols');
+      symbols.replaceChildren();
+      for (const sym of code.symbols) {
+        const target = lineTarget(sym.startLine, sym.endLine);
+        const btn = button(symbols, sym.name, () => {
+          if (!selection) return;
+          const currentSelection = selection;
+          edit(draft => {
+            const targetItem = selectedItem(draft, currentSelection);
+            if ('target' in targetItem) targetItem.target = target;
+          });
+        });
+        btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine}`;
+        btn.setAttribute('aria-pressed', String(item.target === target));
+      }
+    }
+  } else {
+    codePicker.hidden = true;
+    if ('rate' in item) {
+      element('detail-label').textContent = 'Time saved';
+      element('detail-value').textContent = time((item.endMs - item.startMs) * 0.75);
+    }
   }
 
   input('startMs').value = seconds(item.startMs);
@@ -1042,6 +1206,24 @@ input('caption').onchange = () => edit(clip => {
   const item = selectedItem(clip, selection);
   if ('text' in item) item.text = input('caption').value;
 });
+
+function commitCodeLines() {
+  if (!selection) return;
+
+  const start = Math.round(input('code-start').valueAsNumber);
+  const end = Math.round(input('code-end').valueAsNumber);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < 1) return;
+
+  const currentSelection = selection;
+  const target = lineTarget(start, end);
+  edit(clip => {
+    const item = selectedItem(clip, currentSelection);
+    if ('target' in item) item.target = target;
+  });
+}
+
+input('code-start').onchange = commitCodeLines;
+input('code-end').onchange = commitCodeLines;
 
 element('delete').onclick = removeSelection;
 

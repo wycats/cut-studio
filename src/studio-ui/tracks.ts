@@ -1,6 +1,6 @@
 import { expect } from '@workspace/utils/expect';
 import type { Clip, Interval, Take, TakeEvent } from '../schema.ts';
-import { boxAt, latencyWindows } from '../timeline.ts';
+import { targetBoxAt, latencyWindows } from '../timeline.ts';
 
 export const trackNames = {
   captions: 'Caption',
@@ -228,7 +228,7 @@ export function drawTracks(
           }
         }
 
-        const missing = start && 'target' in item && !boxAt(take.bounds, item.target, ms);
+        const missing = start && 'target' in item && !targetBoxAt(take, item.target, ms);
         let message = '';
         if (missing) {
           message = 'Region not tracked here';

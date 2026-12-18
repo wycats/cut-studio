@@ -82,10 +82,18 @@ async function loadTake(root: string, pin: string) {
       }
     });
 
+  let code: unknown;
+  try {
+    code = JSON.parse(await read('code.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+
   const take = TakeSchema.parse({
     provenance: JSON.parse(await read('provenance.json')),
     events: await rows('events.jsonl'),
     bounds: await rows('bounds.jsonl'),
+    ...(code !== undefined ? { code } : {}),
   });
 
   return { take, path: await file(root, ...parts, take.provenance.media) };
