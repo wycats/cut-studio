@@ -102,7 +102,9 @@
         <div id="inspector" hidden>
           <input id="caption" aria-label="Caption text" maxlength="86">
           <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
+          <div id="target-chips" role="group" aria-label="Targets" hidden></div>
           <div id="code-picker" hidden>
+            <div id="code-panes" role="group" aria-label="Code panes" hidden></div>
             <div id="code-symbols" role="group" aria-label="Code symbols"></div>
             <div class="code-lines">
               <label>Lines <input id="code-start" aria-label="Start line" type="number" min="1" step="1"></label>
@@ -141,6 +143,7 @@
           <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
         </div>
         <label class="row"><svg><use href="#press"/></svg>Press rings<input type="checkbox" role="switch" id="rings"></label>
+        <label id="still-duration-row" class="row" hidden>Still duration <span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
       </section>
       <section aria-label="Opening card">
         <h2>Opening card</h2>

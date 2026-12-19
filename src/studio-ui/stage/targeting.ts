@@ -1,9 +1,10 @@
 import {
+  addTarget,
   boxAt,
   canvas,
+  clipSourceDurationMs,
   describeTarget,
   intervalAtPlayhead,
-  mediaDurationMs,
   project,
   type Interval,
   type Rect,
@@ -11,7 +12,7 @@ import {
 import { element, place } from '../dom.ts';
 import { trackNames } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
-import { activeTool } from '../state/mode.ts';
+import { activeTool, isAppendingTarget } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 import { createCodeRangeController } from './code-range.ts';
 
@@ -43,7 +44,7 @@ export function mountTargeting(store: StudioStore) {
 
     const { take, clip } = derived.activeClip;
     const { bounds, code } = take;
-    const duration = mediaDurationMs(take.media);
+    const duration = clipSourceDurationMs(clip, take);
     const current = bounds.findLast(row => row.tMs <= derived.frame.sourceMs);
     hint.textContent = 'No tracked regions here · Scrub to a region or Esc to cancel';
     if (derived.frame.chapter || (!current && !code) || derived.frame.sourceMs >= duration) {
@@ -61,12 +62,14 @@ export function mountTargeting(store: StudioStore) {
     const span = existing ?? defaultInterval(items, derived.frame.sourceMs, duration);
 
     const activeTrack = tool;
-    function commitTarget(target: string) {
+    const appendByDefault = isAppendingTarget(store.session.mode);
+    function commitTarget(target: string, append: boolean) {
       const next = { track: activeTrack, index } as const;
+      const nextTarget = (append || appendByDefault) && existing ? addTarget(existing.target, target) : target;
       store.setTool(null);
       store.editClip(
         draft => {
-          draft[activeTrack].splice(index, replacing ? 1 : 0, { ...span, target });
+          draft[activeTrack].splice(index, replacing ? 1 : 0, { ...span, target: nextTarget });
         },
         { selection: next, edge: 'startMs' },
       );
@@ -85,7 +88,7 @@ export function mountTargeting(store: StudioStore) {
       if (!box || !boxAt(bounds, target, span.startMs)) continue;
 
       const node = buttons[count++] ?? document.createElement('button');
-      node.onclick = () => commitTarget(target);
+      node.onclick = event => commitTarget(target, event.shiftKey);
       if (!node.parentElement) targets.append(node);
 
       node.title = target;
@@ -105,9 +108,12 @@ export function mountTargeting(store: StudioStore) {
 
     if (count) {
       const label = existing ? describeTarget(existing.target, code) : '';
-      const action = existing ? `Retarget ${trackNames[tool]} · ${label}` : `Add ${trackNames[tool]}`;
+      const action = existing
+        ? (appendByDefault ? `Add target to ${trackNames[tool]} · ${label}` : `Retarget ${trackNames[tool]} · ${label}`)
+        : `Add ${trackNames[tool]}`;
       const verb = code ? 'Drag code lines, click a region,' : 'Click a region';
-      hint.textContent = `${action} · ${verb} or Esc to cancel`;
+      const multi = existing && !appendByDefault ? ' (Shift to add)' : '';
+      hint.textContent = `${action} · ${verb}${multi} or Esc to cancel`;
     }
   }
 

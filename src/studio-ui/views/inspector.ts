@@ -1,14 +1,19 @@
 import {
+  addTarget,
   chapterOutline,
+  clipSourceDurationMs,
+  codePanes,
+  codeSurfaceFor,
   describeTarget,
   editableTrimLimits,
   formatLineTarget,
-  mediaDurationMs,
   palettes,
   parseLineTarget,
+  removeTarget,
   renderOverlay,
   settledOpeningTime,
   takeMarkers,
+  targetList,
   textLimits,
   type Clip,
   type Take,
@@ -32,7 +37,9 @@ export function mountInspector(store: StudioStore) {
   const detailEl = element('detail');
   const detailLabelEl = element('detail-label');
   const detailValueEl = element('detail-value');
+  const targetChipsEl = element('target-chips');
   const codePickerEl = element('code-picker');
+  const codePanesEl = element('code-panes');
   const codeSymbolsEl = element('code-symbols');
   const codeStartInput = input('code-start');
   const codeEndInput = input('code-end');
@@ -48,6 +55,8 @@ export function mountInspector(store: StudioStore) {
   const boundaryInput = input('boundary');
   const pillSwitch = input('pill');
   const ringsSwitch = input('rings');
+  const stillDurationRow = element('still-duration-row');
+  const stillDurationInput = input('still-duration');
 
   const showOpeningBtn = element<HTMLButtonElement>('show');
   const chapterInput = input('chapter');
@@ -61,6 +70,8 @@ export function mountInspector(store: StudioStore) {
 
   let lastAnchorTake: Take | undefined;
   let lastCodeTake: Take | undefined;
+  let activePaneId: string | undefined;
+  let renderedSymbolsPane: string | undefined = '__unset__';
   let lastSelectionKey = '';
   let lastThumbnailSvg = '';
 
@@ -108,7 +119,7 @@ export function mountInspector(store: StudioStore) {
     const end = Math.round(codeEndInput.valueAsNumber);
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 1 || end < 1) return;
 
-    const target = formatLineTarget(start, end);
+    const target = formatLineTarget(start, end, undefined, undefined, activePaneId);
     store.editClip(clip => {
       const item = selectedItem(clip, sel);
       if ('target' in item) item.target = target;
@@ -151,6 +162,17 @@ export function mountInspector(store: StudioStore) {
   ringsSwitch.onchange = () => store.editClip(clip => {
     clip.pressRings = ringsSwitch.checked;
   });
+
+  stillDurationInput.onchange = () => {
+    const durationMs = Math.round(stillDurationInput.valueAsNumber * 1000);
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+
+    const ok = store.setStillDuration(durationMs);
+    if (!ok) {
+      const { clip, take } = store.derived.activeClip;
+      stillDurationInput.value = seconds(clipSourceDurationMs(clip, take));
+    }
+  };
 
   pillSwitch.onchange = () => store.editClip(clip => {
     clip.boundary = pillSwitch.checked ? boundaryInput.value.trim() || 'Draft' : null;
@@ -227,25 +249,111 @@ export function mountInspector(store: StudioStore) {
     }
   }
 
-  function rebuildSymbols(take: Take) {
+  function rebuildCodePanes(take: Take) {
     lastCodeTake = take;
-    codeSymbolsEl.replaceChildren();
-    if (!take.code) return;
+    codePanesEl.replaceChildren();
+    renderedSymbolsPane = '__unset__';
+    if (!take.code) {
+      activePaneId = undefined;
+      codePanesEl.hidden = true;
+      return;
+    }
 
-    for (const sym of take.code.symbols) {
-      const target = formatLineTarget(sym.startLine, sym.endLine);
-      const btn = button(codeSymbolsEl, sym.name, () => {
+    const panes = codePanes(take.code);
+    activePaneId = panes[0]?.id;
+    codePanesEl.hidden = panes.length <= 1;
+
+    if (panes.length > 1) {
+      for (const { id, surface } of panes) {
+        const label = id ? `${id} · ${surface.file}` : surface.file;
+        const btn = button(codePanesEl, label, () => {
+          activePaneId = id;
+          rebuildSymbols(take, activePaneId);
+          for (const candidate of Array.from(codePanesEl.querySelectorAll<HTMLButtonElement>('button'))) {
+            candidate.setAttribute('aria-pressed', String(candidate.dataset.pane === (activePaneId ?? '')));
+          }
+        });
+        btn.dataset.pane = id ?? '';
+        btn.setAttribute('aria-pressed', String(id === activePaneId));
+      }
+    }
+
+    rebuildSymbols(take, activePaneId);
+  }
+
+  function rebuildSymbols(take: Take, paneId: string | undefined) {
+    renderedSymbolsPane = paneId;
+    codeSymbolsEl.replaceChildren();
+    const surface = codeSurfaceFor(take.code, paneId);
+    if (!surface) return;
+
+    for (const sym of surface.symbols) {
+      const target = formatLineTarget(sym.startLine, sym.endLine, undefined, undefined, paneId);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = sym.name;
+      btn.onclick = event => {
         const sel = store.session.selection;
         if (!sel) return;
 
         store.editClip(draft => {
           const targetItem = selectedItem(draft, sel);
-          if ('target' in targetItem) targetItem.target = target;
+          if ('target' in targetItem) {
+            targetItem.target = event.shiftKey ? addTarget(targetItem.target, target) : target;
+          }
         });
-      });
+      };
       btn.dataset.target = target;
-      btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine}`;
+      btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine} (Shift-click to add)`;
+      codeSymbolsEl.append(btn);
     }
+  }
+
+  function renderTargetChips(
+    track: 'spotlights' | 'punches',
+    index: number,
+    take: Take,
+    targets: readonly string[],
+  ) {
+    targetChipsEl.replaceChildren();
+    targetChipsEl.hidden = false;
+
+    for (const [targetIndex, single] of targets.entries()) {
+      const chip = document.createElement('span');
+      chip.className = 'target-chip';
+      const label = document.createElement('span');
+      label.textContent = describeTarget(single, take.code);
+      chip.append(label);
+
+      if (targets.length > 1) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.textContent = '×';
+        removeBtn.setAttribute('aria-label', `Remove ${label.textContent}`);
+        removeBtn.onclick = () => {
+          store.editClip(
+            draft => {
+              const targetItem = draft[track][index];
+              if (!targetItem) return;
+              const next = removeTarget(targetItem.target, targetIndex);
+              if (next) targetItem.target = next;
+            },
+            { selection: { track, index } },
+          );
+        };
+        chip.append(removeBtn);
+      }
+
+      targetChipsEl.append(chip);
+    }
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'add-target';
+    addBtn.textContent = '+ Target';
+    addBtn.title = 'Click a region or drag code to add another simultaneous target';
+    addBtn.onclick = () => store.setTool(track, true);
+    targetChipsEl.append(addBtn);
   }
 
   return {
@@ -261,7 +369,7 @@ export function mountInspector(store: StudioStore) {
       punchBtn.setAttribute('aria-pressed', String(tool === 'punches'));
 
       const { clip, take } = derived.activeClip;
-      const duration = mediaDurationMs(take.media);
+      const duration = clipSourceDurationMs(clip, take);
       addCaptionBtn.disabled = derived.frame.sourceMs >= duration;
 
       // Canvas controls
@@ -273,6 +381,10 @@ export function mountInspector(store: StudioStore) {
       pillSwitch.checked = Boolean(presentation.boundary);
       pillSwitch.disabled = !presentation.editable.boundary;
       ringsSwitch.checked = clip.pressRings;
+      stillDurationRow.hidden = take.media.kind !== 'still';
+      if (take.media.kind === 'still' && document.activeElement !== stillDurationInput) {
+        stillDurationInput.value = seconds(duration);
+      }
       for (const tile of tints) {
         tile.disabled = !presentation.editable.tint;
         tile.setAttribute('aria-pressed', String(tile.value === presentation.tint));
@@ -304,7 +416,7 @@ export function mountInspector(store: StudioStore) {
       );
 
       if (lastAnchorTake !== take) rebuildAnchors(take);
-      if (lastCodeTake !== take) rebuildSymbols(take);
+      if (lastCodeTake !== take) rebuildCodePanes(take);
 
       // Selection inspector
       const active = derived.activeSelection;
@@ -332,27 +444,43 @@ export function mountInspector(store: StudioStore) {
       }
 
       detailEl.hidden = 'text' in item;
-      if ('target' in item) {
-        detailLabelEl.textContent = 'Region';
+      if ('target' in item && (active.track === 'spotlights' || active.track === 'punches')) {
+        const targets = targetList(item.target);
+        detailLabelEl.textContent = targets.length > 1 ? 'Targets' : 'Region';
         detailValueEl.textContent = describeTarget(item.target, take.code);
+        renderTargetChips(active.track, active.index, take, targets);
+
         codePickerEl.hidden = !take.code;
         if (take.code) {
-          const range = parseLineTarget(item.target);
-          const minLine = take.code.lines[0]?.line ?? 1;
-          const maxLine = take.code.lines.at(-1)?.line ?? minLine;
+          const firstRange = targets.map(parseLineTarget).find(Boolean);
+          if (firstRange && firstRange.pane !== activePaneId && codeSurfaceFor(take.code, firstRange.pane)) {
+            activePaneId = firstRange.pane;
+          }
+          if (renderedSymbolsPane !== activePaneId) {
+            rebuildSymbols(take, activePaneId);
+          }
+          for (const candidate of Array.from(codePanesEl.querySelectorAll<HTMLButtonElement>('button'))) {
+            candidate.setAttribute('aria-pressed', String(candidate.dataset.pane === (activePaneId ?? '')));
+          }
+
+          const surface = codeSurfaceFor(take.code, activePaneId);
+          const minLine = surface?.lines[0]?.line ?? 1;
+          const maxLine = surface?.lines.at(-1)?.line ?? minLine;
           codeStartInput.min = codeEndInput.min = String(minLine);
           codeStartInput.max = codeEndInput.max = String(maxLine);
+          const activePaneRange = targets.map(parseLineTarget).find(r => r && r.pane === activePaneId);
           if (document.activeElement !== codeStartInput) {
-            codeStartInput.value = range ? String(range.startLine) : '';
+            codeStartInput.value = activePaneRange ? String(activePaneRange.startLine) : '';
           }
           if (document.activeElement !== codeEndInput) {
-            codeEndInput.value = range ? String(range.endLine) : '';
+            codeEndInput.value = activePaneRange ? String(activePaneRange.endLine) : '';
           }
           for (const btn of Array.from(codeSymbolsEl.querySelectorAll<HTMLButtonElement>('button'))) {
-            btn.setAttribute('aria-pressed', String(item.target === btn.dataset.target));
+            btn.setAttribute('aria-pressed', String(targets.includes(btn.dataset.target ?? '')));
           }
         }
       } else {
+        targetChipsEl.hidden = true;
         codePickerEl.hidden = true;
         if ('rate' in item) {
           detailLabelEl.textContent = 'Time saved';

@@ -45,10 +45,10 @@ cut-studio vscode stage <open|status|close> ...   # zero-config fallback
 
 | Entry point | Environment | Purpose |
 | --- | --- | --- |
-| `cut-studio` | Pure (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec (`region`, `lines:<start>[:<col>]-<end>[:<col>]`), SVG overlay renderer, WebVTT formatter, read-only v1 take bridge. Zero Node/Playwright/FFmpeg deps. |
+| `cut-studio` | Pure (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec (`region`, `[<pane>:]lines:<start>[:<col>]-<end>[:<col>]`, single or simultaneous multi-target arrays), multi-pane `CodeMap`, still clip duration overrides, SVG overlay renderer, WebVTT formatter, read-only v1 take bridge. Zero Node/Playwright/FFmpeg deps. |
 | `cut-studio/node` | Node.js | Project config & scene runner (`defineConfig`, `loadProjectConfig`, `runScene`), filesystem `openProject` store (ETag/409 optimistic concurrency, lazy media loading), local Studio HTTP server (`startStudio`), deterministic FFmpeg + Playwright exporter (`exportCut`, `openExportHost`). |
-| `cut-studio/capture` | Node.js + Playwright | Declarative web scenes (`defineWebScene`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), static Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writer (`recordTake`). |
-| `cut-studio/vscode` | macOS + VS Code + Playwright | Declarative VS Code stage & scenes (`defineVscodeStage`, `defineVscodeScene`, `workbenchSmokeScene`), built-in VS Code Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
+| `cut-studio/capture` | Node.js + Playwright | Declarative web video & snapshot scenes (`defineWebScene`, `defineWebSnapshot`), `[data-cut-region]` bounds sampling (`dataRegionBounds`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), single- and multi-pane Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writers (`recordTake`, `recordSnapshot`). |
+| `cut-studio/vscode` | macOS + VS Code + Playwright | Declarative VS Code stage, video & snapshot scenes (`defineVscodeStage`, `defineVscodeScene`, `defineVscodeSnapshot`, `workbenchSmokeScene`), built-in VS Code Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
 
 ## Project configuration
 
@@ -85,7 +85,7 @@ export default defineConfig({
 });
 ```
 
-See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API.
+See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API, and [RFC 0002](docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots (`defineWebSnapshot`, `defineVscodeSnapshot`), `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches.
 
 ### Multi-profile VS Code extension (`cut-studio.config.ts`)
 
@@ -130,14 +130,14 @@ Each immutable take lives at `<root>/takes/<scene>/<id>/` and is addressed by it
 - `take.json` — `schemaVersion: 2`, discriminated `media` (`video` with exact `frameCount` at 30 fps, or `still` with `durationMs`; `scale` `1` or `2`), generic `provenance`, and optional `policy` (e.g., locked `disclosure` badge and palette `tint`).
 - `events.jsonl` — ordered semantic events (`marker`, `wait-start` / `wait-end`, `protect-start` / `protect-end`, `press`). Only uninterrupted `wait` windows outside `protect` windows are eligible for 4× compression.
 - `bounds.jsonl` — strictly increasing `{ tMs, boxes }` snapshots mapping target names to normalized `[0, 1]` rectangles.
-- `code.json` (optional) — static code geometry (`mode: 'static'`, `file`, `x`, `width`, `textX`, optional `charWidth`, `lines: [{ line, y, height, text? }]`, `symbols`) enabling line and character-column spotlights (`lines:10:3-12:14`). Source text is optional; geometry-only code maps are supported.
+- `code.json` (optional) — static code geometry in either single-pane (`mode: 'static'`, `lines:10:3-12:14`) or multi-pane (`mode: 'multi'`, `panes: { left, right }`, `left:lines:10-14`) form. Source text is optional; geometry-only code maps are supported.
 
 Existing v1 takes using `provenance.json` remain readable transparently through the read-only compatibility bridge.
 
 ## Studio editor highlights
 
 - **Stage-first editing:** Click captions, opening-card titles/subtitles, or unlocked boundary pills directly on the stage; hover below an active title to add a subtitle; click the empty bottom gutter to add a caption at the playhead.
-- **Tracked targeting & code spotlighting:** Arm **Spotlight** or **Punch in** to pick tracked DOM regions or drag across code lines/characters (`code.json`), or pick a symbol directly from the inspector. When **Spotlight** is not armed, existing code-range highlights show edge handles for adjustment without stray-click retargeting.
+- **Tracked targeting, multi-pane code & multi-target intervals:** Arm **Spotlight** or **Punch in** to pick tracked DOM/`[data-cut-region]` regions or drag across single- or multi-pane code (`code.json`), or pick symbols directly from the inspector. Shift-click regions/symbols, Shift-drag code panes, or click **+ Target** to highlight multiple regions or code ranges simultaneously (spotlights cut out every rect; punches frame their union box). For still clips, adjust **Duration (s)** in the inspector without re-capturing.
 - **Optimistic concurrency:** External edits to `<root>/cuts/<name>.json` reload cleanly when the tab has no unsaved changes (saving pre-reload state in undo history), and surface explicit **Reload theirs** / **Overwrite with mine** actions on 409 conflict.
 - **Keyboard shortcuts:** `Space` play/pause, `←`/`→` step one 30 fps output frame, `Esc` deselect/cancel, `Delete`/`Backspace` remove selected detail bar or focused filmstrip clip, `⌘/Ctrl+Z` undo, `⌘/Ctrl+Shift+Z` redo.
 

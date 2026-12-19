@@ -4,7 +4,6 @@ import type { Clip, CutManifest, Interval } from './cut.ts';
 import {
   TICKS_PER_FRAME,
   TICKS_PER_MS,
-  mediaExactDurationMs,
   type Take,
   type Takes,
 } from './evidence.ts';
@@ -18,7 +17,14 @@ import {
   type PixelRect,
 } from './geometry.ts';
 import { resolveTarget } from './targets.ts';
-import { clipOutputTicks, containsInterval, latencyWindows, outputToSource, sourceToOutput } from './time.ts';
+import {
+  clipOutputTicks,
+  clipSourceExactDurationMs,
+  containsInterval,
+  latencyWindows,
+  outputToSource,
+  sourceToOutput,
+} from './time.ts';
 
 export interface ChapterItem {
   readonly clipIndex: number;
@@ -240,7 +246,11 @@ export function validateCut(cut: CutManifest, takes: Takes): void {
   const scales = new Set<number>();
   for (const clip of cut.clips) {
     const take = takeFor(takes, clip.take);
-    const maxMs = Math.ceil(mediaExactDurationMs(take.media));
+    if (clip.durationMs !== undefined && take.media.kind !== 'still') {
+      throw new Error('Clip durationMs override is only allowed for still takes');
+    }
+
+    const maxMs = Math.ceil(clipSourceExactDurationMs(clip, take));
     scales.add(take.media.scale);
 
     const presentation = resolvePresentation(clip, take);
@@ -265,7 +275,8 @@ export function validateCut(cut: CutManifest, takes: Takes): void {
 
     for (const span of [...clip.punches, ...clip.spotlights]) {
       if (!resolveTarget(take, span.target, span.startMs)) {
-        throw new Error(`Missing target at start: ${span.target}`);
+        const label = Array.isArray(span.target) ? span.target.join(', ') : span.target;
+        throw new Error(`Missing target at start: ${label}`);
       }
     }
   }

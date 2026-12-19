@@ -1,9 +1,9 @@
 import { expect } from '../../../expect.ts';
 import {
   availableLatency,
+  clipSourceDurationMs,
   describeTarget,
   latencyWindows,
-  mediaDurationMs,
   type Interval,
 } from '../../../core/index.ts';
 import { button, element, time } from '../../dom.ts';
@@ -27,7 +27,7 @@ export function mountLanes(store: StudioStore) {
   function update(derived: DerivedState) {
     const { clip, take } = derived.activeClip;
     const opening = clip.chapter?.durationMs ?? 0;
-    const duration = mediaDurationMs(take.media);
+    const duration = clipSourceDurationMs(clip, take);
     const total = opening + duration;
     const percent = (ms: number) => `${100 * ms / total}%`;
     const position = (ms: number) => percent(opening + ms);

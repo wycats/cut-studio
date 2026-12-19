@@ -1,8 +1,9 @@
 import { expect } from '../../expect.ts';
 import {
   CutManifestSchema,
+  clipSourceDurationMs,
   intervalAtPlayhead,
-  mediaDurationMs,
+  resizeStillClip,
   settledOpeningTime,
   sourceToOutput,
   validateCut,
@@ -274,11 +275,13 @@ export class StudioStore {
     this.notify();
   }
 
-  setTool(tool: TargetTool | null): void {
+  setTool(tool: TargetTool | null, append = false): void {
     if (this.session.textDraft) this.finishText(true);
-    if (activeTool(this.session.mode) === tool) return;
+    const sameTool = activeTool(this.session.mode) === tool;
+    const sameAppend = this.session.mode.kind === 'targeting' ? Boolean(this.session.mode.append) === append : !append;
+    if (sameTool && sameAppend) return;
 
-    this.session.mode = tool ? { kind: 'targeting', tool } : idleMode;
+    this.session.mode = tool ? { kind: 'targeting', tool, ...(append ? { append: true } : {}) } : idleMode;
     if (tool && this.currentDerived.frame.chapter) {
       this.go(0);
       return;
@@ -351,6 +354,19 @@ export class StudioStore {
 
     this.notify();
     return true;
+  }
+
+  setStillDuration(durationMs: number): boolean {
+    const active = this.currentDerived.activeClip;
+    if (active.take.media.kind !== 'still') return false;
+
+    const clampedPreview = Math.min(this.currentDerived.frame.sourceMs, Math.max(0, durationMs - 1));
+    return this.editClip(
+      clip => {
+        resizeStillClip(clip, durationMs);
+      },
+      { previewMs: clampedPreview },
+    );
   }
 
   trim(selection: Selection, edge: Edge, ms: number): boolean {
@@ -445,7 +461,7 @@ export class StudioStore {
     const active = this.currentDerived.activeClip;
     const items = active.clip.captions;
     const sourceMs = this.currentDerived.frame.sourceMs;
-    const duration = mediaDurationMs(active.take.media);
+    const duration = clipSourceDurationMs(active.clip, active.take);
     const activeCaption = intervalAtPlayhead(items, sourceMs);
     if (activeCaption) {
       return { next: { track: 'captions', index: activeCaption.index }, span: null };

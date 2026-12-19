@@ -62,6 +62,63 @@ export function availableLatency(windows: readonly Interval[], active: readonly 
   return gaps;
 }
 
+export function clipSourceDurationTicks(
+  clip: Pick<Clip, 'durationMs'>,
+  take: Pick<Take, 'media'>,
+): number {
+  if (take.media.kind === 'still' && clip.durationMs !== undefined) {
+    return clip.durationMs * TICKS_PER_MS;
+  }
+
+  return mediaDurationTicks(take.media);
+}
+
+export function clipSourceExactDurationMs(
+  clip: Pick<Clip, 'durationMs'>,
+  take: Pick<Take, 'media'>,
+): number {
+  return clipSourceDurationTicks(clip, take) / TICKS_PER_MS;
+}
+
+export function clipSourceDurationMs(
+  clip: Pick<Clip, 'durationMs'>,
+  take: Pick<Take, 'media'>,
+): number {
+  if (take.media.kind === 'still' && clip.durationMs !== undefined) {
+    return clip.durationMs;
+  }
+
+  return mediaDurationMs(take.media);
+}
+
+export function stillDurationFloorMs(clip: Clip): number {
+  const spans = [...clip.captions, ...clip.spotlights, ...clip.punches, ...clip.compression];
+  let floor = 100;
+  for (const span of spans) {
+    if (span.startMs + 1 > floor) floor = span.startMs + 1;
+  }
+
+  return floor;
+}
+
+export function resizeStillClip(clip: Clip, durationMs: number): void {
+  const floor = stillDurationFloorMs(clip);
+  if (durationMs < floor) {
+    throw new Error(
+      `Move or delete intervals starting at or after ${(durationMs / 1000).toFixed(1)}s to shorten further`,
+    );
+  }
+
+  clip.durationMs = durationMs;
+  for (const track of ['captions', 'spotlights', 'punches', 'compression'] as const) {
+    for (const span of clip[track]) {
+      if (span.endMs > durationMs) {
+        span.endMs = durationMs;
+      }
+    }
+  }
+}
+
 export function editableTrimLimits(
   clip: Clip,
   take: Take,
@@ -73,7 +130,7 @@ export function editableTrimLimits(
   expect(item, 'Missing selected interval');
 
   let min = items[index - 1]?.endMs ?? 0;
-  let max = items[index + 1]?.startMs ?? mediaDurationMs(take.media);
+  let max = items[index + 1]?.startMs ?? clipSourceDurationMs(clip, take);
 
   if (track === 'compression') {
     const eligible = latencyWindows(take.events).find(window =>
@@ -113,7 +170,7 @@ export function takeMarkers(take: Take): TakeMarker[] {
 
 export function clipOutputTicks(clip: Clip, take: Take): number {
   const chapterTicks = (clip.chapter?.durationMs ?? 0) * TICKS_PER_MS;
-  const sourceTicks = mediaDurationTicks(take.media);
+  const sourceTicks = clipSourceDurationTicks(clip, take);
   let savedTicks = 0;
   for (const { startMs, endMs, rate } of clip.compression) {
     const spanTicks = (endMs - startMs) * TICKS_PER_MS;

@@ -1,5 +1,5 @@
 import { expect } from '../expect.ts';
-import type { BoundFrame, CodeMap, Rect, Take } from './evidence.ts';
+import type { BoundFrame, CodeMap, CodeSurface, Rect, SingleCodeMap, Take, TargetValue } from './evidence.ts';
 import { project, type ProjectionView } from './geometry.ts';
 
 export interface CodePosition {
@@ -14,15 +14,22 @@ export type Target =
     }
   | {
       readonly kind: 'code';
+      readonly pane?: string;
       readonly start: CodePosition;
       readonly end: CodePosition;
     };
 
 export interface LineRangeTarget {
+  pane?: string;
   startLine: number;
   startCol?: number;
   endLine: number;
   endCol?: number;
+}
+
+export interface CodePaneEntry {
+  readonly id: string | undefined;
+  readonly surface: CodeSurface;
 }
 
 export interface ResolvedTarget {
@@ -36,22 +43,81 @@ export interface CodeCursor {
   readonly inText: boolean;
 }
 
+export interface CodePaneHit {
+  readonly pane: string | undefined;
+  readonly surface: CodeSurface;
+  readonly cursor: CodeCursor;
+}
+
 const regionPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const lineTargetPattern =
-  /^lines:([1-9]\d{0,5})(?::([1-9]\d{0,4}))?(?:-([1-9]\d{0,5})(?::([1-9]\d{0,4}))?)?$/;
+  /^(?:([a-zA-Z0-9][a-zA-Z0-9_-]{0,79}):)?lines:([1-9]\d{0,5})(?::([1-9]\d{0,4}))?(?:-([1-9]\d{0,5})(?::([1-9]\d{0,4}))?)?$/;
+
+export function targetList(value: TargetValue): readonly string[] {
+  return typeof value === 'string' ? [value] : value;
+}
+
+export function compactTargets(targets: readonly string[]): TargetValue {
+  const unique: string[] = [];
+  for (const item of targets) {
+    if (!unique.includes(item)) unique.push(item);
+  }
+
+  expect(unique[0], 'Expected at least one target');
+  return unique.length === 1 ? unique[0] : unique;
+}
+
+export function addTarget(current: TargetValue, next: string): TargetValue {
+  return compactTargets([...targetList(current), next]);
+}
+
+export function removeTarget(current: TargetValue, index: number): TargetValue | undefined {
+  const list = [...targetList(current)];
+  if (index < 0 || index >= list.length) return current;
+
+  list.splice(index, 1);
+  if (!list.length) return undefined;
+
+  return compactTargets(list);
+}
+
+export function codePanes(code: CodeMap): readonly CodePaneEntry[] {
+  if (code.mode === 'multi') {
+    return Object.entries(code.panes).map(([id, surface]) => ({ id, surface }));
+  }
+
+  return [{ id: undefined, surface: code }];
+}
+
+export function codeSurfaceFor(code: CodeMap | undefined, pane?: string): CodeSurface | undefined {
+  if (!code) return undefined;
+
+  if (code.mode === 'multi') {
+    if (pane !== undefined) {
+      return Object.hasOwn(code.panes, pane) ? code.panes[pane] : undefined;
+    }
+
+    const entries = Object.values(code.panes);
+    return entries.length === 1 ? entries[0] : undefined;
+  }
+
+  return pane === undefined ? code : undefined;
+}
 
 export function parseLineTarget(target: string): LineRangeTarget | undefined {
   const match = lineTargetPattern.exec(target);
   if (!match) return;
 
-  const startLine = Number(match[1]);
-  const startCol = match[2] ? Number(match[2]) : undefined;
-  const endLine = match[3] ? Number(match[3]) : startLine;
-  const endCol = match[4] ? Number(match[4]) : (match[3] ? undefined : startCol);
+  const pane = match[1] || undefined;
+  const startLine = Number(match[2]);
+  const startCol = match[3] ? Number(match[3]) : undefined;
+  const endLine = match[4] ? Number(match[4]) : startLine;
+  const endCol = match[5] ? Number(match[5]) : (match[4] ? undefined : startCol);
   if (endLine < startLine) return;
   if (endLine === startLine && startCol !== undefined && endCol !== undefined && endCol < startCol) return;
 
   return {
+    ...(pane !== undefined ? { pane } : {}),
     startLine,
     endLine,
     ...(startCol !== undefined ? { startCol } : {}),
@@ -64,6 +130,7 @@ export function parseTarget(raw: string): Target | undefined {
   if (range) {
     return {
       kind: 'code',
+      ...(range.pane !== undefined ? { pane: range.pane } : {}),
       start: {
         line: range.startLine,
         ...(range.startCol !== undefined ? { column: range.startCol } : {}),
@@ -87,19 +154,22 @@ export function formatLineTarget(
   endLine: number,
   startCol?: number,
   endCol?: number,
+  pane?: string,
 ): string {
+  const prefix = pane ? `${pane}:` : '';
+
   if (startCol !== undefined && endCol !== undefined) {
     const forward = startLine < endLine || (startLine === endLine && startCol <= endCol);
     const aLine = forward ? startLine : endLine;
     const aCol = forward ? startCol : endCol;
     const bLine = forward ? endLine : startLine;
     const bCol = forward ? endCol : startCol;
-    return `lines:${aLine}:${aCol}-${bLine}:${bCol}`;
+    return `${prefix}lines:${aLine}:${aCol}-${bLine}:${bCol}`;
   }
 
   const from = Math.min(startLine, endLine);
   const to = Math.max(startLine, endLine);
-  return from === to ? `lines:${from}` : `lines:${from}-${to}`;
+  return from === to ? `${prefix}lines:${from}` : `${prefix}lines:${from}-${to}`;
 }
 
 export function formatTarget(target: Target): string {
@@ -110,18 +180,20 @@ export function formatTarget(target: Target): string {
     target.end.line,
     target.start.column,
     target.end.column,
+    target.pane,
   );
 }
 
-export function describeTarget(target: string | Target, code?: CodeMap): string {
+function describeSingleTarget(target: string | Target, code?: CodeMap): string {
   const parsed = typeof target === 'string' ? parseTarget(target) : target;
   if (!parsed) return typeof target === 'string' ? target : '';
   if (parsed.kind === 'region') return parsed.id;
 
-  const { start, end } = parsed;
+  const { start, end, pane } = parsed;
+  const surface = codeSurfaceFor(code, pane);
   const hasCols = start.column !== undefined || end.column !== undefined;
   const symbol = !hasCols
-    ? code?.symbols.find(s => s.startLine === start.line && s.endLine === end.line)
+    ? surface?.symbols.find(s => s.startLine === start.line && s.endLine === end.line)
     : undefined;
 
   const startText = start.column !== undefined ? `L${start.line}:${start.column}` : `L${start.line}`;
@@ -132,7 +204,16 @@ export function describeTarget(target: string | Target, code?: CodeMap): string 
       ? `L${start.line}:${start.column}–${end.column}`
       : `${startText}–${endText}`;
 
-  return symbol ? `${symbol.name} (${lines})` : lines;
+  const body = symbol ? `${symbol.name} (${lines})` : lines;
+  return pane ? `${pane} · ${body}` : body;
+}
+
+export function describeTarget(target: TargetValue | Target, code?: CodeMap): string {
+  if (Array.isArray(target)) {
+    return target.map(item => describeSingleTarget(item, code)).join(' + ');
+  }
+
+  return describeSingleTarget(target as string | Target, code);
 }
 
 function preceding(rows: readonly { tMs: number }[], t: number) {
@@ -168,7 +249,7 @@ export function boxAt(frames: readonly BoundFrame[], target: string, t: number):
   return { x: mix('x'), y: mix('y'), width: mix('width'), height: mix('height') };
 }
 
-export function codeLinesBox(code: CodeMap, startLine: number, endLine: number): Rect | undefined {
+export function codeLinesBox(code: CodeSurface | SingleCodeMap, startLine: number, endLine: number): Rect | undefined {
   const matched = code.lines.filter(entry => entry.line >= startLine && entry.line <= endLine);
   if (!matched.length) return;
 
@@ -179,7 +260,7 @@ export function codeLinesBox(code: CodeMap, startLine: number, endLine: number):
   return { x: code.x, y: top, width: code.width, height: bottom - top };
 }
 
-export function codeRangeBoxes(code: CodeMap, range: LineRangeTarget): Rect[] | undefined {
+export function codeRangeBoxes(code: CodeSurface | SingleCodeMap, range: LineRangeTarget): Rect[] | undefined {
   const matched = code.lines.filter(entry => entry.line >= range.startLine && entry.line <= range.endLine);
   if (!matched.length) return;
 
@@ -229,14 +310,16 @@ export function unionRects(rects: readonly Rect[]): Rect | undefined {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-export function resolveTarget(take: Take, target: string | Target, t: number): ResolvedTarget | undefined {
+function resolveSingleTarget(take: Take, target: string | Target, t: number): ResolvedTarget | undefined {
   const parsed = typeof target === 'string' ? parseTarget(target) : target;
   if (!parsed) return;
 
   if (parsed.kind === 'code') {
-    if (!take.code) return;
+    const surface = codeSurfaceFor(take.code, parsed.pane);
+    if (!surface) return;
 
-    const regions = codeRangeBoxes(take.code, {
+    const regions = codeRangeBoxes(surface, {
+      ...(parsed.pane !== undefined ? { pane: parsed.pane } : {}),
       startLine: parsed.start.line,
       endLine: parsed.end.line,
       ...(parsed.start.column !== undefined ? { startCol: parsed.start.column } : {}),
@@ -250,17 +333,39 @@ export function resolveTarget(take: Take, target: string | Target, t: number): R
   return single ? { regions: [single], bounds: single } : undefined;
 }
 
-export function targetBoxesAt(take: Take, target: string, t: number): Rect[] | undefined {
+export function resolveTarget(
+  take: Take,
+  target: TargetValue | Target,
+  t: number,
+): ResolvedTarget | undefined {
+  if (!Array.isArray(target)) {
+    return resolveSingleTarget(take, target as string | Target, t);
+  }
+
+  if (!target.length) return undefined;
+
+  const regions: Rect[] = [];
+  for (const item of target) {
+    const resolved = resolveSingleTarget(take, item, t);
+    if (!resolved) return undefined;
+    regions.push(...resolved.regions);
+  }
+
+  const bounds = unionRects(regions);
+  return bounds ? { regions, bounds } : undefined;
+}
+
+export function targetBoxesAt(take: Take, target: TargetValue, t: number): Rect[] | undefined {
   const resolved = resolveTarget(take, target, t);
   return resolved ? [...resolved.regions] : undefined;
 }
 
-export function targetBoxAt(take: Take, target: string, t: number): Rect | undefined {
+export function targetBoxAt(take: Take, target: TargetValue, t: number): Rect | undefined {
   return resolveTarget(take, target, t)?.bounds;
 }
 
 export function hitTestCodeCursor(
-  code: CodeMap,
+  code: CodeSurface | SingleCodeMap,
   take: Take,
   view: ProjectionView,
   canvasX: number,
@@ -302,4 +407,34 @@ export function hitTestCodeCursor(
 
   const col = Math.max(1, Math.min(maxCol, Math.floor(offset) + 1));
   return { line: best.line, col, inText: true };
+}
+
+export function hitTestCodePanes(
+  code: CodeMap,
+  take: Take,
+  view: ProjectionView,
+  canvasX: number,
+  canvasY: number,
+): CodePaneHit | undefined {
+  for (const { id, surface } of codePanes(code)) {
+    const first = surface.lines[0];
+    const last = surface.lines.at(-1);
+    if (!first || !last) continue;
+
+    const fullBox = codeLinesBox(surface, first.line, last.line);
+    if (!fullBox) continue;
+
+    const projected = project(fullBox, take, view);
+    if (
+      canvasX >= projected.x &&
+      canvasX <= projected.x + projected.width &&
+      canvasY >= projected.y &&
+      canvasY <= projected.y + projected.height
+    ) {
+      const cursor = hitTestCodeCursor(surface, take, view, canvasX, canvasY);
+      if (cursor) return { pane: id, surface, cursor };
+    }
+  }
+
+  return undefined;
 }

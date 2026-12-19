@@ -1,7 +1,7 @@
 import { expect } from '../../expect.ts';
 import {
+  clipSourceDurationMs,
   compose,
-  mediaDurationMs,
   type Clip,
   type Composition,
   type CutManifest,
@@ -154,6 +154,6 @@ export function derive(
 }
 
 export function previewTimeFor(clip: ResolvedClip, clipCount: number, ms: number): number {
-  const last = mediaDurationMs(clip.take.media);
+  const last = clipSourceDurationMs(clip.clip, clip.take);
   return ms === last && clip.clipIndex < clipCount - 1 ? ms - 1 : ms;
 }

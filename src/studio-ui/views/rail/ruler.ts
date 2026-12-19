@@ -1,4 +1,4 @@
-import { mediaDurationMs, takeMarkers, type Take } from '../../../core/index.ts';
+import { clipSourceDurationMs, takeMarkers, type Take } from '../../../core/index.ts';
 import { button, element, input, time } from '../../dom.ts';
 import type { DerivedState } from '../../state/derive.ts';
 import type { StudioStore } from '../../state/store.ts';
@@ -11,11 +11,12 @@ export function mountRuler(store: StudioStore) {
 
   let renderedTake: Take | undefined;
   let renderedOpening = -1;
+  let renderedDuration = -1;
   let renderedWidth = -1;
 
   function totalDurationMs(derived: DerivedState): { opening: number; duration: number; total: number } {
     const opening = derived.activeClip.clip.chapter?.durationMs ?? 0;
-    const duration = mediaDurationMs(derived.activeClip.take.media);
+    const duration = clipSourceDurationMs(derived.activeClip.clip, derived.activeClip.take);
     return { opening, duration, total: opening + duration };
   }
 
@@ -73,6 +74,7 @@ export function mountRuler(store: StudioStore) {
 
     renderedTake = derived.activeClip.take;
     renderedOpening = opening;
+    renderedDuration = duration;
     renderedWidth = width;
 
     const percent = (ms: number) => `${100 * ms / total}%`;
@@ -125,6 +127,7 @@ export function mountRuler(store: StudioStore) {
     if (
       renderedTake !== derived.activeClip.take ||
       renderedOpening !== opening ||
+      renderedDuration !== duration ||
       renderedWidth !== width
     ) {
       rebuildScaleAndPins(derived);

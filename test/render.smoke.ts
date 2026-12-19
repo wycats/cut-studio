@@ -20,6 +20,7 @@ import {
 import {
   baseFixtureSchema,
   defineWebScene,
+  defineWebSnapshot,
   extractMonacoCodeMap,
   trustedClick,
 } from '../src/capture/index.ts';
@@ -947,13 +948,13 @@ test('supports code-range spotlighting via tool drag, symbol picker, inline drag
     const box = await grid.boundingBox();
     expect(box, 'Missing code grid');
 
-    // Hold Shift to drag whole lines across rows 10..12 in tool mode.
-    await page.keyboard.down('Shift');
+    // Hold Alt to drag whole lines across rows 10..12 in tool mode.
+    await page.keyboard.down('Alt');
     await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
     await page.mouse.up();
-    await page.keyboard.up('Shift');
+    await page.keyboard.up('Alt');
 
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
     const afterTool = await page.locator('#detail-value').textContent();
@@ -1164,7 +1165,7 @@ test('extractMonacoCodeMap reads Monaco geometry, NBSP text, symbols, and geomet
     assert.deepEqual(full.symbols, [{ name: 'greet', kind: 'function', startLine: 10, endLine: 12 }]);
 
     const geomOnly = await extractMonacoCodeMap(page, { includeText: false });
-    assert.ok(geomOnly);
+    assert.ok(geomOnly && geomOnly.mode === 'static');
     assert.deepEqual(geomOnly.lines.map(l => l.line), [10, 11, 12]);
     assert.equal(geomOnly.lines[0]?.text, undefined);
     assert.deepEqual(geomOnly.symbols, []);
@@ -1190,8 +1191,9 @@ test('generic web recording example records valid v2 evidence with code map and 
   assert.ok(take.events.some(event => event.kind === 'protect-start' && event.reason === 'approval'));
   assert.ok(take.bounds.some(frame => frame.boxes.controls));
   assert.ok(take.bounds.some(frame => frame.boxes.confirm));
-  assert.equal(take.code?.file, 'deploy.ts');
-  assert.deepEqual(take.code?.symbols, [{ name: 'deploy', kind: 'function', startLine: 1, endLine: 4 }]);
+  assert.ok(take.code && take.code.mode === 'static');
+  assert.equal(take.code.file, 'deploy.ts');
+  assert.deepEqual(take.code.symbols, [{ name: 'deploy', kind: 'function', startLine: 1, endLine: 4 }]);
 
   const clip = cut.clips[0];
   expect(clip, 'Missing recorded web clip');
@@ -1280,6 +1282,222 @@ test('defineWebScene runs setup before navigation, checks fixture DOM probes, ex
   const { take } = await loadTakeFromRoot(root, pin);
   assert.equal(take.provenance.producer?.name, 'web-scene-smoke');
   assert.equal(take.provenance.metadata?.rehearse, true);
-  assert.equal(take.code?.file, 'deploy.ts');
+  assert.ok(take.code && take.code.mode === 'static');
+  assert.equal(take.code.file, 'deploy.ts');
   assert.ok(take.events.some(event => event.kind === 'marker' && event.name === 'ready'));
+});
+
+test('defineWebSnapshot captures 2x Retina PNG with HTML and SVG [data-cut-region] bounds and exports edited still duration', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-web-snapshot-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const config = defineConfig({
+    root,
+    producer: { name: 'snapshot-smoke', version: '0.2.0' },
+    scenes: {
+      diagram: defineWebSnapshot({
+        durationMs: 4000,
+        async setup({ page }) {
+          await page.setContent(`
+            <style>
+              body { margin: 0; width: 1280px; height: 720px; background: #101418; color: #fff; font: 16px sans-serif; }
+              #card { position: absolute; left: 64px; top: 80px; width: 320px; height: 180px; background: #223; }
+              svg { position: absolute; left: 500px; top: 80px; width: 400px; height: 220px; }
+            </style>
+            <div id="card" data-cut-region="html-box">HTML Card</div>
+            <svg viewBox="0 0 400 220">
+              <rect data-cut-region="svg-node" x="20" y="20" width="240" height="120" rx="8" fill="#345" />
+            </svg>
+          `);
+        },
+      }),
+    },
+  });
+
+  const pin = await runScene(config, 'diagram');
+  assert.match(pin, /^diagram@/);
+
+  const { take } = await loadTakeFromRoot(root, pin);
+  assert.equal(take.media.kind, 'still');
+  assert.equal(take.media.file, 'capture.png');
+  assert.equal(take.media.width, 2560);
+  assert.equal(take.media.height, 1440);
+  assert.equal(take.media.scale, 2);
+  assert.equal(take.media.durationMs, 4000);
+  assert.ok(take.bounds[0]?.boxes['html-box']);
+  assert.ok(take.bounds[0]?.boxes['svg-node']);
+
+  // Override clip durationMs to 500ms (15 frames at 30fps) with a simultaneous multi-target spotlight and export MP4.
+  const store = await openProject(root, 'snap-cut', [pin]);
+  const { cut, takes } = store.project;
+  const clip = cut.clips[0];
+  expect(clip, 'Missing snapshot clip');
+  clip.durationMs = 500;
+  clip.spotlights = [{ startMs: 0, endMs: 500, target: ['html-box', 'svg-node'] }];
+
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'snap.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+    ]);
+    assert.equal(stdout.trim(), '2560,1440,15');
+  } finally {
+    await host.close();
+  }
+});
+
+test('extractMonacoCodeMap captures split-pane multi-pane editors with left/right and custom paneNames', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.setContent(`
+      <style>
+        body { margin: 0; background: #111; color: #eee; font: 14px/20px monospace; }
+        .editor-group-container { position: absolute; top: 40px; width: 580px; height: 300px; }
+        .group-left { left: 20px; }
+        .group-right { left: 640px; }
+        .monaco-editor { position: relative; width: 580px; height: 240px; }
+        .margin-view-overlays { position: absolute; left: 0; top: 0; width: 40px; height: 240px; }
+        .view-lines { position: absolute; left: 48px; top: 0; width: 520px; height: 240px; }
+        .line-numbers, .view-line { position: absolute; height: 20px; line-height: 20px; white-space: pre; }
+      </style>
+      <div class="editor-group-container group-right">
+        <div role="tab" aria-selected="true" aria-label="capability.ts">capability.ts</div>
+        <div class="monaco-editor">
+          <div class="margin-view-overlays"><div class="line-numbers" style="top: 0px">21</div></div>
+          <div class="view-lines"><div class="view-line" style="top: 0px"><span>export interface Capability {}</span></div></div>
+        </div>
+      </div>
+      <div class="editor-group-container group-left">
+        <div role="tab" aria-selected="true" aria-label="caveats.ts">caveats.ts</div>
+        <div class="monaco-editor">
+          <div class="margin-view-overlays"><div class="line-numbers" style="top: 0px">8</div></div>
+          <div class="view-lines"><div class="view-line" style="top: 0px"><span>export interface Caveats {}</span></div></div>
+        </div>
+      </div>
+    `);
+
+    const auto = await extractMonacoCodeMap(page);
+    assert.ok(auto && auto.mode === 'multi');
+    assert.deepEqual(Object.keys(auto.panes), ['left', 'right']);
+    assert.equal(auto.panes.left?.file, 'caveats.ts');
+    assert.equal(auto.panes.right?.file, 'capability.ts');
+    assert.equal(auto.panes.left?.lines[0]?.line, 8);
+    assert.equal(auto.panes.right?.lines[0]?.line, 21);
+
+    const custom = await extractMonacoCodeMap(page, { paneNames: ['kit', 'api'] });
+    assert.ok(custom && custom.mode === 'multi');
+    assert.deepEqual(Object.keys(custom.panes), ['kit', 'api']);
+    assert.equal(custom.panes.kit?.file, 'caveats.ts');
+    assert.equal(custom.panes.api?.file, 'capability.ts');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('Studio UI edits still duration with overhang trim/floor and multi-pane multi-target spotlight chips', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-v02-ui-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const takeDir = join(root, 'takes', 'split', 'one');
+  await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
+  await writeFile(join(takeDir, 'code.json'), JSON.stringify({
+    mode: 'multi',
+    panes: {
+      left: {
+        file: 'caveats.ts',
+        x: 0.04,
+        width: 0.44,
+        textX: 0.08,
+        charWidth: 0.005,
+        lines: [
+          { line: 10, y: 0.20, height: 0.05, text: 'export interface Caveats {' },
+          { line: 11, y: 0.25, height: 0.05, text: '  maxCalls?: number;' },
+          { line: 12, y: 0.30, height: 0.05, text: '}' },
+        ],
+        symbols: [{ name: 'Caveats', kind: 'interface', startLine: 10, endLine: 12 }],
+      },
+      right: {
+        file: 'capability.ts',
+        x: 0.52,
+        width: 0.44,
+        textX: 0.56,
+        charWidth: 0.005,
+        lines: [
+          { line: 40, y: 0.20, height: 0.05, text: 'export interface Capability {' },
+          { line: 41, y: 0.25, height: 0.05, text: '  holder: string;' },
+          { line: 42, y: 0.30, height: 0.05, text: '}' },
+        ],
+        symbols: [{ name: 'Capability', kind: 'interface', startLine: 40, endLine: 42 }],
+      },
+    },
+  }));
+
+  const store = await openProject(root, 'v02-ui', ['split@one']);
+  store.project.cut.clips[0]!.spotlights = [{ startMs: 1000, endMs: 5000, target: 'left:lines:10-12' }];
+  store.project.cut.clips[0]!.captions = [{ startMs: 500, endMs: 5500, text: 'Compare both types' }];
+  store.project.cut.clips[0]!.compression = [];
+
+  const server = await startStudio(store);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+
+    await page.goto(server.origin);
+    await page.locator('#lanes > div').first().waitFor();
+
+    // 1. Still duration input shortens overhangs undoably and rejects past interval startMs.
+    const dur = page.locator('#still-duration');
+    assert.equal(await dur.isVisible(), true);
+    assert.equal(await dur.inputValue(), '7.00');
+
+    // Attempt shortening below spotlight startMs (1.00s) -> rejected and reset.
+    await dur.fill('0.80');
+    await dur.blur();
+    assert.equal(await dur.inputValue(), '7.00');
+
+    // Shorten to 4.00s -> trims overhanging spotlight and caption tails.
+    await dur.fill('4.00');
+    await dur.blur();
+    assert.equal(await dur.inputValue(), '4.00');
+    await page.locator('#lanes [data-track=spotlights] .bar').click();
+    assert.equal(await page.locator('#endMs').inputValue(), '4.00');
+
+    // Undo restores both duration and untrimmed tail.
+    await page.keyboard.press('Control+z');
+    assert.equal(await dur.inputValue(), '7.00');
+    await page.locator('#lanes [data-track=spotlights] .bar').click();
+    assert.equal(await page.locator('#endMs').inputValue(), '5.00');
+
+    // 2. Multi-pane tabs & Shift-click symbol pill adds a second simultaneous target chip.
+    assert.equal(await page.locator('#code-panes button').count(), 2);
+    await page.locator('#code-panes button[data-pane=right]').click();
+    await page.locator('#code-symbols button', { hasText: 'Capability' }).click({ modifiers: ['Shift'] });
+
+    const chips = page.locator('#target-chips .target-chip');
+    assert.equal(await chips.count(), 2);
+    assert.match(await page.locator('#detail-value').textContent() ?? '', /left · Caveats .* \+ right · Capability/);
+
+    // 3. Clicking '+ Target' appends a third target without holding Shift.
+    await page.locator('#target-chips .add-target').click();
+    await page.getByRole('button', { name: 'review', exact: true }).click();
+    assert.equal(await chips.count(), 3);
+
+    // 4. Clicking '×' removes a target chip cleanly.
+    await chips.nth(2).locator('button').click();
+    assert.equal(await chips.count(), 2);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
 });

@@ -3,8 +3,13 @@ import { fps, textLimits } from './constants.ts';
 
 export const NameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 export const TargetSchema = z.string().regex(
-  /^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|lines:[1-9]\d{0,5}(?::[1-9]\d{0,4})?(?:-[1-9]\d{0,5}(?::[1-9]\d{0,4})?)?)$/,
+  /^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}|(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}:)?lines:[1-9]\d{0,5}(?::[1-9]\d{0,4})?(?:-[1-9]\d{0,5}(?::[1-9]\d{0,4})?)?)$/,
 );
+export const TargetValueSchema = z.union([
+  TargetSchema,
+  z.array(TargetSchema).min(1).max(16),
+]);
+export type TargetValue = z.infer<typeof TargetValueSchema>;
 export const PinSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}@[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 
 export const timestampSchema = z.int().nonnegative();
@@ -190,8 +195,7 @@ export const CodeSymbolSchema = z.strictObject({
   endLine: z.int().positive(),
 }).refine(s => s.endLine >= s.startLine, 'Code symbol endLine precedes startLine');
 
-export const CodeMapSchema = z.strictObject({
-  mode: z.literal('static').default('static'),
+const codeSurfaceFields = {
   file: z.string().trim().min(1).max(260),
   x: unitSchema,
   width: unitSchema.positive(),
@@ -201,10 +205,31 @@ export const CodeMapSchema = z.strictObject({
   charWidth: unitSchema.positive().optional(),
   lines: z.array(CodeLineSchema).min(1),
   symbols: z.array(CodeSymbolSchema).default([]),
+};
+
+export const CodeSurfaceSchema = z.strictObject(codeSurfaceFields)
+  .refine(m => m.x + m.width <= 1, 'Code map exceeds capture');
+
+export const SingleCodeMapSchema = z.strictObject({
+  mode: z.literal('static').default('static'),
+  ...codeSurfaceFields,
 }).refine(m => m.x + m.width <= 1, 'Code map exceeds capture');
+
+export const MultiCodeMapSchema = z.strictObject({
+  mode: z.literal('multi'),
+  panes: z.record(NameSchema, CodeSurfaceSchema).refine(
+    panes => Object.keys(panes).length > 0,
+    'Expected at least one code pane',
+  ),
+});
+
+export const CodeMapSchema = z.union([MultiCodeMapSchema, SingleCodeMapSchema]);
 
 export type CodeLine = z.infer<typeof CodeLineSchema>;
 export type CodeSymbol = z.infer<typeof CodeSymbolSchema>;
+export type CodeSurface = z.infer<typeof CodeSurfaceSchema>;
+export type SingleCodeMap = z.infer<typeof SingleCodeMapSchema>;
+export type MultiCodeMap = z.infer<typeof MultiCodeMapSchema>;
 export type CodeMap = z.infer<typeof CodeMapSchema>;
 
 export const TakeManifestV2Schema = z.strictObject({

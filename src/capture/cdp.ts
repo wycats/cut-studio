@@ -10,6 +10,7 @@ import {
   type VideoMedia,
 } from '../core/index.ts';
 import { expect } from '../expect.ts';
+import { samplePageBounds } from './dom.ts';
 import { Sequence, type Encoder } from './sequence.ts';
 
 export type Selectors = Readonly<Record<string, string>>;
@@ -36,6 +37,8 @@ export interface CaptureClock {
 export interface CdpCaptureOptions {
   /** Optional guard run before each DOM sample (for example, rejecting unexpected dialogs). */
   guard?: (page: Page) => Promise<void> | void;
+  /** When true, also auto-discovers visible `[data-cut-region="<id>"]` elements into `bounds.jsonl`. */
+  dataRegions?: boolean | undefined;
 }
 
 export function cdpCapture(page: Page, cdp: CDPSession, options: CdpCaptureOptions = {}): CaptureHost {
@@ -65,31 +68,12 @@ export function cdpCapture(page: Page, cdp: CDPSession, options: CdpCaptureOptio
       cdp.off('Page.screencastFrame', listener);
       await cdp.send('Page.stopScreencast');
     },
-    async sample(selectors) {
-      if (options.guard) {
-        await options.guard(page);
-      }
-
-      return page.evaluate(tracked => {
-        const visible = (element: Element) => element.checkVisibility({ checkVisibilityCSS: true });
-        const boxes: BoundFrame['boxes'] = {};
-
-        for (const [name, selector] of Object.entries(tracked)) {
-          const item = Array.from(document.querySelectorAll(selector)).filter(visible).at(-1);
-          if (!item) continue;
-
-          const rect = item.getBoundingClientRect();
-          const x = Math.max(0, rect.left / innerWidth);
-          const y = Math.max(0, rect.top / innerHeight);
-          const width = Math.min(1, rect.right / innerWidth) - x;
-          const height = Math.min(1, rect.bottom / innerHeight) - y;
-          if (width > 0 && height > 0) {
-            boxes[name] = { x, y, width, height };
-          }
-        }
-
-        return { boxes, width: innerWidth, height: innerHeight, scale: devicePixelRatio };
-      }, selectors);
+    sample(selectors) {
+      return samplePageBounds(page, {
+        selectors,
+        dataRegions: options.dataRegions,
+        guard: options.guard,
+      });
     },
   };
 }
