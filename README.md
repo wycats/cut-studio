@@ -22,77 +22,106 @@ npx cut-studio validate example
 npx cut-studio export example --out ./example.mp4
 ```
 
-Set `--root <dir>` or `CUT_STUDIO_ROOT` to point the CLI at a project directory containing `takes/`, `cuts/`, and `exports/` (defaults to the current working directory).
+Place a `cut-studio.config.ts` (or `.mts`, `.mjs`, `.js`) at your package or repository root so the CLI automatically discovers your project `root`, `defaultCut`, optional VS Code `stage` profiles, and named `scenes` (see [RFC 0001](docs/rfcs/0001-project-and-scene-config.md)). You can override `--root <dir>` (`CUT_STUDIO_ROOT`), default cut (`CUT_STUDIO_CUT`), or `--config <path>` (`CUT_STUDIO_CONFIG`) at any time.
 
 ### CLI commands
 
 ```sh
-cut-studio studio [name] [pins...] [--root <dir>] [--port <port>]
-cut-studio export [name] [pins...] [--root <dir>] [--out <file.mp4>]
-cut-studio validate [name] [--root <dir>]
-cut-studio takes [--root <dir>] [--sample]
-cut-studio vscode stage open <workspace> [--profile <name>] [--vsix <path>] [--port <port>]
-cut-studio vscode stage status [--profile <name>]
-cut-studio vscode stage close [--profile <name>]
+cut-studio record <scene> [--cdp <url>] [--rehearse] [--fixture <name-or-path>] [--root <dir>] [--config <path>]
+cut-studio scenes [--config <path>]
+cut-studio stage open <profile> <workspace> [--vsix <path>] [--port <port>] [--config <path>]
+cut-studio stage status [profile] [--config <path>]
+cut-studio stage close <profile> [--config <path>]
+cut-studio studio [cut] [pins...] [--root <dir>] [--port <port>] [--config <path>]
+cut-studio export [cut] [pins...] [--root <dir>] [--out <file.mp4>] [--config <path>]
+cut-studio validate [cut] [--root <dir>] [--config <path>]
+cut-studio takes [--root <dir>] [--sample] [--config <path>]
+cut-studio vscode stage <open|status|close> ...   # zero-config fallback
 ```
 
 ## Package architecture
 
-`cut-studio` ships four focused entry points with strict layering:
+`cut-studio` ships four focused entry points with strict acyclic layering:
 
 | Entry point | Environment | Purpose |
 | --- | --- | --- |
 | `cut-studio` | Pure (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec (`region`, `lines:<start>[:<col>]-<end>[:<col>]`), SVG overlay renderer, WebVTT formatter, read-only v1 take bridge. Zero Node/Playwright/FFmpeg deps. |
-| `cut-studio/node` | Node.js | Filesystem `openProject` store (ETag/409 optimistic concurrency, lazy media loading), local Studio HTTP server (`startStudio`), deterministic FFmpeg + Playwright exporter (`exportCut`, `openExportHost`). |
-| `cut-studio/capture` | Node.js + Playwright | Generic CDP screencast capture (`cdpCapture`), constant-frame-rate PNG sequence resampler (`Sequence`), `trustedClick` pointer recording, and atomic v2 take writer (`recordTake`). |
-| `cut-studio/vscode` | macOS + VS Code + Playwright | Parameterized isolated VS Code stage manager (`createMacStage`), workbench attachment & dialog guards (`workbenchCapture`), VSIX inspection, and static Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`). |
+| `cut-studio/node` | Node.js | Project config & scene runner (`defineConfig`, `loadProjectConfig`, `runScene`), filesystem `openProject` store (ETag/409 optimistic concurrency, lazy media loading), local Studio HTTP server (`startStudio`), deterministic FFmpeg + Playwright exporter (`exportCut`, `openExportHost`). |
+| `cut-studio/capture` | Node.js + Playwright | Declarative web scenes (`defineWebScene`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), static Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writer (`recordTake`). |
+| `cut-studio/vscode` | macOS + VS Code + Playwright | Declarative VS Code stage & scenes (`defineVscodeStage`, `defineVscodeScene`, `workbenchSmokeScene`), built-in VS Code Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
 
-## Recording evidence
+## Project configuration
 
-### Generic web application
-
-See [examples/web/record.ts](examples/web/record.ts) for a complete headless Chromium example using `cut-studio/capture`:
+### Web application (`cut-studio.config.ts`)
 
 ```ts
-import { cdpCapture, recordTake, trustedClick } from 'cut-studio/capture';
+import { setTimeout as delay } from 'node:timers/promises';
+import { defineWebScene, extractMonacoCodeMap, trustedClick } from 'cut-studio/capture';
+import { defineConfig } from 'cut-studio/node';
 
-const pin = await recordTake({
-  root,
-  scene: 'deploy',
-  host: cdpCapture(page, cdp),
-  selectors: { controls: '#controls', confirm: '#confirm-card' },
-  provenance: { producer: { name: 'my-demo', version: '1.0.0' } },
-  async perform(recorder) {
-    await trustedClick(page.locator('#run-build'), recorder);
-    recorder.waitStart('preview-check');
-    await page.locator('#confirm-card').waitFor({ state: 'visible' });
-    recorder.waitEnd();
-    recorder.protectStart('approval');
-    recorder.mark('approval-visible', 'Approve');
-    await trustedClick(page.locator('#approve'), recorder);
-    recorder.protectEnd();
-    recorder.mark('verified', 'Published');
+export default defineConfig({
+  root: './.demo-takes',
+  defaultCut: 'launch',
+  producer: { name: 'acme-web', version: '1.0.0' },
+  scenes: {
+    'deploy-preview': defineWebScene({
+      url: 'http://localhost:3000/deploys',
+      selectors: { controls: '#controls', confirm: '#confirm-card' },
+      codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
+      async run({ page, recorder }) {
+        await delay(150);
+        await trustedClick(page.locator('#run-build'), recorder);
+        recorder.waitStart('preview-check');
+        await page.locator('#confirm-card').waitFor({ state: 'visible' });
+        recorder.waitEnd();
+        recorder.protectStart('approval');
+        recorder.mark('approval-visible', 'Approve');
+        await trustedClick(page.locator('#approve'), recorder);
+        recorder.protectEnd();
+        recorder.mark('verified', 'Published');
+      },
+    }),
   },
 });
 ```
 
-### Parameterized VS Code stage
+See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API.
 
-See [examples/vscode/smoke.ts](examples/vscode/smoke.ts) for recording against an isolated macOS VS Code stage with `createMacStage`, `workbenchCapture`, and `monacoCodeObserver`:
+### Multi-profile VS Code extension (`cut-studio.config.ts`)
 
 ```ts
-import { createMacStage, monacoCodeObserver, workbenchCapture } from 'cut-studio/vscode';
+import { defineConfig } from 'cut-studio/node';
+import { defineVscodeStage, workbenchSmokeScene } from 'cut-studio/vscode';
 
-const stage = createMacStage({
-  root: stageRoot,
-  profiles: {
-    preview: {
-      defaultPort: 9323,
-      proposedApiExtensions: ['acme.my-extension'],
+export default defineConfig({
+  root: './.demo-takes',
+  defaultCut: 'release',
+  producer: { name: 'acme-vscode' },
+  stage: defineVscodeStage({
+    storageRoot: '~/Library/Application Support/acme-vscode-demo',
+    profiles: {
+      marketplace: {
+        defaultPort: 9322,
+        vsix: { name: 'acme-vscode', publisher: 'acme' },
+      },
+      internal: {
+        defaultPort: 9323,
+        buildScope: 'internal-preview',
+        proposedApiExtensions: ['acme.acme-vscode'],
+        vsix: { name: 'acme-vscode', publisher: 'acme-internal' },
+        policy: {
+          disclosure: { text: 'Internal preview · Not in Marketplace', tint: 'preview' },
+        },
+      },
     },
+  }),
+  scenes: {
+    'workbench-smoke': workbenchSmokeScene({ profile: 'marketplace' }),
   },
 });
 ```
+
+See [examples/vscode/smoke.ts](examples/vscode/smoke.ts) for the lower-level `createMacStage` API.
 
 ## Evidence v2 directory format
 

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
 import { z } from 'zod';
-import { cdpCapture, type CaptureHost } from '../capture/index.ts';
+import { cdpCapture, trustedClick, type CaptureHost, type EvidenceRecorder } from '../capture/index.ts';
 
 const portSchema = z.int().min(1).max(65535);
 
@@ -102,4 +102,30 @@ export async function enableDoNotDisturb(page: Page): Promise<boolean> {
   }
 
   return true;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export async function runWorkbenchCommand(
+  page: Page,
+  command: string,
+  recorder: EvidenceRecorder,
+  options: { match?: RegExp | undefined } = {},
+): Promise<void> {
+  recorder.check();
+  await page.keyboard.press('F1');
+  const input = page.locator('.quick-input-widget input:visible');
+  await input.waitFor();
+  await input.fill(`>${command}`);
+
+  const pattern = options.match ?? new RegExp(`^${escapeRegExp(command)}$`);
+  const rows = page.locator('.quick-input-widget .monaco-list-row');
+  const byLabel = rows.filter({ has: page.locator('.monaco-highlighted-label', { hasText: pattern }) });
+  const byRow = rows.filter({ hasText: pattern });
+  await byLabel.or(byRow).first().waitFor();
+
+  const target = (await byLabel.count()) > 0 ? byLabel.first() : byRow.first();
+  await trustedClick(target, recorder);
 }

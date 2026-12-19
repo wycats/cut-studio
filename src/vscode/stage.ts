@@ -9,7 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { parse, type ParseError } from 'jsonc-parser';
 import { z } from 'zod';
-import { NameSchema } from '../core/index.ts';
+import { NameSchema, type PresentationPolicy } from '../core/index.ts';
+import type { StageDefinition } from '../node/config.ts';
 import { expect } from '../expect.ts';
 import {
   InstalledExtensionSchema,
@@ -43,6 +44,7 @@ export const StageHandleSchema = z.strictObject({
   vsixSha256: sha256Schema.nullable(),
   vscodeVersion: z.string().min(1),
   extensions: z.array(InstalledExtensionSchema),
+  bundledExtensions: z.array(InstalledExtensionSchema).optional(),
 });
 
 export interface StageHandle<P extends string = string> {
@@ -54,6 +56,7 @@ export interface StageHandle<P extends string = string> {
   vsixSha256: string | null;
   vscodeVersion: string;
   extensions: InstalledExtension[];
+  bundledExtensions?: InstalledExtension[] | undefined;
 }
 
 export interface StageProfileConfig {
@@ -70,8 +73,8 @@ export interface StageOpenOptions {
 
 export interface DemoStage<P extends string = string> {
   readonly profiles: readonly P[];
-  open(profile: P, workspace: string, options?: StageOpenOptions): Promise<StageHandle<P>>;
-  status(profile: P): Promise<StageHandle<P> | undefined>;
+  open<K extends P>(profile: K, workspace: string, options?: StageOpenOptions): Promise<StageHandle<K>>;
+  status<K extends P>(profile: K): Promise<StageHandle<K> | undefined>;
   close(profile: P): Promise<void>;
   attach(cdpUrl: string): Promise<StageSession>;
 }
@@ -83,9 +86,11 @@ export interface StageHost<P extends string = string> {
   endpoint(url: string): Promise<string | undefined>;
   stop(pid: number): Promise<void>;
   warm(handle: StageHandle<P>): Promise<void>;
+  attach?(cdpUrl: string, browserPath: string): Promise<StageSession>;
   inspect(extensionsDir: string): Promise<{
     vscodeVersion: string;
     extensions: InstalledExtension[];
+    bundledExtensions?: InstalledExtension[] | undefined;
   }>;
 }
 
@@ -264,11 +269,11 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
   const handlePath = (profile: P) => join(directory(profile), 'stage-handle.json');
   const data = (profile: P) => join(directory(profile), 'user-data');
 
-  async function current(profile: P): Promise<StageHandle<P> | undefined> {
+  async function current<K extends P>(profile: K): Promise<StageHandle<K> | undefined> {
     const raw = await readOptionalJson(handlePath(profile));
     if (raw === undefined) return undefined;
 
-    const handle = StageHandleSchema.parse(raw) as StageHandle<P>;
+    const handle = StageHandleSchema.parse(raw) as StageHandle<K>;
     if (handle.profile !== profile) {
       throw new Error('Stage profile mismatch');
     }
@@ -312,11 +317,11 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
     }
   }
 
-  async function openUnlocked(
-    profile: P,
+  async function openUnlocked<K extends P>(
+    profile: K,
     workspace: string,
     options: StageOpenOptions = {},
-  ): Promise<StageHandle<P>> {
+  ): Promise<StageHandle<K>> {
     const profileConfig = requireProfile(profile);
     const folder = await realpath(workspace);
     if (!(await stat(folder)).isDirectory()) {
@@ -358,7 +363,7 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
     }
 
     const vsixSha256 = (await readOptionalJson(receipt) as string | undefined) ?? null;
-    const { vscodeVersion, extensions } = await host.inspect(extensionsDir);
+    const { vscodeVersion, extensions, bundledExtensions } = await host.inspect(extensionsDir);
 
     const pid = await host.launch([
       ...args,
@@ -391,7 +396,8 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
             vsixSha256,
             vscodeVersion,
             extensions,
-          }) as StageHandle<P>;
+            ...(bundledExtensions !== undefined ? { bundledExtensions } : {}),
+          }) as StageHandle<K>;
           await host.warm(handle);
           await publishJson(handlePath(profile), handle);
           return handle;
@@ -431,7 +437,9 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
 
         const release = await acquire(profile);
         try {
-          const session = await connectWorkbench(url, handle.browserPath);
+          const session = host.attach
+            ? await host.attach(url, handle.browserPath)
+            : await connectWorkbench(url, handle.browserPath);
           return { ...session, close: () => session.close().finally(release) };
         } catch (error) {
           await release();
@@ -451,4 +459,123 @@ export function defaultMacStage(root?: string) {
       default: { defaultPort: 9322 },
     },
   });
+}
+
+export interface VsixIdentity {
+  readonly name: string;
+  readonly publisher: string;
+}
+
+export interface VscodeStageProfileConfig {
+  readonly defaultPort: number;
+  readonly proposedApiExtensions?: readonly string[] | undefined;
+  readonly settings?: Readonly<Record<string, unknown>> | undefined;
+  readonly vsix?: VsixIdentity | ((manifest: Record<string, unknown>, vsixPath: string) => void) | undefined;
+  readonly buildScope?: string | undefined;
+  readonly policy?: PresentationPolicy | undefined;
+}
+
+export interface VscodeStageDefinitionConfig<P extends string> {
+  readonly storageRoot?: string | undefined;
+  readonly appContentsPath?: string | undefined;
+  readonly settings?: Readonly<Record<string, unknown>> | undefined;
+  readonly profiles: Readonly<Record<P, VscodeStageProfileConfig>>;
+}
+
+export interface VscodeStageDefinition<P extends string = string> extends StageDefinition<P> {
+  readonly kind: 'vscode';
+  readonly appContentsPath: string;
+  readonly settings?: Readonly<Record<string, unknown>> | undefined;
+  readonly profiles: Readonly<Record<P, VscodeStageProfileConfig>>;
+  validateVsix(profile: P, manifest: Record<string, unknown>, vsixPath?: string): void;
+  create(options?: {
+    configDir?: string | undefined;
+    storageRoot?: string | undefined;
+    host?: StageHost<P> | undefined;
+  }): DemoStage<P>;
+}
+
+function expandStorageRoot(storageRoot: string | undefined, configDir: string | undefined): string | undefined {
+  if (storageRoot === undefined) return undefined;
+  if (storageRoot === '~') return homedir();
+  if (storageRoot.startsWith('~/')) return join(homedir(), storageRoot.slice(2));
+  return resolve(configDir ?? process.cwd(), storageRoot);
+}
+
+function compileVsixValidator(
+  vsix: VscodeStageProfileConfig['vsix'],
+): ((manifest: Record<string, unknown>, vsixPath: string) => void) | undefined {
+  if (!vsix) return undefined;
+  if (typeof vsix === 'function') return vsix;
+
+  const schema = z.object({
+    name: z.literal(vsix.name),
+    publisher: z.literal(vsix.publisher),
+  });
+  return manifest => {
+    schema.parse(manifest);
+  };
+}
+
+export function defineVscodeStage<P extends string>(
+  config: VscodeStageDefinitionConfig<P>,
+): VscodeStageDefinition<P> {
+  const appContentsPath = config.appContentsPath ?? defaultAppContents;
+  const profileNames = Object.keys(config.profiles) as P[];
+  if (!profileNames.length) {
+    throw new Error('At least one stage profile must be configured');
+  }
+
+  const macProfiles = {} as Record<P, StageProfileConfig>;
+  const validators = {} as Record<P, ((manifest: Record<string, unknown>, vsixPath: string) => void) | undefined>;
+  for (const name of profileNames) {
+    NameSchema.parse(name);
+    const profileConfig = config.profiles[name];
+    const validateVsix = compileVsixValidator(profileConfig.vsix);
+    validators[name] = validateVsix;
+    macProfiles[name] = {
+      defaultPort: profileConfig.defaultPort,
+      ...(profileConfig.proposedApiExtensions ? { proposedApiExtensions: profileConfig.proposedApiExtensions } : {}),
+      ...(profileConfig.settings ? { settings: profileConfig.settings } : {}),
+      ...(validateVsix ? { validateVsix } : {}),
+    };
+  }
+
+  function create(options: {
+    configDir?: string | undefined;
+    storageRoot?: string | undefined;
+    host?: StageHost<P> | undefined;
+  } = {}): DemoStage<P> {
+    const resolvedRoot = options.storageRoot !== undefined
+      ? expandStorageRoot(options.storageRoot, undefined)
+      : expandStorageRoot(config.storageRoot, options.configDir);
+
+    return createMacStage<P>({
+      ...(resolvedRoot !== undefined ? { root: resolvedRoot } : {}),
+      appContentsPath,
+      ...(config.settings ? { settings: config.settings } : {}),
+      ...(options.host ? { host: options.host } : {}),
+      profiles: macProfiles,
+    });
+  }
+
+  return {
+    kind: 'vscode',
+    appContentsPath,
+    settings: config.settings,
+    profiles: config.profiles,
+    validateVsix(profile, manifest, vsixPath = '') {
+      if (!Object.hasOwn(config.profiles, profile)) {
+        throw new Error(`Unknown stage profile: ${profile}`);
+      }
+      validators[profile]?.(manifest, vsixPath);
+    },
+    create,
+    openProfile: (profile, workspace, options) => create({ configDir: options?.configDir }).open(profile, workspace, {
+      ...(options?.port !== undefined ? { port: options.port } : {}),
+      ...(options?.vsix !== undefined ? { vsix: options.vsix } : {}),
+    }),
+    statusProfile: (profile, options) => create({ configDir: options?.configDir }).status(profile),
+    closeProfile: (profile, options) => create({ configDir: options?.configDir }).close(profile),
+  };
 }
