@@ -1,0 +1,69 @@
+@font-face {
+  font-family: Geist;
+  src: url('/geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: block;
+}
+
+* { box-sizing: border-box; }
+[hidden], .symbols { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text);
+  color-scheme: dark;
+  font: var(--text-base)/1.4 Geist, sans-serif;
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--text);
+}
+
+button, input, textarea {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+button, input[type=checkbox], input[type=range] { cursor: pointer; }
+button { border-radius: var(--radius-md); }
+button:hover:not(:disabled) { background-color: #ffffff0d; }
+button:disabled, input:disabled { cursor: default; }
+
+:focus-visible, .seconds:has(:focus-visible) {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+
+svg { display: block; }
+svg:where(:not(#stage svg, #show svg)) {
+  width: 1rem;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.row, header, h2, #clips, .labels span, .seconds {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+strong {
+  white-space: nowrap;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.muted, small, #empty, #detail { color: var(--muted); }

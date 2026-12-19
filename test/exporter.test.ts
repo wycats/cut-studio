@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect as requireValue } from '../src/expect.ts';
 import { expect, it } from 'vitest';
-import { exportCut, ffmpegArgs, planFrames, type ExportHost } from '../src/exporter.ts';
-import { openProject } from '../src/project.ts';
-import { evaluateCutAt, fps, takeFor } from '../src/timeline.ts';
+import { evaluateCutAt, fps, takeFor } from '../src/core/index.ts';
+import { exportCut, ffmpegArgs, openProject, planFrames, type ExportHost } from '../src/node/index.ts';
 
 it('selects exactly the preview frames across off-grid 4× edits and native punch-ins', async () => {
   const { project: { cut, takes } } = await openProject(import.meta.dirname, 'video');
@@ -13,7 +12,15 @@ it('selects exactly the preview frames across off-grid 4× edits and native punc
   requireValue(clip, 'Missing sample clip');
 
   const take = takeFor(takes, clip.take);
-  take.provenance.media = 'capture.mp4';
+  take.media = {
+    kind: 'video',
+    file: 'capture.mp4',
+    width: take.media.width,
+    height: take.media.height,
+    scale: take.media.scale,
+    fps: 30,
+    frameCount: 210,
+  };
   clip.chapter = { title: 'Test', durationMs: 150 };
   clip.compression = [{ startMs: 927, endMs: 2875, rate: 4 }];
   clip.punches = [...clip.spotlights];
@@ -32,7 +39,7 @@ it('selects exactly the preview frames across off-grid 4× edits and native punc
     };
   }));
 
-  const punch = runs.filter(run => run.crop.width < take.provenance.width);
+  const punch = runs.filter(run => run.crop.width < take.media.width);
   const hold = punch.filter(run => run.frames > 1);
   expect(hold).toHaveLength(1);
   expect(hold[0]?.frames).toBeGreaterThanOrEqual(24);
@@ -49,41 +56,46 @@ it('selects exactly the preview frames across off-grid 4× edits and native punc
   expect(graph).toMatch(/concat=.*overlay=0:0.*scale=1280:720/);
   expect(graph).not.toMatch(/drawtext|zoompan/);
 
-  take.provenance.deviceScaleFactor = 2;
+  take.media.scale = 2;
   const retinaArgs = ffmpegArgs(runs, takes, paths, '%d.png', 'out.mp4');
   const retinaGraph = retinaArgs[retinaArgs.indexOf('-filter_complex') + 1];
   expect(retinaGraph).toMatch(/concat=.*overlay=0:0.*scale=2560:1440/);
 });
 
-it('handles CFR video durations rounded up or down to integer ms without dropping or overrunning the final frame', async () => {
-  for (const durationMs of [333, 334]) {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, `rounded-${durationMs}`);
-    const clip = cut.clips[0];
-    requireValue(clip, 'Missing sample clip');
+it('handles exact 10-frame CFR video counts without dropping or overrunning the final frame', async () => {
+  const { project: { cut, takes } } = await openProject(import.meta.dirname, 'exact-10-frames');
+  const clip = cut.clips[0];
+  requireValue(clip, 'Missing sample clip');
 
-    const take = takeFor(takes, clip.take);
-    take.provenance.media = 'capture.mp4';
-    // 10 frames at 30 fps is 333.333... ms (rounded down to 333 ms or up to 334 ms).
-    take.provenance.durationMs = durationMs;
-    take.events = [];
-    clip.compression = [];
-    clip.spotlights = [];
-    clip.punches = [];
-    clip.captions = [];
+  const take = takeFor(takes, clip.take);
+  take.media = {
+    kind: 'video',
+    file: 'capture.mp4',
+    width: take.media.width,
+    height: take.media.height,
+    scale: take.media.scale,
+    fps: 30,
+    frameCount: 10,
+  };
+  take.events = [];
+  clip.compression = [];
+  clip.spotlights = [];
+  clip.punches = [];
+  clip.captions = [];
 
-    const { runs, count } = planFrames(cut, takes);
-    const sourceFrames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) =>
-      run.stride ? run.startFrame + i * run.stride : null)).filter((n): n is number => n !== null);
-    expect(sourceFrames).toHaveLength(count);
-    expect(Math.max(...sourceFrames)).toBe(9);
-  }
+  const { runs, count } = planFrames(cut, takes);
+  expect(count).toBe(10);
+  const sourceFrames = runs.flatMap(run => Array.from({ length: run.frames }, (_, i) =>
+    run.stride ? run.startFrame + i * run.stride : null)).filter((n): n is number => n !== null);
+  expect(sourceFrames).toHaveLength(10);
+  expect(Math.max(...sourceFrames)).toBe(9);
 });
 
 it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder failure', async () => {
   const root = await mkdtemp(join(tmpdir(), 'studio-export-'));
   const { project: { cut, takes } } = await openProject(root, 'example');
   const take = takeFor(takes, 'studio@example');
-  take.provenance.durationMs = 100;
+  take.media = { ...take.media, kind: 'still', file: 'capture.svg', durationMs: 100 };
   take.events = [];
 
   const clip = cut.clips[0];
@@ -93,13 +105,13 @@ it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder f
   clip.spotlights = [];
   clip.captions = [{ startMs: 20, endMs: 90, text: 'Tiny take' }];
 
-  const steps: number[] = [];
+  const overlays: string[] = [];
   const host: ExportHost = {
     async prepareSource() {
       return 'still.png';
     },
-    async seek(ms) {
-      steps.push(ms);
+    async rasterize(svg) {
+      overlays.push(svg);
       return Buffer.from('frame');
     },
     async ffmpeg(args) {
@@ -116,7 +128,10 @@ it('steps from zero, emits synchronized WebVTT, and cleans up after an encoder f
   try {
     const output = join(root, 'result.mp4');
     await exportCut(host, cut, takes, output);
-    expect(steps).toEqual([0, 1000 / 30, 2000 / 30]);
+    expect(overlays).toHaveLength(3);
+    expect(overlays[0]).not.toContain('Tiny take');
+    expect(overlays[1]).toContain('Tiny take');
+    expect(overlays[2]).toContain('Tiny take');
     expect(await readFile(join(root, 'result.vtt'), 'utf8')).toContain('00:00:00.020 --> 00:00:00.090\nTiny take');
 
     host.ffmpeg = async () => { throw new Error('Encoding failed'); };

@@ -1,0 +1,87 @@
+header {
+  min-height: var(--header);
+  background: var(--surface);
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+header .mark {
+  flex: none;
+  width: 1.1875rem;
+  height: 1.1875rem;
+  stroke: none;
+  fill: currentColor;
+}
+
+#name {
+  color: var(--label);
+  font-size: var(--text-base);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#name::before {
+  content: '/';
+  color: #686868;
+  margin: 0 0.75rem 0 0.25rem;
+}
+
+#status, #builds {
+  color: var(--warning);
+  margin-left: auto;
+  font-size: var(--text-sm);
+  max-height: 3em;
+  overflow: auto;
+}
+
+header button {
+  flex: none;
+  min-height: 1.75rem;
+  padding: 0 0.375rem;
+  font-weight: 500;
+}
+
+.conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: none;
+}
+
+.conflict-actions button {
+  padding-inline: 0.625rem;
+  border: 1px solid var(--warning);
+  color: var(--warning);
+  font-weight: 550;
+}
+
+.conflict-actions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+
+#overwrite-mine {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+#overwrite-mine:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+#undo, #redo { color: var(--label); }
+#redo { margin-left: -0.375rem; }
+#undo:disabled, #redo:disabled { color: var(--text-dim); }
+
+#save {
+  background: var(--text);
+  color: var(--surface);
+  padding-inline: 0.8125rem;
+  font-weight: 600;
+  margin-left: 0.375rem;
+}
+
+#save:hover:not(:disabled) { background: #fff; }
+#save:active:not(:disabled) { background: #ccc; }
+#save:disabled { opacity: 0.65; }

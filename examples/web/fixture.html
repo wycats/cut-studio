@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cut Studio Web Example</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 1280px;
+      height: 720px;
+      background: #0d1117;
+      color: #e6edf3;
+      font: 16px/1.5 ui-sans-serif, system-ui, sans-serif;
+      display: grid;
+      grid-template-columns: 420px 1fr;
+      gap: 28px;
+      padding: 40px;
+    }
+    .panel {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    button {
+      background: #238636;
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #status {
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      min-height: 48px;
+    }
+    #confirm-card {
+      padding: 16px;
+      border-radius: 10px;
+      background: #1f2937;
+      border: 1px solid #38bdf8;
+    }
+    #confirm-card[hidden] { display: none; }
+    .monaco-editor {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 16px 0;
+      display: grid;
+      grid-template-columns: 48px 1fr;
+      font: 15px/24px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .margin-view-overlays {
+      text-align: right;
+      padding-right: 12px;
+      color: #6e7681;
+      user-select: none;
+    }
+    .line-numbers, .view-line {
+      height: 24px;
+      line-height: 24px;
+      white-space: pre;
+    }
+    .view-lines {
+      position: relative;
+      padding-left: 12px;
+    }
+  </style>
+</head>
+<body>
+  <section class="panel" id="controls">
+    <h1>Deploy Preview</h1>
+    <p>Trigger a build and inspect the generated configuration.</p>
+    <button id="run-build" type="button">Run preview check</button>
+    <div id="status">Idle</div>
+    <div id="confirm-card" hidden>
+      <strong>Ready to publish</strong>
+      <p>Preview passed all checks.</p>
+      <button id="approve" type="button">Approve</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div role="tab" aria-selected="true" aria-label="deploy.ts, editor">deploy.ts</div>
+    <div class="monaco-editor">
+      <div class="margin-view-overlays">
+        <div class="line-numbers">1</div>
+        <div class="line-numbers">2</div>
+        <div class="line-numbers">3</div>
+        <div class="line-numbers">4</div>
+      </div>
+      <div class="view-lines">
+        <div class="view-line">export async function deploy(env: string) {</div>
+        <div class="view-line">  const build = await verifyPreview(env);</div>
+        <div class="view-line">  return publishArtifact(build.id);</div>
+        <div class="view-line">}</div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const runButton = document.getElementById('run-build');
+    const status = document.getElementById('status');
+    const confirmCard = document.getElementById('confirm-card');
+    const approveButton = document.getElementById('approve');
+
+    runButton.addEventListener('click', () => {
+      status.textContent = 'Running checks...';
+      setTimeout(() => {
+        status.textContent = 'Checks passed.';
+        confirmCard.hidden = false;
+      }, 300);
+    });
+
+    approveButton.addEventListener('click', () => {
+      confirmCard.hidden = true;
+      status.textContent = 'Published preview.';
+    });
+  </script>
+</body>
+</html>

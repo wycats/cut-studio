@@ -7,17 +7,27 @@ import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { expect } from '../src/expect.ts';
-import { exportCut } from '../src/exporter.ts';
-import { openExportHost } from '../src/playwright-host.ts';
-import { openProject, sampleRoot } from '../src/project.ts';
-import { ClipSchema, previewLabel, type Rect } from '../src/schema.ts';
-import { startStudio } from '../src/studio-server.ts';
-import { canvas, takeFor } from '../src/timeline.ts';
+import {
+  ClipSchema,
+  canvas,
+  compose,
+  previewLabel,
+  renderOverlay,
+  takeFor,
+  type Rect,
+} from '../src/core/index.ts';
+import { exportCut, openExportHost, openProject, sampleRoot, startStudio } from '../src/node/index.ts';
+import { extractMonacoCodeMap } from '../src/vscode/index.ts';
+import { recordWebExample } from '../examples/web/record.ts';
 
 async function inStudio(
   t: TestContext,
   run: (page: Page, root: string) => Promise<void>,
-  { pins = [], preview = false }: { pins?: string[]; preview?: boolean } = {},
+  {
+    pins = [],
+    preview = false,
+    allowConsoleErrors,
+  }: { pins?: string[]; preview?: boolean; allowConsoleErrors?: RegExp } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'studio-smoke-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -27,7 +37,7 @@ async function inStudio(
     const { takes, cut } = store.project;
     const clip = cut.clips[0];
     expect(clip, 'Missing sample clip');
-    takeFor(takes, clip.take).provenance.buildTarget = 'internal-preview';
+    takeFor(takes, clip.take).policy = { disclosure: { text: previewLabel, tint: 'preview' } };
     clip.tint = 'preview';
     clip.boundary = previewLabel;
   }
@@ -39,7 +49,9 @@ async function inStudio(
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
-      if (message.type() === 'error') errors.push(message.text());
+      if (message.type() === 'error' && !allowConsoleErrors?.test(message.text())) {
+        errors.push(message.text());
+      }
     });
 
     await page.goto(server.origin);
@@ -60,14 +72,17 @@ test('add a new preview recording from the library and reopen the saved sequence
   const root = await inStudio(t, async (page, directory) => {
     const path = join(directory, 'takes', 'blob-connect', 'abc12345-6789');
     await cp(join(sampleRoot, 'studio', 'example'), path, { recursive: true });
-    const metadata = join(path, 'provenance.json');
-    const provenance = JSON.parse(await readFile(metadata, 'utf8'));
-    await writeFile(metadata, JSON.stringify({ ...provenance, buildTarget: 'internal-preview' }));
+    const metadata = join(path, 'take.json');
+    const manifest = JSON.parse(await readFile(metadata, 'utf8'));
+    await writeFile(metadata, JSON.stringify({
+      ...manifest,
+      policy: { disclosure: { text: previewLabel, tint: 'preview' } },
+    }));
 
     const toggle = page.getByRole('button', { name: 'Media', exact: true });
     await toggle.click();
     const row = page.locator('.take').filter({ hasText: 'Blob Connect' });
-    await row.getByTitle('Internal preview').waitFor();
+    await row.getByTitle(previewLabel).waitFor();
     await row.locator('img').evaluate(image => (image as HTMLImageElement).decode());
     assert.match(await row.innerText(), /7\.0s/);
     assert.doesNotMatch(await row.innerText(), /abc12345/);
@@ -76,9 +91,9 @@ test('add a new preview recording from the library and reopen the saved sequence
 
     await row.getByRole('button', { name: /^Add / }).click();
     await badge.waitFor();
-    const blocks = page.locator('.timeline #clips [aria-pressed]');
+    const blocks = page.locator('.timeline #clips .clip-select');
     assert.equal(await blocks.count(), 2);
-    assert.equal(await blocks.last().getAttribute('aria-pressed'), 'true');
+    assert.equal(await blocks.last().getAttribute('aria-current'), 'true');
     assert.equal(await page.getByLabel('Chapter title').inputValue(), 'Blob Connect');
     assert.equal(await page.getByLabel('Boundary text').inputValue(), previewLabel);
     assert.ok(await page.getByLabel('Boundary text').isDisabled());
@@ -114,13 +129,19 @@ test('skim an unused video, drop before the intro and append again by double-cli
   await inStudio(t, async (page, directory) => {
     const path = join(directory, 'takes', 'review-changes', 'one');
     await cp(join(sampleRoot, 'studio', 'example'), path, { recursive: true });
-    const metadata = join(path, 'provenance.json');
-    const provenance = JSON.parse(await readFile(metadata, 'utf8'));
+    const metadata = join(path, 'take.json');
+    const manifest = JSON.parse(await readFile(metadata, 'utf8'));
     await writeFile(metadata, JSON.stringify({
-      ...provenance,
-      media: 'capture.mp4',
-      width: 160,
-      height: 90,
+      ...manifest,
+      media: {
+        kind: 'video',
+        file: 'capture.mp4',
+        width: 160,
+        height: 90,
+        scale: 1,
+        fps: 30,
+        frameCount: 210,
+      },
     }));
     await promisify(execFile)('ffmpeg', [
       '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30:duration=7',
@@ -145,12 +166,12 @@ test('skim an unused video, drop before the intro and append again by double-cli
     await page.locator('#stage').hover();
     await waitForFrame(1.05);
 
-    const blocks = page.locator('#clips [aria-pressed]');
+    const blocks = page.locator('#clips .clip-select');
     const titles = page.locator('#clips .clip-title');
     await card.dragTo(blocks.first(), { targetPosition: { x: 4, y: 20 } });
     await blocks.nth(1).waitFor();
     assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio']);
-    assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
+    assert.equal(await blocks.first().getAttribute('aria-current'), 'true');
     await blocks.first().locator('canvas.thumbnail').waitFor({ state: 'visible' });
     assert.equal(await blocks.first().locator('video').count(), 0);
     assert.equal(await blocks.last().locator('.clip-opening').isVisible(), false);
@@ -163,13 +184,13 @@ test('skim an unused video, drop before the intro and append again by double-cli
     await card.dblclick();
     await blocks.nth(2).waitFor();
     assert.deepEqual(await titles.allTextContents(), ['Review Changes', 'Studio', 'Review Changes']);
-    assert.equal(await blocks.last().getAttribute('aria-pressed'), 'true');
+    assert.equal(await blocks.last().getAttribute('aria-current'), 'true');
   });
 });
 
 test('navigate, reorder at a drop edge and remove clips with undo and redo', async t => {
   await inStudio(t, async page => {
-    const blocks = page.locator('#clips [aria-pressed]');
+    const blocks = page.locator('#clips .clip-select');
     const titles = page.locator('#clips .clip-title');
     const chapter = page.getByLabel('Chapter title');
 
@@ -182,7 +203,7 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle', 'Finale']);
 
     await blocks.first().press('Space');
-    assert.equal(await blocks.first().getAttribute('aria-pressed'), 'true');
+    assert.equal(await blocks.first().getAttribute('aria-current'), 'true');
 
     await page.getByRole('button', { name: /^verified ·/ }).click();
     const progress = await blocks.first().evaluate(node =>
@@ -268,7 +289,7 @@ test('target on the full take, cancel back to the selection, and retarget withou
   await inStudio(t, async page => {
     const punch = page.locator('#punches');
     const spot = page.locator('#spotlights');
-    const bars = page.locator('#lanes .bar[aria-pressed=true]');
+    const bars = page.locator('#lanes .bar[aria-selected=true]');
     const inspector = page.locator('#inspector');
     const project = page.getByRole('button', { name: 'project', exact: true });
     const mask = page.locator('#overlay path[fill="black"]');
@@ -397,11 +418,11 @@ test('scrub across lanes, type and remove captions, and restore editing context 
     assert.ok(await page.locator('#redo').isDisabled());
 
     await page.locator('#punches').click();
-    await page.locator('#clips [aria-pressed]').last().click();
+    await page.locator('#clips .clip-select').last().click();
     assert.equal(await page.locator('#targets button').count(), 0);
     assert.equal(await page.locator('#current-event').innerText(), 'Opening card');
     await page.keyboard.press('Control+z');
-    assert.equal(await page.locator('#clips [aria-pressed]').first().getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#clips .clip-select').first().getAttribute('aria-current'), 'true');
     assert.equal(await position(), 5900);
     assert.equal(await caption.inputValue(), 'New text');
   }, { pins: ['studio@example', 'studio@example'] });
@@ -444,7 +465,7 @@ async function assertAligned(page: Page) {
 test('stage text follows the playhead and edits the selected caption as one change', async t => {
   await inStudio(t, async page => {
     const caption = page.getByLabel('Caption text');
-    const bar = page.locator('#lanes [data-track=captions] .bar[aria-pressed=true]');
+    const bar = page.locator('#lanes [data-track=captions] .bar[aria-selected=true]');
     const editor = page.getByRole('textbox', { name: 'Caption on stage' });
     const label = page.locator('#overlay').getByText(/Choose a tracked/);
     const original = await label.textContent();
@@ -545,7 +566,7 @@ test('the empty gutter previews a new caption and commits creation with its text
 
 test('edit a fitted opening title and boundary directly on the card, then play', async t => {
   await inStudio(t, async page => {
-    await page.locator('#clips [aria-pressed]').last().click();
+    await page.locator('#clips .clip-select').last().click();
     const title = page.getByLabel('Chapter title');
     const editor = page.locator('#stage-text');
     const original = await title.inputValue();
@@ -583,7 +604,7 @@ test('edit a fitted opening title and boundary directly on the card, then play',
 
 test('navigate repeated chapter titles past an unchaptered intro and add a subtitle on stage', async t => {
   await inStudio(t, async page => {
-    const clips = page.locator('#clips [aria-pressed]');
+    const clips = page.locator('#clips .clip-select');
     const stage = page.locator('#overlay');
     const add = page.getByRole('button', { name: 'Add subtitle…' });
     const editor = page.getByRole('textbox', { name: 'Subtitle on stage' });
@@ -592,7 +613,7 @@ test('navigate repeated chapter titles past an unchaptered intro and add a subti
     await clips.nth(1).click();
     await page.locator('#show').click();
     await stage.locator('[data-state=upcoming]').click();
-    assert.equal(await clips.last().getAttribute('aria-pressed'), 'true');
+    assert.equal(await clips.last().getAttribute('aria-current'), 'true');
     assert.equal(await stage.locator('[data-field=chapter]').getAttribute('opacity'), '1');
 
     await add.hover();
@@ -619,7 +640,7 @@ test('navigate repeated chapter titles past an unchaptered intro and add a subti
     await subtitle.click();
     await editor.fill('Ship it.');
     await stage.locator('[data-state=done]').click();
-    assert.equal(await clips.nth(1).getAttribute('aria-pressed'), 'true');
+    assert.equal(await clips.nth(1).getAttribute('aria-current'), 'true');
     assert.equal(await subtitle.count(), 0);
     await stage.locator('[data-state=upcoming]').press('Enter');
     assert.equal(await subtitle.textContent(), 'Ship it.');
@@ -643,7 +664,7 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     await title.blur();
     assert.equal(await stage.locator('[data-state]').count(), 0);
     assert.equal(await show.locator('[data-state]').count(), 3);
-    await page.locator('#clips [aria-pressed]').nth(1).click();
+    await page.locator('#clips .clip-select').nth(1).click();
     await subtitle.fill(original);
     await show.click();
     assert.equal(await stage.locator('[data-state=done]').textContent(), 'Connect');
@@ -692,7 +713,8 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
   const store = await openProject(root, 'smoke');
   const { cut, takes } = store.project;
   assert.equal(cut.clips[1]?.chapter?.subtitle, revised);
-  takeFor(takes, 'studio@example').provenance.durationMs = 100;
+  const sampleTake = takeFor(takes, 'studio@example');
+  sampleTake.media = { ...sampleTake.media, kind: 'still', file: 'capture.svg', durationMs: 100 };
   cut.clips = cut.clips.map(({ take, chapter }) => ClipSchema.parse({
     take, chapter: { ...chapter, durationMs: 200 },
   }));
@@ -799,7 +821,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     await page.getByRole('button', { name: /^approval-visible ·/ }).click();
     await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
     assert.equal(await end.isVisible(), false);
-    assert.equal(await page.getByRole('button', { name: /^4× Latency/, pressed: true }).count(), 0);
+    assert.equal(await page.locator('#lanes [data-track=compression] .bar[aria-selected=true]').count(), 0);
     await page.getByText('Spotlight — click a region on the stage.').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('button', { name: 'confirm', exact: true }).count(), 0);
@@ -831,7 +853,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
   assert.equal(clip.punches[0]?.startMs, 3000);
 
   const take = takeFor(takes, clip.take);
-  take.provenance.durationMs = 900;
+  take.media = { ...take.media, kind: 'still', file: 'capture.svg', durationMs: 900 };
   take.events = [];
   clip.chapter.durationMs = 100;
   clip.compression = [];
@@ -841,11 +863,16 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
 
   const host = await openExportHost(reopened);
   try {
-    const card = await host.seek(0);
-    const overlay = await host.seek(100);
+    const composition = compose(cut, takes);
+    const card = await host.rasterize(renderOverlay(composition.frameAt(0)));
+    const overlay = await host.rasterize(renderOverlay(composition.frameAt(100)));
     // PNG IHDR color type must remain RGBA across the transition.
     assert.equal(card[25], 6);
     assert.equal(overlay[25], 6);
+
+    // Consecutive identical SVG strings return the cached PNG buffer.
+    const cached = await host.rasterize(renderOverlay(composition.frameAt(100)));
+    assert.equal(cached, overlay);
 
     const movie = join(root, 'test.mp4');
     await exportCut(host, cut, takes, movie);
@@ -857,6 +884,320 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
 
     const captions = await readFile(join(root, 'test.vtt'), 'utf8');
     assert.match(captions, /00:00:00.100 --> 00:00:01.000/);
+  } finally {
+    await host.close();
+  }
+});
+
+test('supports code-range spotlighting via tool drag, symbol picker, inline drag, and undo/redo', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-code-smoke-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const takeDir = join(root, 'takes', 'code', 'one');
+  await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
+  await writeFile(join(takeDir, 'code.json'), JSON.stringify({
+    mode: 'static',
+    file: 'src/compute.ts',
+    x: 0.25,
+    width: 0.65,
+    textX: 0.26,
+    charWidth: 0.005,
+    lines: [
+      { line: 10, y: 0.20, height: 0.05, text: 'export function compute(input: number) {' },
+      { line: 11, y: 0.25, height: 0.05, text: '  const doubled = input * 2;' },
+      { line: 12, y: 0.30, height: 0.05, text: '  return doubled + 1;' },
+      { line: 13, y: 0.35, height: 0.05, text: '}' },
+    ],
+    symbols: [{ name: 'compute', kind: 'function', startLine: 10, endLine: 13 }],
+  }));
+
+  const store = await openProject(root, 'code-smoke', ['code@one']);
+  const server = await startStudio(store);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+
+    await page.goto(server.origin);
+    await page.locator('#lanes > div').first().waitFor();
+
+    // Arm Spotlight and drag across the code grid in tool mode to create a line spotlight.
+    await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
+    const grid = page.locator('#targets .code-grid');
+    await grid.waitFor();
+    const box = await grid.boundingBox();
+    expect(box, 'Missing code grid');
+
+    // Hold Shift to drag whole lines across rows 10..12 in tool mode.
+    await page.keyboard.down('Shift');
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    const afterTool = await page.locator('#detail-value').textContent();
+    assert.ok(afterTool && /L10/.test(afterTool), `Expected line target label, got ${afterTool}`);
+
+    // Inline code drag adjusts the selected code spotlight as one undo step.
+    const inlineEnd = page.locator('#targets .code-handle[data-edge=end]');
+    await inlineEnd.waitFor();
+    const handleBox = await inlineEnd.boundingBox();
+    expect(handleBox, 'Missing inline end handle');
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.9, { steps: 4 });
+    await page.mouse.up();
+
+    const targetAfterInline = await page.locator('#detail-value').textContent();
+    assert.ok(targetAfterInline && /compute|L10/.test(targetAfterInline), `Expected line target label, got ${targetAfterInline}`);
+
+    // Undo reverts the inline drag in one step; undo again removes the spotlight.
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    assert.equal(await page.locator('#detail-value').textContent(), afterTool);
+    await page.keyboard.press('Control+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
+    await page.keyboard.press('Control+Shift+z');
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test('reloads clean external disk edits and detects 409 conflict when dirty', async t => {
+  await inStudio(t, async (page, root) => {
+    await page.getByRole('button', { name: 'Save cut' }).click();
+    await page.getByText('Saved', { exact: true }).waitFor();
+
+    // External edit while clean is picked up via reload.
+    const cutPath = join(root, 'cuts', 'smoke.json');
+    const saved = JSON.parse(await readFile(cutPath, 'utf8'));
+    await writeFile(cutPath, JSON.stringify({ ...saved, inset: 0.92 }, null, 2) + '\n');
+    await page.waitForFunction(() => (document.getElementById('inset') as HTMLInputElement | null)?.value === '92');
+
+    // Make the tab dirty, then write a conflicting edit to disk.
+    await page.locator('#inset').focus();
+    await page.locator('#inset').press('ArrowRight');
+    assert.equal(await page.locator('#status').innerText(), 'Unsaved');
+
+    await writeFile(cutPath, JSON.stringify({ ...saved, inset: 0.86 }, null, 2) + '\n');
+    const [response] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/cut') && res.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Save cut' }).click(),
+    ]);
+    assert.equal(response.status(), 409);
+
+    // Explicit conflict actions appear and a second plain Save still does not overwrite disk silently.
+    await page.getByRole('button', { name: 'Reload theirs' }).waitFor();
+    await page.getByRole('button', { name: 'Overwrite with mine' }).waitFor();
+    const [secondPlainSave] = await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/cut') && res.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Save cut' }).click(),
+    ]);
+    assert.equal(secondPlainSave.status(), 409);
+
+    // Choosing "Reload theirs" loads the disk edit (86%) and clears the conflict.
+    await page.getByRole('button', { name: 'Reload theirs' }).click();
+    await page.waitForFunction(() => (document.getElementById('inset') as HTMLInputElement | null)?.value === '86');
+    assert.equal(await page.locator('#conflict').isVisible(), false);
+
+    // Trigger another conflict and choose "Overwrite with mine" to explicitly persist our value.
+    await page.locator('#inset').focus();
+    await page.locator('#inset').press('ArrowRight');
+    const expectedOurs = await page.locator('#inset').inputValue();
+    await writeFile(cutPath, JSON.stringify({ ...saved, inset: 0.84 }, null, 2) + '\n');
+    await Promise.all([
+      page.waitForResponse(res => res.url().endsWith('/api/cut') && res.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Save cut' }).click(),
+    ]);
+    await page.getByRole('button', { name: 'Overwrite with mine' }).click();
+    await page.getByText('Saved', { exact: true }).waitFor();
+    assert.equal(await page.locator('#conflict').isVisible(), false);
+    const persisted = JSON.parse(await readFile(cutPath, 'utf8'));
+    assert.equal(Number((persisted.inset * 100).toFixed(1)), Number(expectedOurs));
+  }, { allowConsoleErrors: /status of 409 \(Conflict\)/ });
+});
+
+test('prevents stray-click code retargeting, deletes focused clip, and preserves stage focus', async t => {
+  await inStudio(t, async page => {
+    // 1. Stray click on code while a region spotlight ('review') is selected must NOT retarget it.
+    const spotBar = page.locator('#lanes [data-track=spotlights] .bar').first();
+    await spotBar.click();
+    assert.equal(await page.locator('#detail-value').textContent(), 'review');
+    assert.equal(await page.locator('#targets .inline-code-grid').count(), 0);
+    const stageBox = await page.locator('#stage').boundingBox();
+    expect(stageBox, 'Missing stage box');
+    await page.mouse.click(stageBox.x + stageBox.width * 0.25, stageBox.y + stageBox.height * 0.78);
+    assert.equal(await page.locator('#detail-value').textContent(), 'review');
+
+    // 2. Stage focus survives ArrowRight frame step and Enter-commit on stage text.
+    const captionGroup = page.locator('#overlay [data-field=caption][role=button]');
+    await page.getByRole('button', { name: /^prompt-submitted ·/ }).click();
+    await captionGroup.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-field')),
+      'caption',
+    );
+    await captionGroup.press('Enter');
+    await page.locator('#stage-text').fill('Focused commit');
+    await page.locator('#stage-text').press('Enter');
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-field')),
+      'caption',
+    );
+
+    // 3. Pressing Delete while a filmstrip clip is focused removes the clip (with undo), not the selected bar.
+    await spotBar.click();
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    const clips = page.locator('#clips .clip-select');
+    assert.equal(await clips.count(), 2);
+    await clips.last().focus();
+    await page.keyboard.press('Delete');
+    assert.equal(await clips.count(), 1);
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
+    await page.keyboard.press('Control+z');
+    assert.equal(await clips.count(), 2);
+  }, { pins: ['studio@example', 'studio@example'] });
+});
+
+test('encodes full 2x Retina dimensions (2560x1440) when deviceScaleFactor is 2', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-retina-smoke-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const takeDir = join(root, 'takes', 'retina', 'one');
+  await cp(join(sampleRoot, 'studio', 'example'), takeDir, { recursive: true });
+  const manifestPath = join(takeDir, 'take.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  await writeFile(manifestPath, JSON.stringify({
+    ...manifest,
+    media: {
+      kind: 'still',
+      file: 'capture.svg',
+      width: 2560,
+      height: 1440,
+      scale: 2,
+      durationMs: 200,
+    },
+  }, null, 2));
+  await writeFile(join(takeDir, 'events.jsonl'), '');
+
+  const store = await openProject(root, 'retina-smoke', ['retina@one']);
+  const { cut, takes } = store.project;
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'retina.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+    ]);
+    assert.equal(stdout.trim(), '2560,1440,6');
+  } finally {
+    await host.close();
+  }
+});
+
+test('extractMonacoCodeMap reads Monaco geometry, NBSP text, symbols, and geometry-only mode', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    // Render out-of-order virtualized .view-line nodes positioned via top, with NBSP indentation.
+    await page.setContent(`
+      <style>
+        body { margin: 0; background: #111; color: #eee; font: 14px/20px monospace; }
+        .editor-instance { position: relative; left: 100px; top: 80px; width: 640px; height: 200px; }
+        .monaco-editor { position: relative; width: 640px; height: 200px; }
+        .margin-view-overlays { position: absolute; left: 0; top: 0; width: 40px; height: 200px; }
+        .view-lines { position: absolute; left: 48px; top: 0; width: 592px; height: 200px; }
+        .line-numbers, .view-line { position: absolute; height: 20px; line-height: 20px; white-space: pre; }
+      </style>
+      <div role="tab" aria-selected="true" aria-label="server.ts, modified">server.ts</div>
+      <div class="editor-instance">
+        <div class="monaco-editor">
+          <div class="margin-view-overlays">
+            <div class="line-numbers" style="top: 40px">12</div>
+            <div class="line-numbers" style="top: 0px">10</div>
+            <div class="line-numbers" style="top: 20px">11</div>
+          </div>
+          <div class="view-lines">
+            <div class="view-line" style="top: 40px"><span>}</span></div>
+            <div class="view-line" style="top: 0px"><span>export function greet() {</span></div>
+            <div class="view-line" style="top: 20px"><span>\u00a0\u00a0return 'hi';</span></div>
+          </div>
+        </div>
+      </div>
+    `);
+
+    const full = await extractMonacoCodeMap(page);
+    assert.ok(full);
+    assert.equal(full.mode, 'static');
+    assert.equal(full.file, 'server.ts');
+    assert.ok(full.charWidth && full.charWidth > 0);
+    assert.deepEqual(full.lines.map(l => l.line), [10, 11, 12]);
+    assert.equal(full.lines[0]?.text, 'export function greet() {');
+    assert.equal(full.lines[1]?.text, "  return 'hi';");
+    assert.deepEqual(full.symbols, [{ name: 'greet', kind: 'function', startLine: 10, endLine: 12 }]);
+
+    const geomOnly = await extractMonacoCodeMap(page, { includeText: false });
+    assert.ok(geomOnly);
+    assert.deepEqual(geomOnly.lines.map(l => l.line), [10, 11, 12]);
+    assert.equal(geomOnly.lines[0]?.text, undefined);
+    assert.deepEqual(geomOnly.symbols, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('generic web recording example records valid v2 evidence with code map and exports MP4 + WebVTT', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-web-example-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const pin = await recordWebExample(root);
+  assert.match(pin, /^web-deploy@/);
+
+  const store = await openProject(root, 'web-demo', [pin]);
+  const { cut, takes } = store.project;
+  const take = takeFor(takes, pin);
+  assert.equal(take.media.kind, 'video');
+  assert.ok(take.media.frameCount > 0);
+  assert.ok(take.events.some(event => event.kind === 'press'));
+  assert.ok(take.events.some(event => event.kind === 'wait-start' && event.reason === 'preview-check'));
+  assert.ok(take.events.some(event => event.kind === 'protect-start' && event.reason === 'approval'));
+  assert.ok(take.bounds.some(frame => frame.boxes.controls));
+  assert.ok(take.bounds.some(frame => frame.boxes.confirm));
+  assert.equal(take.code?.file, 'deploy.ts');
+  assert.deepEqual(take.code?.symbols, [{ name: 'deploy', kind: 'function', startLine: 1, endLine: 4 }]);
+
+  const clip = cut.clips[0];
+  expect(clip, 'Missing recorded web clip');
+  clip.captions = [{ startMs: 0, endMs: 500, text: 'Triggering preview check.' }];
+  clip.spotlights = [{ startMs: 0, endMs: 500, target: 'lines:2' }];
+
+  const host = await openExportHost(store);
+  try {
+    const movie = join(root, 'web-demo.mp4');
+    await exportCut(host, cut, takes, movie);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+    ]);
+    const [w, h, frames] = stdout.trim().split(',').map(Number);
+    assert.equal(w, 1280);
+    assert.equal(h, 720);
+    assert.equal(frames, take.media.frameCount);
+
+    const vtt = await readFile(join(root, 'web-demo.vtt'), 'utf8');
+    assert.match(vtt, /Triggering preview check\./);
   } finally {
     await host.close();
   }

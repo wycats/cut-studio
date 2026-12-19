@@ -178,9 +178,6 @@ importers:
       '@fontsource-variable/geist':
         specifier: 5.3.0
         version: 5.3.0
-      esbuild:
-        specifier: 0.27.3
-        version: 0.27.3
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
@@ -194,6 +191,9 @@ importers:
       '@types/node':
         specifier: 25.0.10
         version: 25.0.10
+      esbuild:
+        specifier: 0.27.3
+        version: 0.27.3
       typescript:
         specifier: 5.9.3
         version: 5.9.3

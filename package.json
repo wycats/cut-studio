@@ -8,12 +8,44 @@
     "url": "https://github.com/wycats/cut-studio.git"
   },
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "packageManager": "pnpm@12.21.0",
+  "bin": {
+    "cut-studio": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "import": "./dist/node/index.js"
+    },
+    "./capture": {
+      "types": "./dist/capture/index.d.ts",
+      "import": "./dist/capture/index.js"
+    },
+    "./vscode": {
+      "types": "./dist/vscode/index.d.ts",
+      "import": "./dist/vscode/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "sample",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "stage": "node src/cli.ts stage",
-    "record": "node src/cli.ts record",
+    "build": "node scripts/build.ts",
+    "prepack": "pnpm run build",
     "studio": "node src/cli.ts studio",
     "export": "node src/cli.ts export",
+    "validate": "node src/cli.ts validate",
+    "takes": "node src/cli.ts takes",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:render": "node --test test/render.smoke.ts",
@@ -21,13 +53,13 @@
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",
-    "esbuild": "0.27.3",
     "jsonc-parser": "3.3.1",
     "playwright-core": "1.66.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "25.0.10",
+    "esbuild": "0.27.3",
     "typescript": "5.9.3",
     "vitest": "5.0.1"
   }

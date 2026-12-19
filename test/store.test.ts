@@ -1,9 +1,8 @@
-import { cp, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { openProject, sampleRoot } from '../src/project.ts';
-import { startStudio } from '../src/studio-server.ts';
+import { openProject, sampleRoot, startStudio } from '../src/node/index.ts';
 
 let root: string;
 
@@ -26,7 +25,7 @@ it('opens pinned filesystem takes and rejects malformed evidence before editing'
   expect(reopened.project.cut.clips.map(c => c.take)).toEqual(['real@one', 'studio@example']);
 
   await writeFile(join(path, 'events.jsonl'), '{"event":"verified"}\n');
-  await expect(openProject(root, 'first')).rejects.toThrow(/schemaVersion/);
+  await expect(openProject(root, 'first')).rejects.toThrow();
   await expect(openProject(root, '../bad')).rejects.toThrow();
   await expect(openProject(root, 'bad', ['../real@one'])).rejects.toThrow();
 });
@@ -46,11 +45,11 @@ it('discovers new recordings by provenance time and loads media on demand', asyn
       await cp(sample, join(scene, id), { recursive: true });
     }
 
-    await writeFile(join(scene, 'broken', 'provenance.json'), '{}');
+    await writeFile(join(scene, 'broken', 'take.json'), '{}');
     const older = new Date('2090-01-01');
     const newer = new Date('2090-01-02');
-    await utimes(join(scene, 'old', 'provenance.json'), older, older);
-    await utimes(join(scene, 'new', 'provenance.json'), newer, newer);
+    await utimes(join(scene, 'old', 'take.json'), older, older);
+    await utimes(join(scene, 'new', 'take.json'), newer, newer);
 
     const listed = await (await get('/api/takes')).json();
     expect(listed).toMatchObject([
@@ -59,7 +58,6 @@ it('discovers new recordings by provenance time and loads media on demand', asyn
         scene: 'search',
         durationMs: 7000,
         media: 'capture.svg',
-        buildTarget: 'marketplace',
         recordedAt: newer.toISOString(),
       },
       { pin: 'search@old' },
@@ -125,6 +123,13 @@ it('streams byte ranges and persists only valid same-origin edits atomically', a
     expect(etag).toBeTruthy();
     expect((await projectRes.json()).cut).toEqual(cut);
 
+    // Conditional refresh returns 304 when unchanged.
+    const notModified = await fetch(`${origin}/api/project`, {
+      headers: { 'if-none-match': etag ?? '' },
+    });
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get('etag')).toBe(etag);
+
     // External edits to the JSON file on disk are visible on reload and reject stale saves.
     const external = { ...cut, inset: 0.9 };
     await writeFile(join(root, 'cuts', 'edit.json'), JSON.stringify(external, null, 2) + '\n');
@@ -158,6 +163,76 @@ it('streams byte ranges and persists only valid same-origin edits atomically', a
     const winner = firstSave.status === 200 ? 0.88 : 0.84;
     const afterConcurrent = await fetch(`${origin}/api/project`);
     expect((await afterConcurrent.json()).cut.inset).toBe(winner);
+  } finally {
+    await server.close();
+  }
+});
+
+it('opens legacy v1 takes read-only with policy disclosures and prunes unreferenced takes from snapshots', async () => {
+  const legacyDir = join(root, 'takes', 'legacy', 'preview-one');
+  await mkdir(legacyDir, { recursive: true });
+  await cp(join(sampleRoot, 'studio', 'example', 'capture.svg'), join(legacyDir, 'capture.svg'));
+  await writeFile(
+    join(legacyDir, 'provenance.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      buildTarget: 'internal-preview',
+      vsixSha256: 'a'.repeat(64),
+      vscodeVersion: '1.116.0',
+      copilotVersion: '0.43.1',
+      modelId: 'claude-sonnet',
+      media: 'capture.svg',
+      width: 1280,
+      height: 720,
+      deviceScaleFactor: 1,
+      durationMs: 4000,
+      fps: 30,
+    }, null, 2) + '\n',
+  );
+  await writeFile(
+    join(legacyDir, 'events.jsonl'),
+    [
+      JSON.stringify({ schemaVersion: 1, tMs: 200, event: 'latency-start', meta: { kind: 'model' } }),
+      JSON.stringify({ schemaVersion: 1, tMs: 2200, event: 'latency-end' }),
+      JSON.stringify({ schemaVersion: 1, tMs: 2500, event: 'cdp-click', meta: { x: 0.5, y: 0.5 } }),
+      JSON.stringify({ schemaVersion: 1, tMs: 3000, event: 'verified' }),
+    ].join('\n') + '\n',
+  );
+  await writeFile(
+    join(legacyDir, 'bounds.jsonl'),
+    JSON.stringify({ schemaVersion: 1, tMs: 0, boxes: { review: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 } } }) + '\n',
+  );
+
+  const store = await openProject(root, 'mix', ['legacy@preview-one', 'studio@example']);
+  const server = await startStudio(store);
+  try {
+    const takesList = await (await fetch(`${server.origin}/api/takes`)).json();
+    expect(takesList.find((t: { pin: string }) => t.pin === 'legacy@preview-one')).toMatchObject({
+      pin: 'legacy@preview-one',
+      scene: 'legacy',
+      durationMs: 4000,
+      badges: [
+        { id: 'disclosure', label: 'Internal preview · Not in Marketplace', tone: 'accent' },
+      ],
+    });
+
+    const projectBefore = await (await fetch(`${server.origin}/api/project`)).json();
+    expect(Object.keys(projectBefore.takes).sort()).toEqual(['legacy@preview-one', 'studio@example']);
+    expect(projectBefore.takes['legacy@preview-one'].policy).toEqual({
+      disclosure: { text: 'Internal preview · Not in Marketplace', tint: 'preview' },
+    });
+    expect(projectBefore.takes['legacy@preview-one'].events).toEqual([
+      { kind: 'wait-start', at: 200, reason: 'model' },
+      { kind: 'wait-end', at: 2200 },
+      { kind: 'press', at: 2500, x: 0.5, y: 0.5 },
+      { kind: 'protect-end', at: 3000 },
+      { kind: 'marker', at: 3000, name: 'verified', label: 'Verified' },
+    ]);
+
+    // Removing the legacy clip prunes it from the project snapshot takes map.
+    await store.save({ schemaVersion: 1, clips: [{ take: 'studio@example' }] });
+    const projectAfter = await (await fetch(`${server.origin}/api/project`)).json();
+    expect(Object.keys(projectAfter.takes)).toEqual(['studio@example']);
   } finally {
     await server.close();
   }

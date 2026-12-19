@@ -1,0 +1,115 @@
+import { fps } from '../core/index.ts';
+import type { Mode } from './state/mode.ts';
+import type { StudioStore } from './state/store.ts';
+
+export interface KeymapContext {
+  store: StudioStore;
+  scrub: HTMLInputElement;
+  togglePlayback: () => void;
+  removeFocusedClip: (clipButton: HTMLElement) => boolean;
+}
+
+interface KeyBinding {
+  match: (event: KeyboardEvent) => boolean;
+  when: (mode: Mode, target: EventTarget | null, ctx: KeymapContext) => boolean;
+  run: (event: KeyboardEvent, ctx: KeymapContext) => void;
+}
+
+function isTextInput(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  return target instanceof HTMLInputElement && ['text', 'number'].includes(target.type);
+}
+
+function focusedFilmstripClip(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof HTMLElement)) return null;
+  const clipButton = target.closest<HTMLElement>('#clips .clip > button.clip-select');
+  return clipButton === target ? clipButton : null;
+}
+
+export function setupKeymap(ctx: KeymapContext): () => void {
+  const bindings: KeyBinding[] = [
+    {
+      match: event => event.key === 'Escape' && !event.repeat,
+      when: mode => mode.kind !== 'dragging',
+      run: (event, { store }) => {
+        if (event.target instanceof HTMLInputElement) event.target.blur();
+        if (store.session.mode.kind === 'targeting') {
+          store.setTool(null);
+        } else {
+          store.select(null);
+        }
+      },
+    },
+    {
+      match: event => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z',
+      when: (mode, target) => mode.kind !== 'dragging' && !isTextInput(target),
+      run: (event, { store }) => {
+        event.preventDefault();
+        if (event.shiftKey) store.redo();
+        else store.undo();
+      },
+    },
+    {
+      match: event => !event.metaKey && !event.ctrlKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'),
+      when: (mode, target, { scrub }) =>
+        mode.kind !== 'dragging' &&
+        !isTextInput(target) &&
+        (!(target instanceof HTMLInputElement) || target === scrub),
+      run: (event, { store }) => {
+        event.preventDefault();
+        const ticksPerMs = fps * 4;
+        const delta = (event.key === 'ArrowLeft' ? -1 : 1) * 1000 / fps;
+        const current = store.derived.frame.outputMs;
+        const next = Math.round((current + delta) * ticksPerMs) / ticksPerMs;
+        store.seek(Math.max(0, Math.min(store.derived.timeline.durationMs, next)));
+      },
+    },
+    {
+      match: event => !event.metaKey && !event.ctrlKey && event.key === ' ',
+      when: (mode, target) =>
+        mode.kind !== 'dragging' &&
+        !isTextInput(target) &&
+        !(target instanceof HTMLInputElement) &&
+        !(target instanceof Element && target.closest('.sequence, #library, #library-panel, #conflict')),
+      run: (event, { togglePlayback }) => {
+        event.preventDefault();
+        if (!event.repeat) togglePlayback();
+      },
+    },
+    {
+      match: event => !event.metaKey && !event.ctrlKey && (event.key === 'Backspace' || event.key === 'Delete'),
+      when: (mode, target, { scrub }) =>
+        mode.kind !== 'dragging' &&
+        mode.kind !== 'targeting' &&
+        !isTextInput(target) &&
+        (!(target instanceof HTMLInputElement) || target === scrub),
+      run: (event, { store, removeFocusedClip }) => {
+        const clipButton = focusedFilmstripClip(event.target);
+        if (clipButton) {
+          if (removeFocusedClip(clipButton)) event.preventDefault();
+          return;
+        }
+
+        if (store.session.selection) {
+          event.preventDefault();
+          store.removeSelection();
+        }
+      },
+    },
+  ];
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey) return;
+
+    const mode = ctx.store.session.mode;
+    for (const binding of bindings) {
+      if (binding.match(event) && binding.when(mode, event.target, ctx)) {
+        binding.run(event, ctx);
+        return;
+      }
+    }
+  };
+
+  document.addEventListener('keydown', onKeyDown);
+  return () => document.removeEventListener('keydown', onKeyDown);
+}

@@ -1,24 +1,25 @@
 import { expect as requireValue } from '../src/expect.ts';
 import { describe, expect, it } from 'vitest';
-import { renderOverlay } from '../src/overlay-svg.ts';
-import { openProject } from '../src/project.ts';
 import {
+  BoundFrameSchema,
   CutManifestSchema,
-  SceneManifestSchema,
-  TakeBoundFrameSchema,
-  TakeEventSchema,
+  EvidenceEventSchema,
+  LegacyTakeEventSchema,
+  TakeManifestV2Schema,
   TakeSchema,
-  previewLabel,
-} from '../src/schema.ts';
-import {
   boxAt,
+  codeRangeBoxes,
   evaluateCutAt,
   layout,
+  parseLineTarget,
+  previewLabel,
+  renderOverlay,
   sourceToOutput,
   takeFor,
   validateCut,
   webVtt,
-} from '../src/timeline.ts';
+} from '../src/core/index.ts';
+import { openProject } from '../src/node/index.ts';
 
 async function fixture() {
   const { project } = await openProject(import.meta.dirname, 'test');
@@ -31,20 +32,26 @@ async function fixture() {
 }
 
 describe('versioned evidence', () => {
-  it('keeps scene identity separate from editorial data', () => {
-    const scene = {
-      schemaVersion: 1,
-      id: 'blob-connect',
-      profile: 'internal',
-      fixture: 'linked-app-unused-store',
-      driver: 'blob.connect',
-      requires: ['kit-ready'],
-      until: 'development-verified',
+  it('keeps immutable take manifests separate from editorial data', () => {
+    const manifest = {
+      schemaVersion: 2 as const,
+      media: {
+        kind: 'still' as const,
+        file: 'capture.svg' as const,
+        width: 1280,
+        height: 720,
+        scale: 1 as const,
+        durationMs: 3000,
+      },
+      provenance: {
+        recordedAt: '2026-01-01T00:00:00.000Z',
+        producer: { name: 'test-producer' },
+      },
     };
 
-    expect(SceneManifestSchema.parse(scene)).toEqual(scene);
-    expect(SceneManifestSchema.safeParse({ ...scene, captions: [] }).success).toBe(false);
-    expect(TakeEventSchema.safeParse({ schemaVersion: 2, event: 'verified', tMs: 1 }).success).toBe(false);
+    expect(TakeManifestV2Schema.parse(manifest)).toEqual(manifest);
+    expect(TakeManifestV2Schema.safeParse({ ...manifest, captions: [] }).success).toBe(false);
+    expect(LegacyTakeEventSchema.safeParse({ schemaVersion: 2, event: 'verified', tMs: 1 }).success).toBe(false);
   });
 
   it('rejects unbounded rectangles, unordered frames and invalid time tracks', async () => {
@@ -53,7 +60,7 @@ describe('versioned evidence', () => {
     requireValue(frame, 'Missing example bounds');
     const badBox = { x: 0.9, width: 0.2, y: 0, height: 1 };
 
-    expect(() => TakeBoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
+    expect(() => BoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
     expect(() => TakeSchema.parse({ ...take, bounds: [frame, frame] })).toThrow();
     expect(CutManifestSchema.parse({ ...cut, clips: [clip, clip] }).clips).toHaveLength(2);
 
@@ -63,14 +70,16 @@ describe('versioned evidence', () => {
 
   it('requires latency evidence and preserves confirmation through verification', async () => {
     const { cut, clip, takes, take } = await fixture();
-    const wait = take.events.slice(1, 3);
-    take.events.splice(4, 0, ...wait.map((event, i) => ({ ...event, tMs: 3100 + i * 900 })));
+    take.events.splice(5, 0,
+      { kind: 'wait-start', at: 3100, reason: 'model' },
+      { kind: 'wait-end', at: 4000 },
+    );
     clip.compression = [{ startMs: 3100, endMs: 4000, rate: 4 }];
 
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
 
     clip.compression = [{ startMs: 900, endMs: 2000, rate: 4 }];
-    take.events.splice(2, 0, TakeEventSchema.parse({ schemaVersion: 1, event: 'retry', tMs: 1700 }));
+    take.events.splice(2, 0, EvidenceEventSchema.parse({ kind: 'marker', name: 'retry', at: 1700 }));
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
   });
 });
@@ -119,7 +128,7 @@ describe('deterministic timeline', () => {
   it('resolves lines:start-end spotlight and punch targets from take.code geometry', async () => {
     const { cut, clip, takes, take, at } = await fixture();
     take.code = {
-      schemaVersion: 1,
+      mode: 'static',
       file: 'packages/blob-setup/src/connection-work.ts',
       x: 0.25,
       width: 0.65,
@@ -304,9 +313,9 @@ describe('deterministic timeline', () => {
       { ...first, tMs: 4500, boxes: {} },
     );
     clip.punches = [...clip.spotlights];
-    take.provenance.deviceScaleFactor = 2;
-    take.provenance.width = 2560;
-    take.provenance.height = 1440;
+    take.media.scale = 2;
+    take.media.width = 2560;
+    take.media.height = 1440;
 
     const start = at(1920);
     const end = at(2500);
@@ -337,7 +346,7 @@ describe('deterministic timeline', () => {
 
   it('renders the preview disclosure through opening cards and escapes both caption formats', async () => {
     const { clip, cut, takes, take, at } = await fixture();
-    take.provenance.buildTarget = 'internal-preview';
+    take.policy = { disclosure: { text: previewLabel, tint: 'preview' } };
     expect(() => validateCut(cut, takes)).toThrow(/disclosure/);
 
     clip.boundary = previewLabel;
@@ -353,5 +362,63 @@ describe('deterministic timeline', () => {
     expect(overlay).toEqual(renderOverlay(at(1500)));
     expect(webVtt(cut, takes)).toBe('WEBVTT\n\n00:00:00.500 --> 00:00:01.800\n&lt;tag&gt; &amp; notes\n\n');
     expect(at(1800).caption).toBeNull();
+  });
+
+  it('rejects reversed line or column targets and handles partial visibility and missing metrics', () => {
+    expect(parseLineTarget('lines:42-40')).toBeUndefined();
+    expect(parseLineTarget('lines:40:20-40:6')).toBeUndefined();
+    expect(parseLineTarget('lines:40:6-40:20')).toEqual({
+      startLine: 40,
+      endLine: 40,
+      startCol: 6,
+      endCol: 20,
+    });
+
+    const partial = codeRangeBoxes({
+      mode: 'static',
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      lines: [
+        { line: 40, y: 0.2, height: 0.05 },
+        { line: 41, y: 0.25, height: 0.05 },
+      ],
+      symbols: [],
+    }, { startLine: 38, endLine: 41 });
+    expect(partial).toHaveLength(1);
+    expect(partial![0]!.x).toBeCloseTo(0.2);
+    expect(partial![0]!.y).toBeCloseTo(0.2);
+    expect(partial![0]!.width).toBeCloseTo(0.6);
+    expect(partial![0]!.height).toBeCloseTo(0.1);
+
+    // Without charWidth, column selections fall back to whole-line boxes.
+    const noCharWidth = codeRangeBoxes({
+      mode: 'static',
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      lines: [{ line: 40, y: 0.2, height: 0.05, text: 'hello world' }],
+      symbols: [],
+    }, { startLine: 40, endLine: 40, startCol: 2, endCol: 5 });
+    expect(noCharWidth).toHaveLength(1);
+    expect(noCharWidth![0]!.x).toBeCloseTo(0.2);
+    expect(noCharWidth![0]!.y).toBeCloseTo(0.2);
+    expect(noCharWidth![0]!.width).toBeCloseTo(0.6);
+    expect(noCharWidth![0]!.height).toBeCloseTo(0.05);
+
+    // Without text, charWidth still resolves safely on explicit columns.
+    const noText = codeRangeBoxes({
+      mode: 'static',
+      file: 'src/a.ts',
+      x: 0.2,
+      width: 0.6,
+      textX: 0.22,
+      charWidth: 0.01,
+      lines: [{ line: 40, y: 0.2, height: 0.05 }],
+      symbols: [],
+    }, { startLine: 40, endLine: 40, startCol: 2, endCol: 5 });
+    expect(noText).toHaveLength(1);
+    expect(noText![0]!.x).toBeCloseTo(0.23);
+    expect(noText![0]!.width).toBeCloseTo(0.04);
   });
 });
