@@ -1,5 +1,5 @@
 import type { Page } from 'playwright-core';
-import type { CodeObserver } from '../capture/index.ts';
+import type { CodeObserver } from './code.ts';
 import { CodeMapSchema, type CodeMap, type CodeSymbol } from '../core/index.ts';
 
 export interface MonacoCodeMapOptions {

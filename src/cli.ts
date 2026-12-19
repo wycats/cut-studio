@@ -9,23 +9,123 @@ import { expect } from './expect.ts';
 import {
   exportCut,
   listTakesInRoot,
+  loadProjectConfig,
   openExportHost,
   openProject,
+  resolveProjectPaths,
+  runScene,
   startStudio,
+  type LoadedProjectConfig,
 } from './node/index.ts';
 import { createMacStage } from './vscode/index.ts';
 
 const usage = `Usage:
-  cut-studio studio [name] [pins...] [--root <dir>] [--port <port>]
-  cut-studio export [name] [pins...] [--root <dir>] [--out <file.mp4>]
-  cut-studio validate [name] [--root <dir>]
-  cut-studio takes [--root <dir>] [--sample]
-  cut-studio vscode stage open <workspace> [--profile <name>] [--vsix <path>] [--port <port>]
-  cut-studio vscode stage status [--profile <name>]
-  cut-studio vscode stage close [--profile <name>]`;
+  cut-studio record <scene> [--cdp <url>] [--rehearse] [--fixture <name-or-path>] [--root <dir>] [--config <path>]
+  cut-studio scenes [--config <path>]
+  cut-studio stage open <profile> <workspace> [--vsix <path>] [--port <port>] [--config <path>]
+  cut-studio stage status [profile] [--config <path>]
+  cut-studio stage close <profile> [--config <path>]
+  cut-studio studio [cut] [pins...] [--root <dir>] [--port <port>] [--config <path>]
+  cut-studio export [cut] [pins...] [--root <dir>] [--out <file.mp4>] [--config <path>]
+  cut-studio validate [cut] [--root <dir>] [--config <path>]
+  cut-studio takes [--root <dir>] [--sample] [--config <path>]
+  cut-studio vscode stage <open|status|close> ...   (zero-config fallback)`;
 
-function resolveRoot(flag: string | undefined): string {
-  return resolve(flag ?? process.env.CUT_STUDIO_ROOT ?? process.cwd());
+function requireConfig(loaded: LoadedProjectConfig, command: string) {
+  if (!loaded.config) {
+    throw new Error(
+      `No cut-studio.config.ts found for "${command}". Create a cut-studio.config.ts or pass --config <path>.`,
+    );
+  }
+  return loaded.config;
+}
+
+async function runConfiguredStage(args: string[]) {
+  const [action, ...rest] = args;
+  const { positionals, values } = parseArgs({
+    args: rest,
+    allowPositionals: true,
+    options: {
+      vsix: { type: 'string' },
+      port: { type: 'string' },
+      config: { type: 'string' },
+    },
+  });
+
+  const loaded = await loadProjectConfig({ config: values.config });
+  const config = requireConfig(loaded, `stage ${action ?? ''}`.trim());
+  const stage = config.stage;
+  if (!stage) {
+    throw new Error(
+      'No stage is configured in cut-studio.config.ts. Define stage with defineVscodeStage(...) or use "cut-studio vscode stage" for ad hoc stages.',
+    );
+  }
+
+  const profileNames = Object.keys(stage.profiles);
+  function assertProfile(name: string): string {
+    if (!Object.hasOwn(stage!.profiles, name)) {
+      throw new Error(`Unknown stage profile "${name}" (configured: ${profileNames.join(', ')})`);
+    }
+    return name;
+  }
+
+  if (action === 'status') {
+    if (positionals.length > 1) {
+      throw new Error('Expected: cut-studio stage status [profile]');
+    }
+
+    if (positionals[0]) {
+      const profile = assertProfile(positionals[0]);
+      const handle = await stage.statusProfile(profile, { configDir: loaded.configDir });
+      console.log(`${profile}: ${handle ? `${handle.cdpUrl} (pid ${handle.pid})` : 'closed'}`);
+      return;
+    }
+
+    const failures: string[] = [];
+    for (const profile of profileNames) {
+      try {
+        const handle = await stage.statusProfile(profile, { configDir: loaded.configDir });
+        console.log(`${profile}: ${handle ? `${handle.cdpUrl} (pid ${handle.pid})` : 'closed'}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.log(`${profile}: error (${message})`);
+        failures.push(`${profile}: ${message}`);
+      }
+    }
+
+    if (failures.length) {
+      throw new Error(`Stage status check failed (${failures.join('; ')})`);
+    }
+    return;
+  }
+
+  if (action === 'close') {
+    if (positionals.length !== 1 || !positionals[0]) {
+      throw new Error('Expected: cut-studio stage close <profile>');
+    }
+    const profile = assertProfile(positionals[0]);
+    await stage.closeProfile(profile, { configDir: loaded.configDir });
+    console.log(`${profile}: closed`);
+    return;
+  }
+
+  if (action === 'open') {
+    const [profileArg, workspace] = positionals;
+    if (!profileArg || !workspace || positionals.length !== 2) {
+      throw new Error('Expected: cut-studio stage open <profile> <workspace>');
+    }
+    const profile = assertProfile(profileArg);
+    console.log(`Opening isolated ${profile} VS Code stage; startup may activate it.`);
+    const handle = await stage.openProfile(profile, workspace, {
+      configDir: loaded.configDir,
+      ...(values.vsix !== undefined ? { vsix: values.vsix } : {}),
+      ...(values.port !== undefined ? { port: Number(values.port) } : {}),
+    });
+    console.log(`Stage ready: ${handle.cdpUrl}`);
+    return;
+  }
+
+  throw new Error('Expected: cut-studio stage <open|status|close>');
 }
 
 async function runVscodeStage(args: string[]) {
@@ -71,7 +171,7 @@ async function runVscodeStage(args: string[]) {
     throw new Error('Expected one workspace directory');
   }
 
-  console.log(`Opening isolated ${profile} VS Code stage; startup may activate the window.`);
+  console.log(`Opening isolated ${profile} VS Code stage; startup may activate it.`);
   const handle = await stage.open(profile, workspace, {
     ...(values.vsix !== undefined ? { vsix: values.vsix } : {}),
     ...(values.port !== undefined ? { port: Number(values.port) } : {}),
@@ -86,6 +186,11 @@ export async function runCli(argv: string[]) {
     return;
   }
 
+  if (command === 'stage') {
+    await runConfiguredStage(args);
+    return;
+  }
+
   if (command === 'vscode') {
     const [sub, ...rest] = args;
     if (sub !== 'stage') {
@@ -95,15 +200,68 @@ export async function runCli(argv: string[]) {
     return;
   }
 
+  if (command === 'scenes') {
+    const { values } = parseArgs({
+      args,
+      options: { config: { type: 'string' } },
+    });
+    const loaded = await loadProjectConfig({ config: values.config });
+    const config = requireConfig(loaded, 'scenes');
+    const scenes = config.scenes ?? {};
+    for (const [id, scene] of Object.entries(scenes)) {
+      const target = scene.profile ? `${scene.kind}:${scene.profile}` : scene.kind;
+      const extras = [
+        ...(scene.fixtureName ? [`fixture:${scene.fixtureName}`] : []),
+        ...(scene.supportsRehearse ? ['rehearse'] : []),
+      ];
+      console.log(`${id}\t${target}${extras.length ? `\t${extras.join(' ')}` : ''}`);
+    }
+    return;
+  }
+
+  if (command === 'record') {
+    const { positionals, values } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        cdp: { type: 'string' },
+        rehearse: { type: 'boolean' },
+        fixture: { type: 'string' },
+        root: { type: 'string' },
+        config: { type: 'string' },
+      },
+    });
+    const [sceneId] = positionals;
+    expect(sceneId, 'Expected a scene ID');
+    if (positionals.length !== 1) {
+      throw new Error('Expected one scene ID');
+    }
+
+    const loaded = await loadProjectConfig({ config: values.config });
+    const config = requireConfig(loaded, 'record');
+    const pin = await runScene(config, sceneId, {
+      configDir: loaded.configDir,
+      root: values.root,
+      cdp: values.cdp,
+      rehearse: values.rehearse,
+      fixture: values.fixture,
+    });
+    console.log(`Recorded ${pin}`);
+    return;
+  }
+
   if (command === 'takes') {
     const { values } = parseArgs({
       args,
       options: {
         root: { type: 'string' },
         sample: { type: 'boolean' },
+        config: { type: 'string' },
       },
     });
-    const takes = await listTakesInRoot(resolveRoot(values.root), values.sample ?? false);
+    const loaded = await loadProjectConfig({ config: values.config });
+    const { root } = resolveProjectPaths(loaded, { root: values.root });
+    const takes = await listTakesInRoot(root, values.sample ?? false);
     for (const take of takes) {
       const badges = take.badges.map(badge => `[${badge.label}]`).join(' ');
       console.log(`${take.pin}\t${take.durationMs}ms\t${take.media}${badges ? `\t${badges}` : ''}`);
@@ -115,10 +273,17 @@ export async function runCli(argv: string[]) {
     const { positionals, values } = parseArgs({
       args,
       allowPositionals: true,
-      options: { root: { type: 'string' } },
+      options: {
+        root: { type: 'string' },
+        config: { type: 'string' },
+      },
     });
-    const [name = 'example'] = positionals;
-    const root = resolveRoot(values.root);
+    const [positionalCut] = positionals;
+    const loaded = await loadProjectConfig({ config: values.config });
+    const { root, defaultCut: name } = resolveProjectPaths(loaded, {
+      root: values.root,
+      cut: positionalCut,
+    });
     if (name !== 'example') {
       await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
     }
@@ -137,10 +302,15 @@ export async function runCli(argv: string[]) {
       options: {
         root: { type: 'string' },
         port: { type: 'string' },
+        config: { type: 'string' },
       },
     });
-    const [name = 'example', ...pins] = positionals;
-    const root = resolveRoot(values.root);
+    const [positionalCut, ...pins] = positionals;
+    const loaded = await loadProjectConfig({ config: values.config });
+    const { root, defaultCut: name } = resolveProjectPaths(loaded, {
+      root: values.root,
+      cut: positionalCut,
+    });
     const store = await openProject(root, name, pins);
 
     const parsedPort = Number(values.port ?? process.env.PORT);
@@ -157,10 +327,15 @@ export async function runCli(argv: string[]) {
       options: {
         root: { type: 'string' },
         out: { type: 'string' },
+        config: { type: 'string' },
       },
     });
-    const [name = 'example', ...pins] = positionals;
-    const root = resolveRoot(values.root);
+    const [positionalCut, ...pins] = positionals;
+    const loaded = await loadProjectConfig({ config: values.config });
+    const { root, defaultCut: name } = resolveProjectPaths(loaded, {
+      root: values.root,
+      cut: positionalCut,
+    });
     if (name !== 'example' && !pins.length) {
       await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
     }

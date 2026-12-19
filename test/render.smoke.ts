@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -16,8 +17,22 @@ import {
   takeFor,
   type Rect,
 } from '../src/core/index.ts';
-import { exportCut, openExportHost, openProject, sampleRoot, startStudio } from '../src/node/index.ts';
-import { extractMonacoCodeMap } from '../src/vscode/index.ts';
+import {
+  baseFixtureSchema,
+  defineWebScene,
+  extractMonacoCodeMap,
+  trustedClick,
+} from '../src/capture/index.ts';
+import {
+  defineConfig,
+  exportCut,
+  loadTakeFromRoot,
+  openExportHost,
+  openProject,
+  runScene,
+  sampleRoot,
+  startStudio,
+} from '../src/node/index.ts';
 import { recordWebExample } from '../examples/web/record.ts';
 
 async function inStudio(
@@ -1201,4 +1216,70 @@ test('generic web recording example records valid v2 evidence with code map and 
   } finally {
     await host.close();
   }
+});
+
+test('defineWebScene runs setup before navigation, checks fixture DOM probes, extracts Monaco from capture, and tags rehearse', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-web-scene-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const html = await readFile(new URL('../examples/web/fixture.html', import.meta.url), 'utf8');
+  await mkdir(join(root, 'fixtures'), { recursive: true });
+  await writeFile(join(root, 'fixtures', 'preview.json'), JSON.stringify({
+    checks: {
+      idle: { selector: '#status', text: 'Idle' },
+    },
+  }));
+
+  let cleanedUp = false;
+  const config = defineConfig({
+    root,
+    producer: { name: 'web-scene-smoke', version: '0.1.0' },
+    scenes: {
+      'web-preview': defineWebScene({
+        supportsRehearse: true,
+        deviceScaleFactor: 1,
+        fixture: {
+          name: 'preview',
+          schema: baseFixtureSchema,
+          requires: ['idle'],
+        },
+        selectors: {
+          controls: '#controls',
+          confirm: '#confirm-card',
+        },
+        codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
+        async setup() {
+          const server = createServer((_req, res) => {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(html);
+          });
+          await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+          const address = server.address();
+          if (!address || typeof address === 'string') throw new Error('Missing local server port');
+          return {
+            url: `http://127.0.0.1:${address.port}/`,
+            async cleanup() {
+              cleanedUp = true;
+              await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+            },
+          };
+        },
+        async run({ page, recorder }) {
+          await trustedClick(page.locator('#run-build'), recorder);
+          await page.locator('#confirm-card').waitFor({ state: 'visible' });
+          recorder.mark('ready', 'Ready');
+        },
+      }),
+    },
+  });
+
+  const pin = await runScene(config, 'web-preview', { rehearse: true });
+  assert.equal(cleanedUp, true);
+  assert.match(pin, /^web-preview@/);
+
+  const { take } = await loadTakeFromRoot(root, pin);
+  assert.equal(take.provenance.producer?.name, 'web-scene-smoke');
+  assert.equal(take.provenance.metadata?.rehearse, true);
+  assert.equal(take.code?.file, 'deploy.ts');
+  assert.ok(take.events.some(event => event.kind === 'marker' && event.name === 'ready'));
 });

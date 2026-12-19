@@ -1,8 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
-import { cdpCapture, recordTake, trustedClick } from '../../src/capture/index.ts';
-import { extractMonacoCodeMap } from '../../src/vscode/index.ts';
+import { cdpCapture, extractMonacoCodeMap, recordTake, trustedClick } from '../../src/capture/index.ts';
 
 /**
  * Record a generic headless-Chromium web application take with trusted clicks,
