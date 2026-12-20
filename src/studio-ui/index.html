@@ -15,6 +15,7 @@
     <symbol id="captions-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 11h4m4 0h4M6 15h12"/></symbol>
     <symbol id="speed" viewBox="0 0 24 24"><path d="m4 5 8 7-8 7zm9 0 8 7-8 7z"/></symbol>
     <symbol id="press" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   </svg>
   <header>
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h11L6 20H2zm20 0h-4l-7 16h11z"/></svg>
@@ -107,7 +108,8 @@
             <div id="code-panes" role="group" aria-label="Code panes" hidden></div>
             <div id="code-symbols" role="group" aria-label="Code symbols"></div>
             <div class="code-lines">
-              <label>Lines <input id="code-start" aria-label="Start line" type="number" min="1" step="1"></label>
+              <label for="code-start">Lines</label>
+              <input id="code-start" aria-label="Start line" type="number" min="1" step="1">
               <span>–</span>
               <input id="code-end" aria-label="End line" type="number" min="1" step="1">
             </div>
@@ -143,7 +145,7 @@
           <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
         </div>
         <label class="row"><svg><use href="#press"/></svg>Press rings<input type="checkbox" role="switch" id="rings"></label>
-        <label id="still-duration-row" class="row" hidden>Still duration <span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
+        <label id="still-duration-row" class="row still-duration" hidden><svg><use href="#clock"/></svg><span>Still duration</span><span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
       </section>
       <section aria-label="Opening card">
         <h2>Opening card</h2>
