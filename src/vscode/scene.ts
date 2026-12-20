@@ -122,6 +122,21 @@ function hasCustomWindowTitle(
   return effective !== defaultStageSettings['window.title'];
 }
 
+function isStatusBarHidden(
+  stageDef: VscodeStageDefinition<string>,
+  profile: string,
+): boolean {
+  const globalVisible = stageDef.settings?.['workbench.statusBar.visible'];
+  const profileVisible = stageDef.profiles[profile]?.settings?.['workbench.statusBar.visible'];
+  return (profileVisible ?? globalVisible) === false;
+}
+
+export function expectedWindowTitle(workspace: string): string {
+  return workspace.endsWith('.code-workspace')
+    ? `${basename(workspace, '.code-workspace')} (Workspace)`
+    : basename(workspace);
+}
+
 export function defineVscodeScene<
   const P extends string,
   F = undefined,
@@ -200,12 +215,14 @@ export function defineVscodeScene<
         const liveWorkbench = !overrides?.host;
         if (liveWorkbench) {
           if (!hasCustomWindowTitle(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
-            if (await session.page.title() !== basename(handle.workspace)) {
+            if (await session.page.title() !== expectedWindowTitle(handle.workspace)) {
               throw new Error('Unexpected stage workspace');
             }
           }
 
-          await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
+          if (!isStatusBarHidden(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+            await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
+          }
         }
 
         const chat = (chatEnabled
@@ -479,12 +496,14 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
         const liveWorkbench = !overrides?.capture;
         if (liveWorkbench) {
           if (!hasCustomWindowTitle(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
-            if (await session.page.title() !== basename(handle.workspace)) {
+            if (await session.page.title() !== expectedWindowTitle(handle.workspace)) {
               throw new Error('Unexpected stage workspace');
             }
           }
 
-          await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
+          if (!isStatusBarHidden(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+            await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
+          }
         }
 
         const sceneCtx: VscodeSnapshotContext<P, F> = {

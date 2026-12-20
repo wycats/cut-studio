@@ -1393,6 +1393,23 @@ test('extractMonacoCodeMap captures split-pane multi-pane editors with left/righ
     assert.deepEqual(Object.keys(custom.panes), ['kit', 'api']);
     assert.equal(custom.panes.kit?.file, 'caveats.ts');
     assert.equal(custom.panes.api?.file, 'capability.ts');
+
+    // Also verify `workbench.editor.showTabs: 'single'` (.title-label .label-name without [role=tab]).
+    await page.evaluate(() => {
+      for (const tab of Array.from(document.querySelectorAll('[role="tab"]'))) {
+        const label = document.createElement('div');
+        label.className = 'title-label';
+        const name = document.createElement('span');
+        name.className = 'label-name';
+        name.textContent = tab.textContent;
+        label.appendChild(name);
+        tab.replaceWith(label);
+      }
+    });
+    const singleTab = await extractMonacoCodeMap(page);
+    assert.ok(singleTab && singleTab.mode === 'multi');
+    assert.equal(singleTab.panes.left?.file, 'caveats.ts');
+    assert.equal(singleTab.panes.right?.file, 'capability.ts');
   } finally {
     await browser.close();
   }

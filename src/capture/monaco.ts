@@ -255,10 +255,15 @@ export async function extractMonacoCodeMap(
       if (!lines.length) continue;
 
       const group = editor.closest('.editor-group-container');
-      const activeTab = (group ?? document).querySelector('[role="tab"][aria-selected="true"], .tab.active')
+      const activeTab = (group ?? document).querySelector('[role="tab"][aria-selected="true"], .tab.active');
+      const singleTabLabel = activeTab
+        ? null
+        : (group ?? document).querySelector('.title-label .label-name, .title .label-name');
+      const fallbackTab = activeTab
+        ?? singleTabLabel
         ?? document.querySelector('[role="tab"][aria-selected="true"], .tab.active');
-      const inferredFile = activeTab?.getAttribute('aria-label')?.split(',')[0]?.trim()
-        || activeTab?.textContent?.trim()
+      const inferredFile = fallbackTab?.getAttribute('aria-label')?.split(',')[0]?.trim()
+        || fallbackTab?.textContent?.trim()
         || 'editor';
 
       const x = Math.max(0, Math.min(1, editorRect.left / innerWidth));

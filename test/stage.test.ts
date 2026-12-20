@@ -2,7 +2,13 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createMacStage, stageEnvironment, type StageHost } from '../src/vscode/index.ts';
+import {
+  assertUserDataSocketPath,
+  createMacStage,
+  expectedWindowTitle,
+  stageEnvironment,
+  type StageHost,
+} from '../src/vscode/index.ts';
 
 type Profile = 'stable' | 'preview';
 
@@ -129,4 +135,33 @@ it('stops failed warmups, rejects remote endpoints and isolates the child enviro
   await expect(stage.attach('http://127.0.0.1:9322')).rejects.toThrow(/No matching/);
   expect(stageEnvironment({ ELECTRON_RUN_AS_NODE: '1', VSCODE_IPC_HOOK_CLI: 'hook', PATH: 'bin' }))
     .toEqual({ PATH: 'bin' });
+});
+
+it('accepts .code-workspace files, computes expected window titles, and guards macOS IPC socket paths', async () => {
+  const host = new Host();
+  const stage = stageWith(host);
+
+  const workspaceFile = join(root, 'walkthrough.code-workspace');
+  await writeFile(workspaceFile, JSON.stringify({ folders: [{ path: '.' }] }));
+  const opened = await stage.open('stable', workspaceFile, {});
+  expect(opened.workspace).toBe(await realpath(workspaceFile));
+  expect(host.args.at(-1)).toBe(await realpath(workspaceFile));
+  await stage.close('stable');
+
+  const plainFile = join(root, 'notes.txt');
+  await writeFile(plainFile, 'not a workspace');
+  await expect(stage.open('stable', plainFile, {})).rejects.toThrow(/workspace directory or \.code-workspace file/);
+
+  expect(expectedWindowTitle('/tmp/demo-workspace')).toBe('demo-workspace');
+  expect(expectedWindowTitle('/tmp/walkthrough.code-workspace')).toBe('walkthrough (Workspace)');
+
+  expect(() => assertUserDataSocketPath('/Users/alice/.cache/cs/walkthrough/user-data', 'darwin')).not.toThrow();
+  expect(() => assertUserDataSocketPath(
+    '/Users/alice/Library/Application Support/very-long-walkthrough-stage-root/walkthrough/user-data',
+    'darwin',
+  )).toThrow(/103-byte Unix socket limit.*storageRoot/);
+  expect(() => assertUserDataSocketPath(
+    '/Users/alice/Library/Application Support/very-long-walkthrough-stage-root/walkthrough/user-data',
+    'linux',
+  )).not.toThrow();
 });
