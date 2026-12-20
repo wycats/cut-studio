@@ -5,7 +5,7 @@ import {
   PaletteIdSchema,
   PinSchema,
   TakeSchema,
-  TargetSchema,
+  TargetValueSchema,
   durationSchema,
   singleLineSchema,
   timestampSchema,
@@ -34,10 +34,11 @@ function track<T extends z.ZodType<Interval>>(item: T) {
   return z.array(item).refine(ordered, 'Expected ordered, disjoint, positive intervals').default([]);
 }
 
-const anchor = z.strictObject({ ...interval, target: TargetSchema });
+const anchor = z.strictObject({ ...interval, target: TargetValueSchema });
 
 export const ClipSchema = z.strictObject({
   take: PinSchema,
+  durationMs: durationSchema.optional(),
   chapter: z.strictObject({
     title: singleLineSchema(textLimits.chapterTitle),
     subtitle: singleLineSchema(textLimits.chapterSubtitle).optional(),

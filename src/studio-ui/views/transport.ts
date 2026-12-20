@@ -1,4 +1,4 @@
-import { mediaDurationMs, takeMarkers } from '../../core/index.ts';
+import { clipSourceDurationMs, takeMarkers } from '../../core/index.ts';
 import { element, time } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { idleMode, isPlaying } from '../state/mode.ts';
@@ -70,7 +70,7 @@ export function mountTransport(store: StudioStore) {
       timeEl.textContent = (derived.frame.outputMs / 1000).toFixed(2);
       durationEl.textContent = time(derived.timeline.durationMs);
       sourceEl.textContent = (derived.frame.sourceMs / 1000).toFixed(2);
-      sourceDurationEl.textContent = time(mediaDurationMs(derived.activeClip.take.media));
+      sourceDurationEl.textContent = time(clipSourceDurationMs(derived.activeClip.clip, derived.activeClip.take));
 
       const aligned = derived.frame.chapter
         ? undefined

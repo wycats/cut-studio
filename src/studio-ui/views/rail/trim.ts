@@ -1,6 +1,6 @@
 import {
+  clipSourceDurationMs,
   editableTrimLimits,
-  mediaDurationMs,
   takeMarkers,
   targetBoxAt,
   type Clip,
@@ -47,7 +47,7 @@ export function attachTrimHandle(
 
     const { clip, take } = store.derived.activeClip;
     const opening = clip.chapter?.durationMs ?? 0;
-    const total = opening + mediaDurationMs(take.media);
+    const total = opening + clipSourceDurationMs(clip, take);
     let item: ReturnType<typeof selectedItem>;
     let min: number;
     let max: number;

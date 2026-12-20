@@ -4,7 +4,12 @@ import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
 import { cdpCapture, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
 import { assertDomProbes, loadFixture, type FixtureSpec } from './fixtures.ts';
-import { recordTake, type EvidenceRecorder } from './record.ts';
+import {
+  recordSnapshot,
+  recordTake,
+  type EvidenceRecorder,
+  type SnapshotCaptureResult,
+} from './record.ts';
 import type { Encoder } from './sequence.ts';
 
 export type PageCodeObserver = (page: Page) => CodeObserver | Promise<CodeMap | undefined>;
@@ -60,6 +65,7 @@ export interface WebSceneConfig<F = undefined> {
   readonly supportsRehearse?: boolean | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
+  readonly dataRegions?: boolean | undefined;
   readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: PageCodeObserver | undefined;
   readonly metadata?: (ctx: {
@@ -96,7 +102,7 @@ function sameUrl(actual: string, expected: string): boolean {
 
 async function selectAttachedPage(
   browser: Browser,
-  config: WebSceneConfig<any>,
+  config: { readonly pageMatch?: WebSceneConfig['pageMatch']; readonly url?: unknown },
 ): Promise<{ page: Page; context: BrowserContext; openedPage: boolean }> {
   const contexts = browser.contexts();
   const pages = contexts.flatMap(context => context.pages());
@@ -240,7 +246,9 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
 
         const cdp = overrides?.host ? undefined : await context.newCDPSession(page);
         try {
-          const host = overrides?.host ?? cdpCapture(page, cdp!);
+          const host = overrides?.host ?? cdpCapture(page, cdp!, {
+            dataRegions: config.dataRegions,
+          });
           return await recordTake({
             root: runtime.root,
             scene: runtime.sceneId,
@@ -275,6 +283,190 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
             await page.close().catch(() => undefined);
           }
           await browser.close();
+        }
+      }
+    },
+  };
+}
+
+export interface WebSnapshotRunOverrides {
+  readonly page?: Page | undefined;
+  readonly capture?: (() => Promise<SnapshotCaptureResult>) | undefined;
+}
+
+export interface WebSnapshotConfig<F = undefined> {
+  readonly url?:
+    | string
+    | ((ctx: { readonly fixture: F; readonly root: string }) => string | Promise<string>)
+    | undefined;
+  readonly gotoOptions?: {
+    readonly waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' | undefined;
+    readonly timeout?: number | undefined;
+  } | undefined;
+  readonly pageMatch?: string | RegExp | ((page: Page) => boolean) | undefined;
+  readonly viewport?: { readonly width: number; readonly height: number } | undefined;
+  readonly deviceScaleFactor?: 1 | 2 | undefined;
+  readonly durationMs?: number | undefined;
+  readonly fixture?: FixtureSpec<F> | undefined;
+  readonly selectors?: Selectors | undefined;
+  /** Defaults to `true` so `[data-cut-region="<id>"]` elements are captured automatically. */
+  readonly dataRegions?: boolean | undefined;
+  readonly policy?: PresentationPolicy | undefined;
+  readonly codeObserver?: PageCodeObserver | undefined;
+  readonly metadata?: (ctx: {
+    readonly fixture: F;
+    readonly url?: string | undefined;
+  }) => Record<string, JsonValue>;
+  readonly setup?: (
+    ctx: WebSceneContext<F>,
+  ) => Promise<void | (() => Promise<void>) | WebSceneSetupResult>;
+  readonly preflight?: (ctx: WebSceneContext<F>) => Promise<void>;
+  readonly prepare?: (ctx: WebSceneContext<F>) => Promise<void>;
+}
+
+export type WebSnapshotDefinition = SceneDefinition<never, WebSnapshotRunOverrides>;
+
+export function defineWebSnapshot<F = undefined>(
+  config: WebSnapshotConfig<F>,
+): WebSnapshotDefinition {
+  return {
+    kind: 'web:snapshot',
+    fixtureName: config.fixture?.name,
+    policy: config.policy,
+    async execute(runtime: SceneRuntimeContext, overrides?: WebSnapshotRunOverrides): Promise<string> {
+      if (runtime.rehearse) {
+        throw new Error(`Snapshot scene "${runtime.sceneId}" does not support --rehearse.`);
+      }
+
+      const loadedFixture = config.fixture
+        ? await loadFixture(config.fixture, runtime.fixturesDir, runtime.fixtureOverride)
+        : undefined;
+      const fixture = loadedFixture?.data as F;
+
+      if (overrides?.capture && !overrides.page) {
+        const sceneMetadata = config.metadata
+          ? config.metadata({ fixture, url: typeof config.url === 'string' ? config.url : undefined })
+          : undefined;
+
+        return recordSnapshot({
+          root: runtime.root,
+          scene: runtime.sceneId,
+          capture: overrides.capture,
+          durationMs: config.durationMs,
+          provenance: {
+            ...(runtime.producer ? {
+              producer: {
+                name: runtime.producer.name,
+                ...(runtime.producer.version !== undefined ? { version: runtime.producer.version } : {}),
+              },
+            } : {}),
+            ...(sceneMetadata && Object.keys(sceneMetadata).length ? { metadata: sceneMetadata } : {}),
+          },
+          ...(config.policy ? { policy: config.policy } : {}),
+        });
+      }
+
+      const attached = runtime.cdp !== undefined;
+      const ownedBrowser = !overrides?.page;
+      const browser = ownedBrowser
+        ? (attached ? await chromium.connectOverCDP(runtime.cdp!) : await chromium.launch())
+        : undefined;
+
+      let page: Page | undefined = overrides?.page;
+      let openedPage = false;
+      let cleanup: (() => Promise<void>) | undefined;
+
+      try {
+        let context: BrowserContext;
+        if (page) {
+          context = page.context();
+        } else if (attached) {
+          const selected = await selectAttachedPage(browser!, config);
+          page = selected.page;
+          context = selected.context;
+          openedPage = selected.openedPage;
+        } else {
+          page = await browser!.newPage({
+            viewport: config.viewport ?? { width: 1280, height: 720 },
+            deviceScaleFactor: config.deviceScaleFactor ?? 2,
+          });
+          context = page.context();
+          openedPage = true;
+        }
+
+        const sceneCtx: WebSceneContext<F> = {
+          page,
+          context,
+          fixture,
+          rehearse: false,
+          root: runtime.root,
+        };
+
+        let setupUrl: string | undefined;
+        if (config.setup) {
+          const setupResult = await config.setup(sceneCtx);
+          if (typeof setupResult === 'function') {
+            cleanup = setupResult;
+          } else if (setupResult) {
+            setupUrl = setupResult.url;
+            cleanup = setupResult.cleanup;
+          }
+        }
+
+        const resolvedUrl = setupUrl ?? (
+          typeof config.url === 'function'
+            ? await config.url({ fixture, root: runtime.root })
+            : config.url
+        );
+
+        if (resolvedUrl !== undefined) {
+          const alreadyThere = attached && !openedPage && sameUrl(page.url(), resolvedUrl);
+          if (!alreadyThere) {
+            const gotoOptions = {
+              waitUntil: config.gotoOptions?.waitUntil ?? 'load',
+              ...(config.gotoOptions?.timeout !== undefined ? { timeout: config.gotoOptions.timeout } : {}),
+            };
+            await page.goto(resolvedUrl, gotoOptions);
+          }
+        }
+
+        const sceneMetadata = config.metadata
+          ? config.metadata({ fixture, url: resolvedUrl })
+          : undefined;
+
+        return await recordSnapshot({
+          root: runtime.root,
+          scene: runtime.sceneId,
+          page,
+          ...(overrides?.capture ? { capture: overrides.capture } : {}),
+          selectors: config.selectors ?? {},
+          dataRegions: config.dataRegions ?? true,
+          durationMs: config.durationMs,
+          async preflight() {
+            await assertDomProbes(page!, fixture, config.fixture?.requires);
+            await config.preflight?.(sceneCtx);
+          },
+          prepare: config.prepare ? () => config.prepare!(sceneCtx) : undefined,
+          provenance: {
+            ...(runtime.producer ? {
+              producer: {
+                name: runtime.producer.name,
+                ...(runtime.producer.version !== undefined ? { version: runtime.producer.version } : {}),
+              },
+            } : {}),
+            ...(sceneMetadata && Object.keys(sceneMetadata).length ? { metadata: sceneMetadata } : {}),
+          },
+          ...(config.policy ? { policy: config.policy } : {}),
+          ...(config.codeObserver ? { codeObserver: toCodeObserver(config.codeObserver, page) } : {}),
+        });
+      } finally {
+        try {
+          await cleanup?.();
+        } finally {
+          if (attached && openedPage && page) {
+            await page.close().catch(() => undefined);
+          }
+          await browser?.close();
         }
       }
     },

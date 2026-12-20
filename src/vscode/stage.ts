@@ -127,6 +127,21 @@ export function stageEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     key !== 'ELECTRON_RUN_AS_NODE' && !key.startsWith('VSCODE_')));
 }
 
+// macOS sockaddr_un.sun_path is 104 bytes including NUL; VS Code creates `<user-data>/<ver>-main.sock`.
+const MACOS_SOCKET_PATH_LIMIT = 103;
+const VSCODE_SOCKET_SAMPLE = '1.999-main.sock';
+
+export function assertUserDataSocketPath(userDataDir: string, platform: NodeJS.Platform = process.platform): void {
+  if (platform !== 'darwin') return;
+  const sampleSocketPath = join(userDataDir, VSCODE_SOCKET_SAMPLE);
+  const byteLength = Buffer.byteLength(sampleSocketPath, 'utf8');
+  if (byteLength > MACOS_SOCKET_PATH_LIMIT) {
+    throw new Error(
+      `Stage user-data path "${userDataDir}" exceeds macOS's ${MACOS_SOCKET_PATH_LIMIT}-byte Unix socket limit for VS Code IPC (${byteLength} bytes for "${sampleSocketPath}"); configure a shorter storageRoot (for example ~/.cache/<name>).`,
+    );
+  }
+}
+
 async function publishJson(path: string, data: unknown) {
   const temp = `${path}.${randomUUID()}`;
   try {
@@ -168,6 +183,7 @@ async function configureSettings(path: string, merged: Readonly<Record<string, u
 function createNativeHost<P extends string>(
   appContentsPath: string,
   profiles: Readonly<Record<P, StageProfileConfig>>,
+  stageSettings?: Readonly<Record<string, unknown>>,
 ): StageHost<P> {
   const codeBin = join(appContentsPath, 'MacOS/Code');
   const appResources = join(appContentsPath, 'Resources/app');
@@ -183,6 +199,11 @@ function createNativeHost<P extends string>(
       await installVsix(appResources, args, vsixPath, stageEnvironment(process.env));
     },
     async launch(args, port) {
+      const userDataArg = args.find(arg => arg.startsWith('--user-data-dir='));
+      if (userDataArg) {
+        assertUserDataSocketPath(userDataArg.slice('--user-data-dir='.length));
+      }
+
       const check = createServer();
       check.listen(port, '127.0.0.1');
       await once(check, 'listening');
@@ -223,7 +244,11 @@ function createNativeHost<P extends string>(
     async stop(pid) {
       process.kill(pid, 'SIGTERM');
     },
-    async warm({ cdpUrl, browserPath }) {
+    async warm({ profile, cdpUrl, browserPath }) {
+      const statusBarVisible = profiles[profile]?.settings?.['workbench.statusBar.visible']
+        ?? stageSettings?.['workbench.statusBar.visible'];
+      if (statusBarVisible === false) return;
+
       const session = await connectWorkbench(cdpUrl, browserPath);
       try {
         await enableDoNotDisturb(session.page);
@@ -253,7 +278,7 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
     NameSchema.parse(name);
   }
 
-  const host = config.host ?? createNativeHost(appContentsPath, config.profiles);
+  const host = config.host ?? createNativeHost(appContentsPath, config.profiles, config.settings);
 
   function requireProfile(profile: P): StageProfileConfig {
     if (!Object.hasOwn(config.profiles, profile)) {
@@ -324,8 +349,9 @@ export function createMacStage<P extends string>(config: MacStageConfig<P>): Dem
   ): Promise<StageHandle<K>> {
     const profileConfig = requireProfile(profile);
     const folder = await realpath(workspace);
-    if (!(await stat(folder)).isDirectory()) {
-      throw new Error('Expected a workspace directory');
+    const workspaceStats = await stat(folder);
+    if (!workspaceStats.isDirectory() && !(workspaceStats.isFile() && folder.endsWith('.code-workspace'))) {
+      throw new Error('Expected a workspace directory or .code-workspace file');
     }
 
     if (await current(profile)) {

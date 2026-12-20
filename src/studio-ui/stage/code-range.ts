@@ -1,14 +1,16 @@
 import {
   canvas,
   codeLinesBox,
+  codePanes,
   codeRangeBoxes,
+  codeSurfaceFor,
   describeTarget,
   formatLineTarget,
   hitTestCodeCursor,
   parseLineTarget,
   project,
   type CodeCursor,
-  type CodeMap,
+  type CodeSurface,
   type LineRangeTarget,
   type Rect,
   type Take,
@@ -22,7 +24,7 @@ import type { StudioStore } from '../state/store.ts';
 
 function renderBandRects(
   container: HTMLElement,
-  code: CodeMap,
+  code: CodeSurface,
   take: Take,
   view: TimelineFrameState,
   gridRegion: Rect,
@@ -55,10 +57,11 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
   let inlineGrid: HTMLDivElement | null = null;
   let inlineDragEdge: 'start' | 'end' | null = null;
   let inlineFixedLine = 1;
+  let inlinePane: string | undefined;
   let inlineSelection: Selection | null = null;
 
   function hitTest(
-    code: CodeMap,
+    surface: CodeSurface,
     take: Take,
     view: TimelineFrameState,
     clientX: number,
@@ -67,109 +70,125 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     const rect = targets.getBoundingClientRect();
     const canvasX = (clientX - rect.left) / rect.width * canvas.width;
     const canvasY = (clientY - rect.top) / rect.height * canvas.height;
-    return hitTestCodeCursor(code, take, view, canvasX, canvasY);
+    return hitTestCodeCursor(surface, take, view, canvasX, canvasY);
   }
 
   function clear() {
     inlineDragEdge = null;
     inlineSelection = null;
+    inlinePane = undefined;
     inlineGrid = null;
-    targets.querySelector('.code-grid')?.remove();
+    for (const grid of Array.from(targets.querySelectorAll('.code-grid'))) {
+      grid.remove();
+    }
   }
 
   function renderToolGrid(
     derived: DerivedState,
-    commitTarget: (target: string) => void,
+    commitTarget: (target: string, append: boolean) => void,
   ): boolean {
-    targets.querySelector('.code-grid')?.remove();
+    for (const existing of Array.from(targets.querySelectorAll('.code-grid'))) {
+      existing.remove();
+    }
     inlineGrid = null;
 
     const { take } = derived.activeClip;
     const { code } = take;
     if (!code) return false;
 
-    const firstLine = code.lines[0];
-    const lastLine = code.lines.at(-1);
-    const fullBox = firstLine && lastLine ? codeLinesBox(code, firstLine.line, lastLine.line) : undefined;
-    if (!fullBox) return false;
-
     const view = derived.stageView;
-    const grid = document.createElement('div');
-    grid.className = 'code-grid';
-    const gridRegion = project(fullBox, take, view);
-    place(grid, gridRegion, canvas);
+    let rendered = false;
 
-    const previewLayer = document.createElement('div');
-    previewLayer.className = 'code-preview-layer';
-    grid.append(previewLayer);
+    for (const { id: paneId, surface } of codePanes(code)) {
+      const firstLine = surface.lines[0];
+      const lastLine = surface.lines.at(-1);
+      const fullBox = firstLine && lastLine ? codeLinesBox(surface, firstLine.line, lastLine.line) : undefined;
+      if (!fullBox) continue;
 
-    let anchor: CodeCursor | undefined;
-    let head: CodeCursor | undefined;
-    let wholeLineMode = false;
+      const grid = document.createElement('div');
+      grid.className = 'code-grid';
+      if (paneId) grid.dataset.pane = paneId;
+      const gridRegion = project(fullBox, take, view);
+      place(grid, gridRegion, canvas);
 
-    function showSelection(from: CodeCursor, to: CodeCursor, asLines: boolean) {
-      if (!code) return;
-      const target = !asLines && from.col !== undefined && to.col !== undefined
-        ? formatLineTarget(from.line, to.line, from.col, to.col)
-        : formatLineTarget(from.line, to.line);
-      const parsed = parseLineTarget(target);
-      if (!parsed) return;
+      const previewLayer = document.createElement('div');
+      previewLayer.className = 'code-preview-layer';
+      grid.append(previewLayer);
 
-      renderBandRects(previewLayer, code, take, view, gridRegion, parsed, describeTarget(target, code));
+      let anchor: CodeCursor | undefined;
+      let head: CodeCursor | undefined;
+      let wholeLineMode = false;
+      let appendMode = false;
+
+      function showSelection(from: CodeCursor, to: CodeCursor, asLines: boolean) {
+        const target = !asLines && from.col !== undefined && to.col !== undefined
+          ? formatLineTarget(from.line, to.line, from.col, to.col, paneId)
+          : formatLineTarget(from.line, to.line, undefined, undefined, paneId);
+        const parsed = parseLineTarget(target);
+        if (!parsed) return;
+
+        renderBandRects(previewLayer, surface, take, view, gridRegion, parsed, describeTarget(target, code));
+      }
+
+      grid.onpointermove = event => {
+        const hit = hitTest(surface, take, view, event.clientX, event.clientY);
+        if (!hit) return;
+
+        head = hit;
+        if (anchor) {
+          showSelection(anchor, hit, wholeLineMode);
+        } else {
+          showSelection(hit, hit, true);
+        }
+      };
+
+      grid.onpointerleave = () => {
+        if (!anchor) previewLayer.replaceChildren();
+      };
+
+      grid.onpointerdown = event => {
+        if (!event.isPrimary || event.button !== 0) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        const hit = hitTest(surface, take, view, event.clientX, event.clientY);
+        if (!hit) return;
+
+        anchor = hit;
+        head = hit;
+        appendMode = event.shiftKey;
+        wholeLineMode = !hit.inText || hit.col === undefined || event.altKey;
+        grid.setPointerCapture(event.pointerId);
+        showSelection(anchor, head, wholeLineMode);
+      };
+
+      grid.onpointerup = event => {
+        if (!anchor) return;
+
+        const end = hitTest(surface, take, view, event.clientX, event.clientY) ?? head ?? anchor;
+        const target = !wholeLineMode && anchor.col !== undefined && end.col !== undefined
+          ? formatLineTarget(anchor.line, end.line, anchor.col, end.col, paneId)
+          : formatLineTarget(anchor.line, end.line, undefined, undefined, paneId);
+        const append = appendMode || event.shiftKey;
+        anchor = undefined;
+        head = undefined;
+        appendMode = false;
+        if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
+        commitTarget(target, append);
+      };
+
+      grid.onpointercancel = () => {
+        anchor = undefined;
+        head = undefined;
+        appendMode = false;
+        previewLayer.replaceChildren();
+      };
+
+      targets.append(grid);
+      rendered = true;
     }
 
-    grid.onpointermove = event => {
-      const hit = hitTest(code, take, view, event.clientX, event.clientY);
-      if (!hit) return;
-
-      head = hit;
-      if (anchor) {
-        showSelection(anchor, hit, wholeLineMode);
-      } else {
-        showSelection(hit, hit, true);
-      }
-    };
-
-    grid.onpointerleave = () => {
-      if (!anchor) previewLayer.replaceChildren();
-    };
-
-    grid.onpointerdown = event => {
-      if (!event.isPrimary || event.button !== 0) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      const hit = hitTest(code, take, view, event.clientX, event.clientY);
-      if (!hit) return;
-
-      anchor = hit;
-      head = hit;
-      wholeLineMode = !hit.inText || hit.col === undefined || event.shiftKey;
-      grid.setPointerCapture(event.pointerId);
-      showSelection(anchor, head, wholeLineMode);
-    };
-
-    grid.onpointerup = event => {
-      if (!anchor) return;
-
-      const end = hitTest(code, take, view, event.clientX, event.clientY) ?? head ?? anchor;
-      const target = !wholeLineMode && anchor.col !== undefined && end.col !== undefined
-        ? formatLineTarget(anchor.line, end.line, anchor.col, end.col)
-        : formatLineTarget(anchor.line, end.line);
-      anchor = undefined;
-      head = undefined;
-      if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
-      commitTarget(target);
-    };
-
-    grid.onpointercancel = () => {
-      anchor = undefined;
-      head = undefined;
-      previewLayer.replaceChildren();
-    };
-
-    targets.append(grid);
-    return true;
+    return rendered;
   }
 
   function renderInlineHandles(derived: DerivedState) {
@@ -195,7 +214,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     }
 
     const item = clip[sel.track][sel.index];
-    if (!item || !('target' in item)) {
+    if (!item || !('target' in item) || typeof item.target !== 'string') {
       clear();
       return;
     }
@@ -204,22 +223,26 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       return;
     }
 
-    // Inline mode only shows edge handles for an existing code-range target.
-    // Selecting a new code range from a region spotlight requires arming the tool.
     const range = parseLineTarget(item.target);
     if (!range) {
       clear();
       return;
     }
 
-    const firstLine = code.lines[0];
-    const lastLine = code.lines.at(-1);
+    const surface = codeSurfaceFor(code, range.pane);
+    if (!surface) {
+      clear();
+      return;
+    }
+
+    const firstLine = surface.lines[0];
+    const lastLine = surface.lines.at(-1);
     if (!firstLine || !lastLine) {
       clear();
       return;
     }
 
-    const fullBox = codeLinesBox(code, firstLine.line, lastLine.line);
+    const fullBox = codeLinesBox(surface, firstLine.line, lastLine.line);
     if (!fullBox) {
       clear();
       return;
@@ -233,6 +256,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       targets.replaceChildren();
       const grid = document.createElement('div');
       grid.className = 'code-grid inline-code-grid';
+      if (range.pane) grid.dataset.pane = range.pane;
 
       const band = document.createElement('div');
       band.className = 'code-band inline-code-band';
@@ -268,18 +292,22 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
         const currentTake = currentDerived.activeClip.take;
         const currentCode = currentTake.code;
         const currentItem = currentDerived.activeClip.clip[currentSel.track][currentSel.index];
-        if (!currentCode || !currentItem || !('target' in currentItem)) return;
+        if (!currentCode || !currentItem || !('target' in currentItem) || typeof currentItem.target !== 'string') return;
 
         const currentRange = parseLineTarget(currentItem.target);
         if (!currentRange) return;
 
+        const currentSurface = codeSurfaceFor(currentCode, currentRange.pane);
+        if (!currentSurface) return;
+
         event.preventDefault();
         event.stopPropagation();
-        const hit = hitTest(currentCode, currentTake, currentDerived.stageView, event.clientX, event.clientY);
+        const hit = hitTest(currentSurface, currentTake, currentDerived.stageView, event.clientX, event.clientY);
         if (!hit) return;
 
         inlineDragEdge = edge;
         inlineSelection = currentSel;
+        inlinePane = currentRange.pane;
         inlineFixedLine = edge === 'start' ? currentRange.endLine : currentRange.startLine;
         store.beginTransaction('code');
         grid.setPointerCapture(event.pointerId);
@@ -289,7 +317,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       function applyLineEdge(line: number) {
         if (!inlineSelection) return;
 
-        const nextTarget = formatLineTarget(inlineFixedLine, line);
+        const nextTarget = formatLineTarget(inlineFixedLine, line, undefined, undefined, inlinePane);
         const currentItem = store.derived.activeClip.clip[inlineSelection.track][inlineSelection.index];
         if (!currentItem || !('target' in currentItem) || currentItem.target === nextTarget) return;
 
@@ -311,9 +339,10 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
         const currentDerived = store.derived;
         const currentTake = currentDerived.activeClip.take;
-        if (!currentTake.code) return;
+        const currentSurface = codeSurfaceFor(currentTake.code, inlinePane);
+        if (!currentSurface) return;
 
-        const hit = hitTest(currentTake.code, currentTake, currentDerived.stageView, event.clientX, event.clientY);
+        const hit = hitTest(currentSurface, currentTake, currentDerived.stageView, event.clientX, event.clientY);
         if (hit) applyLineEdge(hit.line);
       };
 
@@ -322,6 +351,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
         inlineDragEdge = null;
         inlineSelection = null;
+        inlinePane = undefined;
         if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
         store.endTransaction();
       }
@@ -341,7 +371,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
     if (isWholeLines) {
       previewLayer.replaceChildren();
-      const box = codeLinesBox(code, range.startLine, range.endLine);
+      const box = codeLinesBox(surface, range.startLine, range.endLine);
       if (box) {
         const projected = project(box, take, view);
         band.hidden = false;
@@ -353,7 +383,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       }
     } else {
       band.hidden = true;
-      renderBandRects(previewLayer, code, take, view, gridRegion, range, describeTarget(item.target, code));
+      renderBandRects(previewLayer, surface, take, view, gridRegion, range, describeTarget(item.target, code));
     }
   }
 

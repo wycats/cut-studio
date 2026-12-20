@@ -1,6 +1,6 @@
 import {
   canvas,
-  mediaDurationMs,
+  clipSourceDurationMs,
   overlayLayout,
   subtitleLeading,
 } from '../../core/index.ts';
@@ -108,7 +108,7 @@ export function mountTextFields(store: StudioStore) {
     const tool = activeTool(mode);
     const playing = isPlaying(mode);
     const view = derived.stageView;
-    const duration = mediaDurationMs(derived.activeClip.take.media);
+    const duration = clipSourceDurationMs(derived.activeClip.clip, derived.activeClip.take);
 
     addOnStage.hidden = Boolean(tool) || playing || Boolean(view.chapter) || Boolean(view.caption) ||
       derived.frame.sourceMs >= duration;
