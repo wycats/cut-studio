@@ -1,6 +1,6 @@
 {
   "name": "cut-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reproducible demo recording, non-destructive cut editing, and deterministic Retina video export.",
   "license": "MIT",
   "repository": {
