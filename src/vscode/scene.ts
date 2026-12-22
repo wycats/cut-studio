@@ -20,7 +20,7 @@ import {
   type Selectors,
   type SnapshotCaptureResult,
 } from '../capture/index.ts';
-import type { JsonValue, PresentationPolicy } from '../core/index.ts';
+import type { BoundFrame, JsonValue, PresentationPolicy } from '../core/index.ts';
 import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
 import {
   createChatWorkbench,
@@ -92,9 +92,14 @@ export interface VscodeSceneConfig<
   readonly supportsRehearse?: boolean | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
+  readonly dataRegions?: boolean | undefined;
+  readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  readonly disabledRegions?: ReadonlySet<string> | undefined;
   readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: boolean | PageCodeObserver | undefined;
-  readonly metadata?: (ctx: VscodeSceneMetadataContext<P, F>) => Record<string, JsonValue>;
+  readonly metadata?: (
+    ctx: VscodeSceneMetadataContext<P, F>,
+  ) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (
     ctx: VscodeScenePreflightContext<P, F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
   ) => Promise<void>;
@@ -248,7 +253,7 @@ export function defineVscodeScene<
         };
 
         const sceneMetadata = config.metadata
-          ? config.metadata({ handle, fixture, rehearse: runtime.rehearse })
+          ? await config.metadata({ handle, fixture, rehearse: runtime.rehearse })
           : undefined;
         if (sceneMetadata) {
           if (Object.hasOwn(sceneMetadata, 'vscode')) {
@@ -284,7 +289,11 @@ export function defineVscodeScene<
         return await recordTake({
           root: runtime.root,
           scene: runtime.sceneId,
-          host: overrides?.host ?? workbenchCapture(session),
+          host: overrides?.host ?? workbenchCapture(session, {
+            ...(config.dataRegions !== undefined ? { dataRegions: config.dataRegions } : {}),
+            ...(config.extraBounds ? { extraBounds: config.extraBounds } : {}),
+            ...(config.disabledRegions ? { disabledRegions: config.disabledRegions } : {}),
+          }),
           ...(overrides?.encoder ? { encoder: overrides.encoder } : {}),
           selectors,
           async preflight() {
@@ -411,6 +420,8 @@ export interface VscodeSnapshotConfig<P extends string = string, F = undefined> 
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
+  readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  readonly disabledRegions?: ReadonlySet<string> | undefined;
   readonly policy?: PresentationPolicy | undefined;
   /** Defaults to `monacoCodeObserver` (single or multi-pane); pass `false` to disable or a custom observer. */
   readonly codeObserver?: boolean | PageCodeObserver | undefined;
@@ -419,7 +430,7 @@ export interface VscodeSnapshotConfig<P extends string = string, F = undefined> 
   readonly metadata?: (ctx: {
     readonly handle: StageHandle<P>;
     readonly fixture: F;
-  }) => Record<string, JsonValue>;
+  }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
   readonly prepare?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
 }
@@ -515,7 +526,7 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
         };
 
         const sceneMetadata = config.metadata
-          ? config.metadata({ handle, fixture })
+          ? await config.metadata({ handle, fixture })
           : undefined;
         if (sceneMetadata && Object.hasOwn(sceneMetadata, 'vscode')) {
           throw new Error('Scene metadata cannot use reserved key "vscode".');
@@ -551,6 +562,8 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
           ...(overrides?.capture ? { capture: overrides.capture } : {}),
           selectors: config.selectors ?? {},
           dataRegions: config.dataRegions ?? false,
+          ...(config.extraBounds ? { extraBounds: config.extraBounds } : {}),
+          ...(config.disabledRegions ? { disabledRegions: config.disabledRegions } : {}),
           durationMs: config.durationMs,
           async preflight() {
             if (liveWorkbench) {

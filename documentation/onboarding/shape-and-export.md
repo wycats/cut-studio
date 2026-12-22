@@ -1,13 +1,13 @@
 # Shape the cut & export
 
-Once you have a recorded take, open it in Cut Studio to shape captions, spotlights, punch-ins, and 4× wait compression directly in the browser—or try the exact same editor right now in the [Live Playground](/playground/).
+Once you have a recorded take, open it in Cut Studio to shape captions, spotlights, punch-ins, and 4× wait compression directly in the browser, or try the exact same editor right now in the [Live Playground](/playground/).
 
 ![Full Cut Studio browser editor showing the 16:9 stage, timeline tracks for captions, spotlights, punch-ins, and 4x latency compression, and the canvas inspector](../../docs/media/studio-editor-overview.png)
 
 ## 1. Launch Studio
 
 ```sh
-npx cut-studio studio
+pnpm exec cut-studio studio
 ```
 
 Studio serves your `.demo-takes/` project locally and edits `.demo-takes/cuts/launch.json` non-destructively:
@@ -27,8 +27,8 @@ Because the browser stage and the offline exporter evaluate the exact same pure 
 ## 3. Validate and export MP4 + WebVTT
 
 ```sh
-npx cut-studio validate launch
-npx cut-studio export launch --out ./launch.mp4
+pnpm exec cut-studio validate launch
+pnpm exec cut-studio export launch --out ./launch.mp4
 ```
 
 Cut Studio renders the SVG overlay stack through headless Chromium, composites it with your captured video or Retina PNG in FFmpeg (`libx264`, `yuv420p`, `-movflags +faststart`), and writes a synchronized `./launch.vtt` caption sidecar alongside the MP4.

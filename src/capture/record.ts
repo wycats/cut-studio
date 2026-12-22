@@ -57,6 +57,8 @@ export interface RecordSnapshotOptions {
   capture?: (() => Promise<SnapshotCaptureResult>) | undefined;
   selectors?: Selectors | undefined;
   dataRegions?: boolean | undefined;
+  extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  disabledRegions?: ReadonlySet<string> | undefined;
   durationMs?: number | undefined;
   preflight?: (() => Promise<void>) | undefined;
   prepare?: (() => Promise<void>) | undefined;
@@ -97,6 +99,8 @@ export async function recordTake(options: RecordTakeOptions): Promise<string> {
   try {
     const events: EvidenceEvent[] = [];
     const encoder = options.encoder ?? ffmpeg;
+    let activeProtectReason: string | undefined;
+    let lastClosedProtectReason: string | undefined;
 
     const { media, bounds } = await capture(
       options.host,
@@ -107,6 +111,7 @@ export async function recordTake(options: RecordTakeOptions): Promise<string> {
         ...clock,
         mark(name, label) {
           clock.check();
+          lastClosedProtectReason = undefined;
           events.push({
             kind: 'marker',
             at: clock.elapsed(),
@@ -116,21 +121,40 @@ export async function recordTake(options: RecordTakeOptions): Promise<string> {
         },
         waitStart(reason) {
           clock.check();
+          lastClosedProtectReason = undefined;
           events.push({ kind: 'wait-start', at: clock.elapsed(), reason });
         },
         waitEnd() {
           clock.check();
+          lastClosedProtectReason = undefined;
           events.push({ kind: 'wait-end', at: clock.elapsed() });
         },
         protectStart(reason) {
           clock.check();
-          events.push({ kind: 'protect-start', at: clock.elapsed(), reason });
+          const at = clock.elapsed();
+          const previous = events.at(-1);
+          if (
+            previous?.kind === 'protect-end'
+            && lastClosedProtectReason === reason
+            && at - previous.at <= 25
+          ) {
+            events.pop();
+            activeProtectReason = reason;
+            lastClosedProtectReason = undefined;
+            return;
+          }
+          activeProtectReason = reason;
+          lastClosedProtectReason = undefined;
+          events.push({ kind: 'protect-start', at, reason });
         },
         protectEnd() {
           clock.check();
+          lastClosedProtectReason = activeProtectReason;
+          activeProtectReason = undefined;
           events.push({ kind: 'protect-end', at: clock.elapsed() });
         },
         press(x, y, at) {
+          lastClosedProtectReason = undefined;
           const clamped = Math.max(events.at(-1)?.at ?? 0, Math.min(at, clock.elapsed()));
           events.push({ kind: 'press', at: clamped, x, y });
         },
@@ -213,6 +237,8 @@ export async function recordSnapshot(options: RecordSnapshotOptions): Promise<st
       const sampled = await samplePageBounds(page, {
         selectors: options.selectors,
         dataRegions: options.dataRegions,
+        extraBounds: options.extraBounds,
+        disabledRegions: options.disabledRegions,
       });
       image = await page.screenshot({ type: 'png' });
       file = 'capture.png';

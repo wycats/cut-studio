@@ -11,6 +11,10 @@ export interface SamplePageBoundsOptions {
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
   readonly guard?: ((page: Page) => Promise<void> | void) | undefined;
+  /** Optional host/capability-supplied semantic region boxes resolved before `[data-cut-region]` and explicit selectors. */
+  readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  /** Region IDs explicitly disabled via `regions: { name: false }`. */
+  readonly disabledRegions?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -101,12 +105,24 @@ export async function samplePageBounds(
     throw new Error(`Invalid data-cut-region identifier(s): ${raw.invalidRegions.join(', ')}`);
   }
 
-  for (const key of Object.keys(raw.boxes)) {
+  const extraBoxes = options.extraBounds ? await options.extraBounds(page) : undefined;
+  const merged: BoundFrame['boxes'] = {
+    ...(extraBoxes ?? {}),
+    ...raw.boxes,
+  };
+
+  if (options.disabledRegions?.size) {
+    for (const key of options.disabledRegions) {
+      delete merged[key];
+    }
+  }
+
+  for (const key of Object.keys(merged)) {
     NameSchema.parse(key);
   }
 
   return {
-    boxes: raw.boxes,
+    boxes: merged,
     width: raw.width,
     height: raw.height,
     scale: raw.scale,

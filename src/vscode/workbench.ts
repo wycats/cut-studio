@@ -1,7 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, type CDPSession, type Page } from 'playwright-core';
 import { z } from 'zod';
-import { cdpCapture, trustedClick, type CaptureHost, type EvidenceRecorder } from '../capture/index.ts';
+import {
+  cdpCapture,
+  trustedClick,
+  type CaptureHost,
+  type CdpCaptureOptions,
+  type EvidenceRecorder,
+} from '../capture/index.ts';
 
 const portSchema = z.int().min(1).max(65535);
 
@@ -36,8 +42,14 @@ export async function assertNoWorkbenchBlockers(page: Page): Promise<void> {
   }
 }
 
-export function workbenchCapture(session: StageSession): CaptureHost {
-  return cdpCapture(session.page, session.cdp, { guard: assertNoWorkbenchBlockers });
+export function workbenchCapture(
+  session: StageSession,
+  options?: Pick<CdpCaptureOptions, 'dataRegions' | 'extraBounds' | 'disabledRegions'>,
+): CaptureHost {
+  return cdpCapture(session.page, session.cdp, {
+    ...options,
+    guard: assertNoWorkbenchBlockers,
+  });
 }
 
 export async function connectWorkbench(cdpUrl: string, browserPath: string): Promise<StageSession> {

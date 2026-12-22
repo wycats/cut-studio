@@ -1,32 +1,41 @@
-# Record your first take
+# Record with your agent
 
-Capture a web app or VS Code workflow once with Playwright. Alongside the video or Retina still, Cut Studio records DOM region bounds, Monaco line geometry, and semantic wait/protect markers—so you never have to re-record just to fix pacing or callouts.
+In this guide, you'll install Cut Studio, ask your coding agent to write a short TypeScript scene in `cut-studio.config.ts`, and run it to capture your first take.
 
-![Live Playwright capture showing tracked data-cut-region boxes for pipeline and approval alongside Monaco code.json line geometry](../../docs/media/capture-tracked-regions.png)
+A scene is a small Playwright script that drives your running app (or VS Code) through the flow you want to show. As Cut Studio runs it, it records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Once the take finishes, you open it in Studio to spotlight panels or lines of code, speed up slow waits, and add captions from that single capture.
+
+![Captured demo app showing tracked UI panels and code lines alongside the recorded screen](../../docs/media/capture-tracked-regions.png)
 
 ## 1. Install Cut Studio
 
-Cut Studio requires **Node 22.18+** (for native `.ts` config loading), **Playwright** (`playwright-core` + Chromium), and **FFmpeg** on your `PATH` for MP4 encoding and export.
+Cut Studio requires **Node 24 LTS** (Node 22.18+ minimum for native `.ts` config loading), **Playwright** (`playwright-core` + Chromium), and **FFmpeg** on your `PATH` for MP4 encoding and export.
 
 ```sh
 pnpm add -D cut-studio playwright-core
 ```
 
-## 2. Declare a scene in `cut-studio.config.ts`
+## 2. Ask your coding agent to write the scene
 
-Today, Cut Studio captures takes from deterministic Playwright scenes declared in `cut-studio.config.ts` at your repo root (interactive click-to-record that emits an editable scene script is coming next).
+Your coding agent already knows your app's routes, labels, and dev server, so you can describe the flow you want to show and let it write `cut-studio.config.ts` for you. *(Interactive click-to-record that emits the same TypeScript scene is coming next.)*
 
-You don't need to modify your app's HTML to track UI regions: pass existing CSS selectors in `selectors`, or opt into `dataRegions: true` for elements annotated with `data-cut-region="<name>"`. If you aren't sure what selectors your page exposes yet, run `npx playwright codegen http://localhost:3000` (or inspect the page in DevTools) to grab resilient locators first.
+Paste these rules into your agent prompt alongside the flow you want to film:
 
-Inside `run({ page, recorder })`, `page` is a standard Playwright `Page` and `recorder` records editorial timing and click coordinates. Click any symbol below to inspect its type or jump to its definition:
+> Add a Cut Studio scene in `cut-studio.config.ts` using `defineConfig` from `cut-studio/node` and `web.scene` (or `vscode.scene` with `use: [copilotChat()]`) from `cut-studio/capture` / `cut-studio/vscode`.
+>
+> - Prefer accessible targets (`button`, `link`, `text`, `label`, `role`) over brittle CSS selectors.
+> - Use scene actions (`click`, `fill`, `key`) for recorded interactions.
+> - Mark system waiting with `idle('reason').waitFor(...)` so Studio can compress latency 4×.
+> - Use `realtime('reason')` for meaningful demonstrations and decisions so Studio keeps them at 1×.
+> - Use `hold(ms)` for deliberate viewing beats and `mark(name, label)` for timeline anchors.
+> - Declare `regions` for areas we'll want to spotlight or punch into (no app HTML changes required; `[data-cut-region]` attributes are also discovered automatically).
+> - Fall back to `page` (standard Playwright) for anything not covered by the scene helpers.
+
+## 3. Read and tweak what the agent writes
+
+Cut Studio's scene API reads like the demo script itself: short, typed, and easy to edit by hand. Click any symbol below to inspect its exact type or jump to its definition:
 
 ```ts twoslash
-import { setTimeout as delay } from 'node:timers/promises';
-import {
-  defineWebScene,
-  extractMonacoCodeMap,
-  trustedClick,
-} from 'cut-studio/capture';
+import { monaco, web } from 'cut-studio/capture';
 import { defineConfig } from 'cut-studio/node';
 
 export default defineConfig({
@@ -34,50 +43,51 @@ export default defineConfig({
   defaultCut: 'launch',
   producer: { name: 'acme-demo', version: '1.0.0' },
   scenes: {
-    'deploy-preview': defineWebScene({
+    'deploy-preview': web.scene({
       url: 'http://localhost:3000',
       viewport: { width: 1280, height: 720 },
-      // Track existing DOM elements by CSS selector (no app HTML changes required),
-      // and/or opt into automatic [data-cut-region="<name>"] sampling:
-      selectors: { pipeline: '#pipeline', approval: '#approval-card' },
-      dataRegions: true,
-      codeObserver: page => extractMonacoCodeMap(page, { file: 'src/deploy.ts' }),
-      async run({ page, recorder }) {
-        await delay(150);
-        await trustedClick(page.locator('#run-build'), recorder);
+      regions: {
+        pipeline: '#pipeline',
+        approval: '.approval-card',
+      },
+      code: monaco({ file: 'src/deploy.ts' }),
+      async run({ button, text, click, idle, realtime, hold, mark }) {
+        const approve = button('Approve release');
 
-        recorder.waitStart('verification');
-        await page.locator('#approve:not([disabled])').waitFor();
-        recorder.waitEnd();
+        await hold(150);
+        await click(button('Run checks'));
+        await idle('verification').waitFor(approve, 'enabled');
 
-        recorder.protectStart('approval');
-        await trustedClick(page.locator('#approve'), recorder);
-        recorder.protectEnd();
+        const approval = realtime('approval');
+        await approval.hold(500);
+        await approval.click(approve);
+        await approval.waitFor(text('Published'));
+        await approval.hold(500);
+
+        mark('published', 'Published');
       },
     }),
   },
 });
 ```
 
-- `selectors` and `dataRegions: true` sample normalized `[0, 1]` bounding boxes into `bounds.jsonl` so Studio can spotlight or punch into named UI regions without manual keyframes.
-- `recorder.waitStart` / `waitEnd` marks idle wait time eligible for 4× compression; `protectStart` / `protectEnd` locks critical beats at 1×.
-- `trustedClick` dispatches a real pointer click and logs its coordinates for optional press rings.
+Notice how readable the script stays: `button('Approve release')` and `click(...)` describe what happens on screen, `idle('verification')` marks waiting that Studio can speed up 4×, and reusing `const approval = realtime('approval')` keeps that whole beat playing at 1×. If a timing or step isn't quite right, you can tweak a line directly instead of starting over.
 
-## 3. Record immutable evidence
+## 4. Record the take
 
 ```sh
-npx cut-studio record deploy-preview
+pnpm exec cut-studio record deploy-preview
 ```
 
-Cut Studio writes a pinned take into `.demo-takes/takes/deploy-preview/<id>/`:
+Cut Studio saves each recording as an immutable take under `.demo-takes/takes/deploy-preview/<id>/`:
 
 ```text
 .demo-takes/takes/deploy-preview/<id>/
-├── take.json       # Media geometry, provenance, and optional policy
+├── take.json       # Dimensions, frame rate, and provenance
 ├── capture.mp4     # Constant 30 fps H.264 video (or capture.png for snapshots)
-├── events.jsonl    # Markers, press coordinates, wait/protect windows
-├── bounds.jsonl    # Tracked [data-cut-region] rectangles over time
-└── code.json       # Single- or multi-pane Monaco line geometry
+├── events.jsonl    # Click coordinates, markers, and idle/realtime spans
+├── bounds.jsonl    # Tracked UI region positions over time
+└── code.json       # Visible Monaco editor line positions & symbols
 ```
 
-Because takes are immutable, you can iterate on your cut freely in Step 02 without re-running the browser.
+Because takes are immutable, you can experiment freely with captions, spotlights, and pacing from that single recording. Head to [Step 02](./write-a-scene.html) to customize scenes for VS Code, Copilot Chat, or still snapshots, or jump straight to [Step 03](./shape-and-export.html) to open Studio and export your video.
