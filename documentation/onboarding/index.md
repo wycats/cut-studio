@@ -1,8 +1,8 @@
 # Record with your agent
 
-Describe the demo you want, let your coding agent drive your app once, and edit the recording non-destructively in Cut Studio.
+In this guide, you'll install Cut Studio, ask your coding agent to write a short TypeScript scene in `cut-studio.config.ts`, and run it to capture your first take.
 
-While your agent walks through the flow in a real browser (or VS Code), Cut Studio records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Afterward, you open the take in Studio to spotlight panels or lines of code, speed up slow waits, and add captions, all from that single capture.
+A scene is a small Playwright script that drives your running app (or VS Code) through the flow you want to show. As Cut Studio runs it, it records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Once the take finishes, you open it in Studio to spotlight panels or lines of code, speed up slow waits, and add captions from that single capture.
 
 ![Captured demo app showing tracked UI panels and code lines alongside the recorded screen](../../docs/media/capture-tracked-regions.png)
 
@@ -16,7 +16,7 @@ pnpm add -D cut-studio playwright-core
 
 ## 2. Ask your coding agent to write the scene
 
-Because your coding agent already has access to your app's routes, accessible labels, and running dev server, the fastest way to record a first take is to describe the demo beat-by-beat and let the agent write `cut-studio.config.ts`. *(Interactive click-to-record that emits the exact same readable TypeScript scene is coming next.)*
+Your coding agent already knows your app's routes, labels, and dev server, so you can describe the flow you want to show and let it write `cut-studio.config.ts` for you. *(Interactive click-to-record that emits the same TypeScript scene is coming next.)*
 
 Paste these rules into your agent prompt alongside the flow you want to film:
 
