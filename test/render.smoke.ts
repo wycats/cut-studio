@@ -1164,7 +1164,13 @@ test('extractMonacoCodeMap reads Monaco geometry, NBSP text, symbols, and geomet
     assert.equal(full.lines[1]?.text, "  return 'hi';");
     assert.deepEqual(full.symbols, [{ name: 'greet', kind: 'function', startLine: 10, endLine: 12 }]);
 
-    const geomOnly = await extractMonacoCodeMap(page, { includeText: false });
+    const redacted = await extractMonacoCodeMap(page, { includeText: false });
+    assert.ok(redacted && redacted.mode === 'static');
+    assert.deepEqual(redacted.lines.map(l => l.line), [10, 11, 12]);
+    assert.equal(redacted.lines[0]?.text, undefined);
+    assert.deepEqual(redacted.symbols, [{ name: 'greet', kind: 'function', startLine: 10, endLine: 12 }]);
+
+    const geomOnly = await extractMonacoCodeMap(page, { includeText: false, includeSymbols: false });
     assert.ok(geomOnly && geomOnly.mode === 'static');
     assert.deepEqual(geomOnly.lines.map(l => l.line), [10, 11, 12]);
     assert.equal(geomOnly.lines[0]?.text, undefined);
