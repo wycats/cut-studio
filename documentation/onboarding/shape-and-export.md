@@ -1,6 +1,6 @@
 # Shape the cut & export
 
-Once you have a recorded take, open it in Cut Studio to shape captions, spotlights, punch-ins, and 4× wait compression directly in the browser—or try the exact same editor right now in the [Live Playground](/playground/).
+Once you have a recorded take, open it in Cut Studio to shape captions, spotlights, punch-ins, and 4× wait compression directly in the browser, or try the exact same editor right now in the [Live Playground](/playground/).
 
 ![Full Cut Studio browser editor showing the 16:9 stage, timeline tracks for captions, spotlights, punch-ins, and 4x latency compression, and the canvas inspector](../../docs/media/studio-editor-overview.png)
 

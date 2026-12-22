@@ -5,14 +5,14 @@ category: Guides
 
 # Interacting with the screen
 
-Cut Studio's scene API (`web.scene`, `web.snapshot`, `vscode.scene`, `vscode.snapshot`) is designed so both humans and coding agents can describe a screen performance clearly, without fighting recorder plumbing or guessing internal DOM structure.
+Cut Studio's scene API (`web.scene`, `web.snapshot`, `vscode.scene`, `vscode.snapshot`) gives humans and coding agents a small, typed vocabulary for driving an app and recording editorial cues.
 
 Every scene is built from four concepts:
 
-1. **Targets** — locate elements on screen using real Playwright `Locator`s.
-2. **Actions & waiting** — drive the app and synchronize on visible or enabled state.
-3. **Editorial pacing** — tell Studio which spans are compressible latency (`idle`) and which beats must play at 1× (`realtime`).
-4. **Observations & capabilities** — declare tracked UI `regions`, Monaco `code` maps, and composable plugins via `use: [...]`.
+1. **Targets:** locate elements on screen using real Playwright `Locator`s.
+2. **Actions & waiting:** drive the app and synchronize on visible or enabled state.
+3. **Editorial pacing:** tell Studio which spans are compressible latency (`idle`) and which beats must play at 1× (`realtime`).
+4. **Observations & capabilities:** declare tracked UI `regions`, Monaco `code` maps, and composable plugins via `use: [...]`.
 
 ## Complete example
 
@@ -69,7 +69,7 @@ export default defineConfig({
 
 ## 1. Targets (real Playwright `Locator`s)
 
-Every target helper on the scene context returns a standard Playwright `Locator`—not a wrapper. You can store them in variables, chain `.first()`, `.filter(...)`, or `.getByRole(...)`, and pass them to any action or wait:
+Every target helper on the scene context returns a standard Playwright `Locator`. You can store them in variables, chain `.first()`, `.filter(...)`, or `.getByRole(...)`, and pass them to any action or wait:
 
 | Helper | Resolution | Best used for |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ All target methods are bound to the scene context so destructuring (`async run({
 
 ### Waiting (`waitFor`)
 
-Synchronization is intentionally separate from pacing—calling `waitFor(...)` waits in ordinary recorded footage until you attach `idle(...)` or `realtime(...)`:
+Synchronization is separate from pacing: calling `waitFor(...)` waits in ordinary recorded footage until you attach `idle(...)` or `realtime(...)`:
 
 ```ts
 await waitFor(button('Approve'));               // visible (default)
@@ -111,7 +111,7 @@ await waitFor(button('Approve'), 'detached');
 
 All six states accept an optional `{ timeoutMs }` third argument (default `10_000` ms).
 
-In `preflight` and snapshot `prepare`, the scene provides the same target helpers, `waitFor`, and uninstrumented `click`/`fill`/`key` without editorial pacing (`idle`, `realtime`, `hold`, `mark`)—reflecting that snapshots capture a static state rather than a timed performance.
+In `preflight` and snapshot `prepare`, the scene provides the same target helpers, `waitFor`, and uninstrumented `click`/`fill`/`key` without editorial pacing (`idle`, `realtime`, `hold`, `mark`), since snapshots capture a single state rather than a timed performance.
 
 ## 3. Editorial pacing: `idle` vs. `realtime`
 
@@ -125,7 +125,7 @@ Cut Studio distinguishes three kinds of recorded footage:
 
 ### Single-operation and multi-step beats
 
-`idle(reason)` and `realtime(reason)` return lightweight, reusable modifier handles—no `using` blocks and no nested callback boilerplate needed:
+`idle(reason)` and `realtime(reason)` return lightweight, reusable modifier handles that attach pacing directly to each awaited step:
 
 ```ts
 // Single-operation idle wait
@@ -179,7 +179,7 @@ regions: regions.only({
 
 ### Built-in VS Code workbench regions
 
-`vscode.scene` and `vscode.snapshot` track 21 semantic VS Code workbench surfaces automatically—zero CSS selectors required and full TypeScript autocomplete on `region(...)`:
+`vscode.scene` and `vscode.snapshot` track 21 semantic VS Code workbench surfaces out of the box with full TypeScript autocomplete on `region(...)`:
 
 | Region ID | Surface |
 | --- | --- |
@@ -200,11 +200,11 @@ Declare code line-geometry tracking with `code: monaco(options)`:
 
 - **Web scenes:** opt in with `code: monaco()` (or `monaco({ file: 'src/deploy.ts' })`, `monaco({ panes: ['before', 'after'] })`).
 - **VS Code scenes:** enabled by default; pass `code: monaco({ panes: ['impl', 'tests'] })` to customize or `code: false` to disable.
-- **Privacy & redaction (`includeText: false`):** By default `includeText: true` stores line text alongside line geometry so Studio can display code previews and infer top-level symbol chips (`function`, `class`, `const`, etc.). When you pass `monaco({ includeText: false })`, Cut Studio still infers top-level `symbols` transiently before stripping `line.text` from `code.json`—giving you clickable symbol chips in Studio without persisting proprietary source lines on disk. Pass `includeSymbols: false` as well if you want purely geometric line spans.
+- **Privacy & redaction (`includeText: false`):** By default `includeText: true` stores line text alongside line geometry so Studio can display code previews and infer top-level symbol chips (`function`, `class`, `const`, etc.). When you pass `monaco({ includeText: false })`, Cut Studio still infers top-level `symbols` transiently before stripping `line.text` from `code.json`, so Studio still offers clickable symbol chips while keeping source text off disk. Pass `includeSymbols: false` as well if you want purely geometric line spans.
 
 ## 5. Composable capabilities (`use: [...]`)
 
-Instead of baking extension- or app-specific helpers into every scene type, Cut Studio composes domain behaviors through capabilities passed in `use: [...]`.
+Domain-specific helpers compose into any scene through capabilities passed in `use: [...]`.
 
 ### Built-in `copilotChat(options?)`
 

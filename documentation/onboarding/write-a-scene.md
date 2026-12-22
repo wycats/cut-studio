@@ -2,14 +2,14 @@
 
 Whether you generated your first scene with a coding agent or wrote it from scratch, every Cut Studio scene uses the same four building blocks:
 
-- **Targets** — `button()`, `link()`, `text()`, `label()`, `role()`, `testId()`, `css()`, and `region()` all return real Playwright `Locator`s you can chain and compose.
-- **Actions & waits** — `click()`, `fill()`, `key()`, `hold()`, `mark()`, and `waitFor(target, state?)` (`visible`, `hidden`, `enabled`, `disabled`, `attached`, `detached`).
-- **Editorial pacing** — `idle(reason)` marks compressible system latency (4× in Studio); `realtime(reason)` keeps meaningful beats at 1×.
-- **Observations** — `regions` tracks named bounding boxes into `bounds.jsonl`; `code: monaco(...)` tracks editor line geometry and top-level symbols into `code.json`.
+- **Targets:** `button()`, `link()`, `text()`, `label()`, `role()`, `testId()`, `css()`, and `region()` all return real Playwright `Locator`s you can chain and compose.
+- **Actions & waits:** `click()`, `fill()`, `key()`, `hold()`, `mark()`, and `waitFor(target, state?)` (`visible`, `hidden`, `enabled`, `disabled`, `attached`, `detached`).
+- **Editorial pacing:** `idle(reason)` marks compressible system latency (4× in Studio); `realtime(reason)` keeps meaningful beats at 1×.
+- **Observations:** `regions` tracks named bounding boxes into `bounds.jsonl`; `code: monaco(...)` tracks editor line geometry and top-level symbols into `code.json`.
 
 ## VS Code scenes with composable capabilities
 
-`vscode.scene` ships with built-in semantic workbench regions—`editor-left`, `editor-right`, `terminal`, `panel`, `sidebar`, `quick-input`, and more—plus automatic Monaco code tracking and `workbench.command(...)`.
+`vscode.scene` ships with built-in semantic workbench regions (`editor-left`, `editor-right`, `terminal`, `panel`, `sidebar`, `quick-input`, and more), automatic Monaco code tracking, and `workbench.command(...)`.
 
 Extension-specific workflows plug in cleanly through `use: [...]`. Adding `copilotChat()` contributes the five Chat regions (`chat`, `chat-input`, `chat-response`, `chat-tool`, `chat-confirmation`), runs Copilot readiness checks in preflight, and injects a typed `chat` helper into `run(...)`. Click any symbol below to inspect its type:
 
@@ -56,7 +56,7 @@ export default defineConfig({
 });
 ```
 
-No VS Code CSS internals, no manual response-count bookkeeping, and full TypeScript autocomplete on `region(...)` (including `editor-left`, `editor-right`, and `chat-input`).
+Every `region(...)` call gets full TypeScript autocomplete for both the built-in workbench regions (`editor-left`, `editor-right`) and the Chat regions contributed by `copilotChat()` (`chat-input`, `chat-response`, `chat-confirmation`), and `chat.submit()` tracks the turn's response count automatically.
 
 ## Still snapshots for diagrams and split-pane code
 

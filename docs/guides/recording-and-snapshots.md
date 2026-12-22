@@ -51,10 +51,10 @@ export const deployScene = web.scene({
 });
 ```
 
-- `mark(name, label?)` — named timeline anchor you can snap captions, spotlights, and punches to in Studio.
-- `idle(reason)` — marks uninterrupted system waiting eligible for **4× latency compression** (`wait-start` / `wait-end`).
-- `realtime(reason)` — marks a critical user beat (such as an approval dialog or verification result) that is **never eligible for acceleration**, even if a wait overlaps it. Consecutive operations on the same handle coalesce into one continuous `protect-start` → `protect-end` window.
-- `click(target)` — performs a real Playwright pointer click and emits a normalized `{ kind: 'press', x, y }` event for optional press-ring visualization.
+- `mark(name, label?)`: named timeline anchor you can snap captions, spotlights, and punches to in Studio.
+- `idle(reason)`: marks uninterrupted system waiting eligible for **4× latency compression** (`wait-start` / `wait-end`).
+- `realtime(reason)`: marks a critical user beat (such as an approval dialog or verification result) that is **never eligible for acceleration**, even if a wait overlaps it. Consecutive operations on the same handle coalesce into one continuous `protect-start` → `protect-end` window.
+- `click(target)`: performs a real Playwright pointer click and emits a normalized `{ kind: 'press', x, y }` event for optional press-ring visualization.
 
 *(If you are integrating a custom capture host or migrating an existing script, the lower-level `defineWebScene` / `defineVscodeScene` primitives with direct `recorder.waitStart`, `recorder.protectStart`, and `trustedClick` remain fully supported.)*
 

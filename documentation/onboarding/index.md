@@ -1,8 +1,8 @@
 # Record with your agent
 
-Describe the demo you want, let your coding agent drive your app once, and edit the result like a film—not a fragile screen recording.
+Describe the demo you want, let your coding agent drive your app once, and edit the recording non-destructively in Cut Studio.
 
-While your agent walks through the flow in a real browser (or VS Code), Cut Studio records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Afterward, you open the take in Studio to spotlight panels or lines of code, speed up slow waits, and add captions—without ever re-recording.
+While your agent walks through the flow in a real browser (or VS Code), Cut Studio records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Afterward, you open the take in Studio to spotlight panels or lines of code, speed up slow waits, and add captions, all from that single capture.
 
 ![Captured demo app showing tracked UI panels and code lines alongside the recorded screen](../../docs/media/capture-tracked-regions.png)
 
@@ -32,7 +32,7 @@ Paste these rules into your agent prompt alongside the flow you want to film:
 
 ## 3. Read and tweak what the agent writes
 
-Cut Studio's scene API is designed to read like the demo script itself—short, typed, and easy to edit by hand without re-prompting. Click any symbol below to inspect its exact type or jump to its definition:
+Cut Studio's scene API reads like the demo script itself: short, typed, and easy to edit by hand. Click any symbol below to inspect its exact type or jump to its definition:
 
 ```ts twoslash
 import { monaco, web } from 'cut-studio/capture';
@@ -90,4 +90,4 @@ Cut Studio saves each recording as an immutable take under `.demo-takes/takes/de
 └── code.json       # Visible Monaco editor line positions & symbols
 ```
 
-Because takes are immutable, you can experiment freely with captions, spotlights, and pacing without ever re-running the browser. Head to **Step 02** to customize scenes for VS Code, Copilot Chat, or still snapshots—or jump straight to **Step 03** to open Studio and export your video.
+Because takes are immutable, you can experiment freely with captions, spotlights, and pacing from that single recording. Head to **Step 02** to customize scenes for VS Code, Copilot Chat, or still snapshots, or jump straight to **Step 03** to open Studio and export your video.
