@@ -1,6 +1,6 @@
 {
   "name": "Cut Studio",
-  "packageRoot": ".",
+  "packageRoot": "..",
   "typedoc": "typedoc.json",
   "onboarding": "chapters.json",
   "apiCategories": "categories.json",

@@ -14,9 +14,13 @@ pnpm add -D cut-studio playwright-core
 
 ## 2. Declare a scene in `cut-studio.config.ts`
 
-Place `cut-studio.config.ts` at your repo root so every `cut-studio` command finds your artifact directory and scenes automatically:
+Today, Cut Studio captures takes from deterministic Playwright scenes declared in `cut-studio.config.ts` at your repo root (interactive click-to-record that emits an editable scene script is coming next).
 
-```ts
+You don't need to modify your app's HTML to track UI regions: pass existing CSS selectors in `selectors`, or opt into `dataRegions: true` for elements annotated with `data-cut-region="<name>"`. If you aren't sure what selectors your page exposes yet, run `npx playwright codegen http://localhost:3000` (or inspect the page in DevTools) to grab resilient locators first.
+
+Inside `run({ page, recorder })`, `page` is a standard Playwright `Page` and `recorder` records editorial timing and click coordinates. Click any symbol below to inspect its type or jump to its definition:
+
+```ts twoslash
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   defineWebScene,
@@ -33,6 +37,9 @@ export default defineConfig({
     'deploy-preview': defineWebScene({
       url: 'http://localhost:3000',
       viewport: { width: 1280, height: 720 },
+      // Track existing DOM elements by CSS selector (no app HTML changes required),
+      // and/or opt into automatic [data-cut-region="<name>"] sampling:
+      selectors: { pipeline: '#pipeline', approval: '#approval-card' },
       dataRegions: true,
       codeObserver: page => extractMonacoCodeMap(page, { file: 'src/deploy.ts' }),
       async run({ page, recorder }) {
@@ -52,7 +59,7 @@ export default defineConfig({
 });
 ```
 
-- `dataRegions: true` tracks every `[data-cut-region="<name>"]` element into `bounds.jsonl`.
+- `selectors` and `dataRegions: true` sample normalized `[0, 1]` bounding boxes into `bounds.jsonl` so Studio can spotlight or punch into named UI regions without manual keyframes.
 - `recorder.waitStart` / `waitEnd` marks idle wait time eligible for 4× compression; `protectStart` / `protectEnd` locks critical beats at 1×.
 - `trustedClick` dispatches a real pointer click and logs its coordinates for optional press rings.
 

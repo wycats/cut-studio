@@ -7,22 +7,46 @@ category: Guides
 
 Cut Studio supports both **live video scenes** (30 fps CDP screencast resampled to constant-frame-rate H.264) and **declarative still snapshots** (1× or 2× Retina PNG captures for diagrams, static screens, and side-by-side code comparisons).
 
-## Automatic `[data-cut-region]` bounds sampling
+## Tracking UI regions (`selectors` and `[data-cut-region]`)
 
-Annotate elements in any web page, HTML diagram, or SVG directly with `data-cut-region="<id>"`:
+Cut Studio tracks named UI regions into `bounds.jsonl` in two ways that can be used separately or combined:
+
+1. **Without modifying your app:** pass `selectors: { pipeline: '#pipeline', approval: '.approval-card' }` to `defineWebScene` or `defineWebSnapshot`. To discover selectors on an existing page quickly, run `npx playwright codegen <url>` or inspect elements in DevTools.
+2. **With declarative attributes:** annotate elements in any web page, HTML diagram, or SVG with `data-cut-region="<id>"`:
 
 ```html
 <section data-cut-region="pipeline">...</section>
 <section data-cut-region="approval">...</section>
 ```
 
-`defineWebSnapshot` enables `dataRegions: true` by default (and `defineWebScene` accepts `dataRegions: true` alongside explicit `selectors`), sampling every annotated element's normalized `[0, 1]` bounding box into `bounds.jsonl` alongside any Monaco code map:
+`defineWebSnapshot` enables `dataRegions: true` by default (and `defineWebScene` accepts `dataRegions: true` alongside explicit `selectors`), sampling every tracked element's normalized `[0, 1]` bounding box into `bounds.jsonl` alongside any Monaco code map:
 
 ![Recorded web application showing dashed data-cut-region bounds for pipeline and approval alongside Monaco code.json line spans](../media/capture-tracked-regions.png)
 
 ## Semantic events during live recording
 
-Inside a `defineWebScene` or `defineVscodeScene` `run()` callback, `recorder` writes structured events into `events.jsonl`:
+Inside a `defineWebScene` or `defineVscodeScene` `run({ page, recorder })` callback, `page` is a standard Playwright `Page` and `recorder` writes structured events into `events.jsonl`:
+
+```ts twoslash
+import { defineWebScene, trustedClick } from 'cut-studio/capture';
+
+export const deployScene = defineWebScene({
+  url: 'http://localhost:3000',
+  selectors: { pipeline: '#pipeline', approval: '#approval-card' },
+  async run({ page, recorder }) {
+    await trustedClick(page.locator('#run-build'), recorder);
+
+    recorder.waitStart('verification');
+    await page.locator('#approval-card').waitFor({ state: 'visible' });
+    recorder.waitEnd();
+
+    recorder.protectStart('approval');
+    recorder.mark('approval-visible', 'Approve');
+    await trustedClick(page.locator('#approve'), recorder);
+    recorder.protectEnd();
+  },
+});
+```
 
 - `recorder.mark(name, label?)` — named timeline anchor you can snap captions, spotlights, and punches to in Studio.
 - `recorder.waitStart(reason)` / `recorder.waitEnd()` — marks an idle or build wait window eligible for **4× latency compression**.

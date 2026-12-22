@@ -11,7 +11,7 @@ Because `cut-studio` targets Node `>= 22.18.0`, `.ts` config files load directly
 
 ## Web application config
 
-```ts
+```ts twoslash
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   defineWebScene,
