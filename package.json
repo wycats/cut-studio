@@ -51,8 +51,8 @@
     "test:render": "node --test test/render.smoke.ts",
     "test:record": "node --test test/record.smoke.ts",
     "site:record": "node site/scripts/record-demo.ts",
-    "site:dev": "typebook dev .",
-    "site:build": "typebook build . --out .site-dist/site --fixed-sources",
+    "site:dev": "typebook dev . --package-source dist=src",
+    "site:build": "typebook build . --out .site-dist/site --fixed-sources --package-source dist=src",
     "site:vercel": "typebook vercel-output .site-dist/site --out .vercel/output"
   },
   "dependencies": {
