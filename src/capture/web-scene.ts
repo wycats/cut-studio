@@ -75,6 +75,7 @@ export interface WebSceneConfig<F = undefined> {
     readonly fixture: F;
     readonly url?: string | undefined;
     readonly rehearse: boolean;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
@@ -239,7 +240,7 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
         }
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ fixture, url: resolvedUrl, rehearse: runtime.rehearse })
+          ? await config.metadata({ fixture, url: resolvedUrl, rehearse: runtime.rehearse, root: runtime.root })
           : undefined;
         if (sceneMetadata && Object.hasOwn(sceneMetadata, 'rehearse')) {
           throw new Error('Scene metadata cannot use reserved key "rehearse".');
@@ -328,6 +329,7 @@ export interface WebSnapshotConfig<F = undefined> {
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
@@ -357,7 +359,11 @@ export function defineWebSnapshot<F = undefined>(
 
       if (overrides?.capture && !overrides.page) {
         const sceneMetadata = config.metadata
-          ? await config.metadata({ fixture, url: typeof config.url === 'string' ? config.url : undefined })
+          ? await config.metadata({
+              fixture,
+              url: typeof config.url === 'string' ? config.url : undefined,
+              root: runtime.root,
+            })
           : undefined;
 
         return recordSnapshot({
@@ -443,7 +449,7 @@ export function defineWebSnapshot<F = undefined>(
         }
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ fixture, url: resolvedUrl })
+          ? await config.metadata({ fixture, url: resolvedUrl, root: runtime.root })
           : undefined;
 
         return await recordSnapshot({

@@ -59,6 +59,8 @@ export interface VscodeScenePreflightContext<P extends string, F, Chat> {
   readonly chat: Chat;
   readonly rehearse: boolean;
   readonly root: string;
+  readonly appContentsPath?: string | undefined;
+  readonly copilotVersion?: string | undefined;
 }
 
 export interface VscodeSceneRunContext<P extends string, F, Chat>
@@ -70,6 +72,7 @@ export interface VscodeSceneMetadataContext<P extends string, F> {
   readonly handle: StageHandle<P>;
   readonly fixture: F;
   readonly rehearse: boolean;
+  readonly root: string;
 }
 
 export interface VscodeSceneRunOverrides<P extends string = string> {
@@ -250,10 +253,12 @@ export function defineVscodeScene<
           chat,
           rehearse: runtime.rehearse,
           root: runtime.root,
+          ...(stageDef.appContentsPath !== undefined ? { appContentsPath: stageDef.appContentsPath } : {}),
+          ...(copilotVersion !== undefined ? { copilotVersion } : {}),
         };
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ handle, fixture, rehearse: runtime.rehearse })
+          ? await config.metadata({ handle, fixture, rehearse: runtime.rehearse, root: runtime.root })
           : undefined;
         if (sceneMetadata) {
           if (Object.hasOwn(sceneMetadata, 'vscode')) {
@@ -403,6 +408,8 @@ export interface VscodeSnapshotContext<P extends string, F> {
   readonly handle: StageHandle<P>;
   readonly fixture: F;
   readonly root: string;
+  readonly appContentsPath?: string | undefined;
+  readonly copilotVersion?: string | undefined;
 }
 
 export interface VscodeSnapshotRunOverrides<P extends string = string> {
@@ -430,6 +437,7 @@ export interface VscodeSnapshotConfig<P extends string = string, F = undefined> 
   readonly metadata?: (ctx: {
     readonly handle: StageHandle<P>;
     readonly fixture: F;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
   readonly prepare?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
@@ -523,10 +531,12 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
           handle,
           fixture,
           root: runtime.root,
+          ...(stageDef.appContentsPath !== undefined ? { appContentsPath: stageDef.appContentsPath } : {}),
+          ...(copilotVersion !== undefined ? { copilotVersion } : {}),
         };
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ handle, fixture })
+          ? await config.metadata({ handle, fixture, root: runtime.root })
           : undefined;
         if (sceneMetadata && Object.hasOwn(sceneMetadata, 'vscode')) {
           throw new Error('Scene metadata cannot use reserved key "vscode".');

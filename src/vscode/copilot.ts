@@ -77,6 +77,7 @@ export interface CopilotChatEnv {
   readonly handle?: Pick<StageHandle, 'extensions' | 'bundledExtensions'> | undefined;
   readonly fixture?: unknown;
   readonly appContentsPath?: string | undefined;
+  readonly copilotVersion?: string | undefined;
   readonly sceneId?: string | undefined;
 }
 
@@ -111,7 +112,7 @@ export function copilotChat(
     },
     async preflight({ page, env }) {
       if (env?.handle) {
-        const version = await readCopilotVersion(env.handle, env.appContentsPath);
+        const version = env.copilotVersion ?? await readCopilotVersion(env.handle, env.appContentsPath);
         if (!version) {
           throw new Error('Install Copilot and reopen the stage');
         }

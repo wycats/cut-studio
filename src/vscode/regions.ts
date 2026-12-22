@@ -115,12 +115,18 @@ export async function sampleVscodeEditorGroupBounds(page: Page): Promise<BoundFr
 
 /**
  * Playwright locator resolvers for geometrically ordered split editor groups.
+ * Uses Playwright's layout pseudo-selectors (`:left-of`, `:right-of`, `:above`,
+ * `:below`) so visual geometry wins even when DOM order is reversed.
  */
 export const vscodeGeometricRegionLocators: Readonly<
   Record<VscodeGeometricEditorRegionId, (page: Page) => Locator>
 > = {
-  'editor-left': page => page.locator('.editor-group-container').filter({ visible: true }).first(),
-  'editor-right': page => page.locator('.editor-group-container').filter({ visible: true }).nth(1),
-  'editor-top': page => page.locator('.editor-group-container').filter({ visible: true }).first(),
-  'editor-bottom': page => page.locator('.editor-group-container').filter({ visible: true }).nth(1),
+  'editor-left': page =>
+    page.locator('.editor-group-container:visible:left-of(.editor-group-container:visible)').first(),
+  'editor-right': page =>
+    page.locator('.editor-group-container:visible:right-of(.editor-group-container:visible)').first(),
+  'editor-top': page =>
+    page.locator('.editor-group-container:visible:above(.editor-group-container:visible)').first(),
+  'editor-bottom': page =>
+    page.locator('.editor-group-container:visible:below(.editor-group-container:visible)').first(),
 };
