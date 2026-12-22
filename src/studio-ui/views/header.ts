@@ -14,6 +14,19 @@ export function mountHeader(store: StudioStore, persistence: PersistenceControll
   const saveBtn = element<HTMLButtonElement>('save');
 
   nameEl.textContent = store.doc.name;
+  saveBtn.textContent = persistence.saveLabel;
+
+  let resetBtn: HTMLButtonElement | undefined;
+  if (persistence.canReset) {
+    resetBtn = document.createElement('button');
+    resetBtn.id = 'reset-demo';
+    resetBtn.textContent = 'Reset demo';
+    resetBtn.title = 'Restore initial demo cut';
+    resetBtn.onclick = () => {
+      void persistence.resetDemo();
+    };
+    saveBtn.before(resetBtn);
+  }
 
   undoBtn.onclick = () => store.undo();
   redoBtn.onclick = () => store.redo();
@@ -37,6 +50,7 @@ export function mountHeader(store: StudioStore, persistence: PersistenceControll
       undoBtn.disabled = !derived.canUndo;
       redoBtn.disabled = !derived.canRedo;
       saveBtn.disabled = store.doc.saveInFlight;
+      if (resetBtn) resetBtn.disabled = store.doc.saveInFlight;
     },
   };
 }

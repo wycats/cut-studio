@@ -1,0 +1,16 @@
+{
+  "deploy-preview@demo": {
+    "file": "capture.mp4",
+    "sha256": "d7ae089eebbf84783a4fce2440d3f0fd8025804c1099d410549c349b8625d6f8",
+    "bytes": 416414,
+    "localPath": "_demo-media/deploy-preview/capture.mp4",
+    "blobUrl": "https://lchgsedoqdj6f9uu.public.blob.vercel-storage.com/cut-studio-site/takes/deploy-preview/d7ae089eebbf.mp4"
+  },
+  "evidence-split@demo": {
+    "file": "capture.png",
+    "sha256": "661e78e288987c1658e45e697cc4a6c382ecb857ead7d35b2272c1795d6faafb",
+    "bytes": 121612,
+    "localPath": "_demo-media/evidence-split/capture.png",
+    "blobUrl": "https://lchgsedoqdj6f9uu.public.blob.vercel-storage.com/cut-studio-site/takes/evidence-split/661e78e28898.png"
+  }
+}

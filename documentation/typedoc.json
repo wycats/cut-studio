@@ -1,0 +1,35 @@
+{
+  "entryPoints": [
+    {
+      "module": "core",
+      "file": "../src/core/index.ts",
+      "title": "cut-studio (Core)"
+    },
+    {
+      "module": "node",
+      "file": "../src/node/index.ts",
+      "title": "cut-studio/node"
+    },
+    {
+      "module": "capture",
+      "file": "../src/capture/index.ts",
+      "title": "cut-studio/capture"
+    },
+    {
+      "module": "vscode",
+      "file": "../src/vscode/index.ts",
+      "title": "cut-studio/vscode"
+    }
+  ],
+  "tsconfig": "../tsconfig.json",
+  "readme": "../README.md",
+  "projectDocuments": [
+    "../docs/guides/getting-started.md",
+    "../docs/guides/configuration.md",
+    "../docs/guides/recording-and-snapshots.md",
+    "../docs/guides/evidence-and-cuts.md",
+    "../docs/guides/studio-and-export.md",
+    "../docs/rfcs/0001-project-and-scene-config.md",
+    "../docs/rfcs/0002-snapshots-multipane-and-multitarget.md"
+  ]
+}

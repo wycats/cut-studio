@@ -32,10 +32,10 @@
   outline: 1px solid var(--border-mid);
 }
 
-body[data-tool] #stage { outline-color: var(--tool); }
+body[data-tool] #stage, :host([data-tool]) #stage { outline-color: var(--tool); }
 #stage div, #stage img, #stage video { position: absolute; overflow: hidden; }
 #overlay, #targets { inset: 0; }
-body:not([data-tool]) #targets { pointer-events: none; }
+body:not([data-tool]) #targets, :host(:not([data-tool])) #targets { pointer-events: none; }
 
 /* Stage SVG part hit-targets */
 #overlay [role=button] { pointer-events: bounding-box; }

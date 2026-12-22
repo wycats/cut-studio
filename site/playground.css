@@ -1,0 +1,38 @@
+@layer axm.site.stage {
+  .playground-shell {
+    width: 100%;
+    min-height: calc(100dvh - var(--header-height, 64px));
+    background: #0a0a0a;
+    color-scheme: dark;
+  }
+
+  .playground-host {
+    display: block;
+    width: 100%;
+    --studio-height: calc(100dvh - var(--header-height, 64px));
+  }
+
+  .playground-loading,
+  .playground-error {
+    display: grid;
+    place-content: center;
+    min-height: calc(100dvh - var(--header-height, 64px));
+    padding: 2rem;
+    color: #c2c2c2;
+    font-family: var(--code-ui-sans, 'Geist', sans-serif);
+    text-align: center;
+    gap: 0.75rem;
+  }
+
+  .playground-error pre {
+    max-width: 48rem;
+    overflow: auto;
+    text-align: left;
+    padding: 1rem;
+    border-radius: 6px;
+    background: #141414;
+    border: 1px solid #303030;
+    color: #ff9393;
+    font-size: 0.8125rem;
+  }
+}

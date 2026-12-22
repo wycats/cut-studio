@@ -7,7 +7,7 @@ import {
   settledOpeningTime,
   type Rect,
 } from '../../core/index.ts';
-import { element, focusStagePart, place, stagePartKey } from '../dom.ts';
+import { activeElement, element, focusStagePart, place, stagePartKey } from '../dom.ts';
 import { isStageFieldEditable, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { activeTool, isPlaying } from '../state/mode.ts';
@@ -30,7 +30,10 @@ function stageAction(group: SVGGElement, label: string, action: () => void) {
   };
 }
 
-export function mountStage(store: StudioStore) {
+export function mountStage(
+  store: StudioStore,
+  mediaUrl: (pin: string) => string = value => `/media/${value}`,
+) {
   const stage = element('stage');
   const viewport = element('viewport');
   const overlay = element('overlay');
@@ -51,9 +54,12 @@ export function mountStage(store: StudioStore) {
       if (media instanceof HTMLVideoElement) media.pause();
 
       media = takeMedia.kind === 'video' ? document.createElement('video') : new Image();
+      if (media instanceof HTMLVideoElement) media.playsInline = true;
       media.dataset.take = takePin;
       media.onerror = () => store.setErrorStatus('Unable to decode capture');
-      media.src = `/media/${takePin}`;
+      const src = mediaUrl(takePin);
+      if (/^https?:\/\//i.test(src)) media.crossOrigin = 'anonymous';
+      media.src = src;
       viewport.replaceChildren(media);
     }
 
@@ -120,7 +126,7 @@ export function mountStage(store: StudioStore) {
     const interactiveKey = `${activeTool(mode) ?? ''}|${isPlaying(mode)}|${store.session.textDraft?.field ?? ''}|${derived.presentation.editable.boundary}|${derived.frame.clipIndex}`;
 
     if (nextSvg !== lastSvg || interactiveKey !== lastInteractiveKey) {
-      const focusedKey = stagePartKey(document.activeElement, overlay);
+      const focusedKey = stagePartKey(activeElement(), overlay);
       lastSvg = nextSvg;
       lastInteractiveKey = interactiveKey;
       overlay.innerHTML = nextSvg;

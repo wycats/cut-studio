@@ -1,0 +1,5 @@
+{
+  "framework": null,
+  "installCommand": "PNPM_CONFIG_NODE_LINKER=hoisted pnpm install --frozen-lockfile",
+  "buildCommand": "PNPM_CONFIG_NODE_LINKER=hoisted pnpm run build && PNPM_CONFIG_NODE_LINKER=hoisted pnpm run site:build && PNPM_CONFIG_NODE_LINKER=hoisted pnpm run site:vercel"
+}

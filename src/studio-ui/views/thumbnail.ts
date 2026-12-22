@@ -4,6 +4,7 @@ export function createThumbnail(
   pin: string,
   media: TakeSummary['media'],
   skim?: HTMLElement,
+  mediaUrl: (pin: string) => string = value => `/media/${value}`,
 ): HTMLImageElement | HTMLVideoElement {
   const frame = media === 'capture.mp4' ? document.createElement('video') : new Image();
   frame.className = 'thumbnail';
@@ -70,6 +71,8 @@ export function createThumbnail(
     frame.alt = '';
   }
 
-  frame.src = `/media/${pin}`;
+  const src = mediaUrl(pin);
+  if (/^https?:\/\//i.test(src)) frame.crossOrigin = 'anonymous';
+  frame.src = src;
   return frame;
 }

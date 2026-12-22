@@ -8,7 +8,11 @@
 * { box-sizing: border-box; }
 [hidden], .symbols { display: none !important; }
 
-body {
+:host {
+  display: block;
+}
+
+body, :host {
   margin: 0;
   background: var(--bg-canvas);
   color: var(--text);

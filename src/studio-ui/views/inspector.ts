@@ -18,7 +18,7 @@ import {
   type Clip,
   type Take,
 } from '../../core/index.ts';
-import { button, element, input, seconds, time } from '../dom.ts';
+import { activeElement, button, element, input, seconds, time, toolHost } from '../dom.ts';
 import { trackNames } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import { activeTool } from '../state/mode.ts';
@@ -359,10 +359,11 @@ export function mountInspector(store: StudioStore) {
   return {
     update(derived: DerivedState) {
       const tool = activeTool(store.session.mode);
+      const host = toolHost();
       if (tool) {
-        document.body.dataset.tool = tool;
+        host.dataset.tool = tool;
       } else {
-        delete document.body.dataset.tool;
+        delete host.dataset.tool;
       }
 
       spotBtn.setAttribute('aria-pressed', String(tool === 'spotlights'));
@@ -374,7 +375,8 @@ export function mountInspector(store: StudioStore) {
 
       // Canvas controls
       const presentation = derived.presentation;
-      if (document.activeElement !== boundaryInput || !presentation.editable.boundary) {
+      const focused = activeElement();
+      if (focused !== boundaryInput || !presentation.editable.boundary) {
         boundaryInput.value = presentation.boundary ?? '';
       }
       boundaryInput.disabled = !presentation.editable.boundary;
@@ -382,7 +384,7 @@ export function mountInspector(store: StudioStore) {
       pillSwitch.disabled = !presentation.editable.boundary;
       ringsSwitch.checked = clip.pressRings;
       stillDurationRow.hidden = take.media.kind !== 'still';
-      if (take.media.kind === 'still' && document.activeElement !== stillDurationInput) {
+      if (take.media.kind === 'still' && focused !== stillDurationInput) {
         stillDurationInput.value = seconds(duration);
       }
       for (const tile of tints) {
@@ -399,20 +401,20 @@ export function mountInspector(store: StudioStore) {
       }
 
       // Opening card controls
-      if (document.activeElement !== chapterInput) {
+      if (focused !== chapterInput) {
         chapterInput.value = clip.chapter?.title ?? '';
       }
-      if (document.activeElement !== subtitleInput) {
+      if (focused !== subtitleInput) {
         subtitleInput.value = clip.chapter?.subtitle ?? '';
       }
       const openingDuration = clip.chapter?.durationMs ?? store.session.openingDuration;
-      if (document.activeElement !== lengthInput) {
+      if (focused !== lengthInput) {
         lengthInput.value = String(openingDuration / 1000);
       }
       renderThumbnail(
         derived,
-        document.activeElement === chapterInput ? chapterInput.value : clip.chapter?.title ?? '',
-        document.activeElement === subtitleInput ? subtitleInput.value : clip.chapter?.subtitle ?? '',
+        focused === chapterInput ? chapterInput.value : clip.chapter?.title ?? '',
+        focused === subtitleInput ? subtitleInput.value : clip.chapter?.subtitle ?? '',
       );
 
       if (lastAnchorTake !== take) rebuildAnchors(take);
@@ -439,7 +441,7 @@ export function mountInspector(store: StudioStore) {
 
       const item = selectedItem(clip, active);
       captionInput.hidden = !('text' in item);
-      if ('text' in item && document.activeElement !== captionInput) {
+      if ('text' in item && focused !== captionInput) {
         captionInput.value = item.text;
       }
 
@@ -469,10 +471,10 @@ export function mountInspector(store: StudioStore) {
           codeStartInput.min = codeEndInput.min = String(minLine);
           codeStartInput.max = codeEndInput.max = String(maxLine);
           const activePaneRange = targets.map(parseLineTarget).find(r => r && r.pane === activePaneId);
-          if (document.activeElement !== codeStartInput) {
+          if (focused !== codeStartInput) {
             codeStartInput.value = activePaneRange ? String(activePaneRange.startLine) : '';
           }
-          if (document.activeElement !== codeEndInput) {
+          if (focused !== codeEndInput) {
             codeEndInput.value = activePaneRange ? String(activePaneRange.endLine) : '';
           }
           for (const btn of Array.from(codeSymbolsEl.querySelectorAll<HTMLButtonElement>('button'))) {
@@ -488,8 +490,8 @@ export function mountInspector(store: StudioStore) {
         }
       }
 
-      if (document.activeElement !== startInput) startInput.value = seconds(item.startMs);
-      if (document.activeElement !== endInput) endInput.value = seconds(item.endMs);
+      if (focused !== startInput) startInput.value = seconds(item.startMs);
+      if (focused !== endInput) endInput.value = seconds(item.endMs);
 
       const { min, max } = editableTrimLimits(clip, take, active.track, active.index);
       const edge = store.session.edge;
