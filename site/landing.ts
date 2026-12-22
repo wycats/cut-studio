@@ -42,6 +42,55 @@ function escapeHtml(text: string): string {
     .replaceAll('>', '&gt;');
 }
 
+const JSON_TOKEN_RE = /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\],:]/g;
+
+function highlightJsonLine(line: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of line.matchAll(JSON_TOKEN_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > last) out += escapeHtml(line.slice(last, idx));
+    const token = match[0];
+    if (match[1] !== undefined) {
+      if (match[2] !== undefined) {
+        out += `<span class="cs-tok-key">${escapeHtml(match[1])}</span><span class="cs-tok-punct">${escapeHtml(match[2])}</span>`;
+      } else {
+        out += `<span class="cs-tok-string">${escapeHtml(match[1])}</span>`;
+      }
+    } else if (/^[{}\[\],:]$/.test(token)) {
+      out += `<span class="cs-tok-punct">${escapeHtml(token)}</span>`;
+    } else {
+      out += `<span class="cs-tok-number">${escapeHtml(token)}</span>`;
+    }
+    last = idx + token.length;
+  }
+  if (last < line.length) out += escapeHtml(line.slice(last));
+  return out;
+}
+
+const VTT_CUE_RE = /^(\d{2}:\d{2}:\d{2}\.\d{3})(\s*-->\s*)(\d{2}:\d{2}:\d{2}\.\d{3})(.*)$/;
+
+function highlightWebVtt(vtt: string): string {
+  return vtt
+    .split('\n')
+    .map(line => {
+      if (line === 'WEBVTT') {
+        return '<span class="cs-tok-keyword">WEBVTT</span>';
+      }
+      const cue = VTT_CUE_RE.exec(line);
+      if (cue) {
+        return (
+          `<span class="cs-tok-time">${escapeHtml(cue[1]!)}</span>` +
+          `<span class="cs-tok-punct">${escapeHtml(cue[2]!)}</span>` +
+          `<span class="cs-tok-time">${escapeHtml(cue[3]!)}</span>` +
+          (cue[4] ? `<span class="cs-tok-muted">${escapeHtml(cue[4])}</span>` : '')
+        );
+      }
+      return escapeHtml(line);
+    })
+    .join('\n');
+}
+
 const bundle: DemoBundle = await loadDemoBundle();
 
 const viewportEl = getEl<HTMLDivElement>('cs-viewport');
@@ -54,6 +103,9 @@ const outputClockEl = getEl<HTMLElement>('cs-output-clock');
 const sourceClockEl = getEl<HTMLElement>('cs-source-clock');
 const rateBadgeEl = getEl<HTMLElement>('cs-rate-badge');
 const savingsEl = getEl<HTMLElement>('compression-savings');
+const inspectorJsonPanelEl = getEl<HTMLElement>('cs-inspector-json-panel');
+const inspectorJsonEl = getEl<TypebookJsonElement>('cs-inspector-json');
+const inspectorFallbackEl = getEl<HTMLElement>('cs-inspector-fallback');
 const inspectorCodeEl = getEl<HTMLElement>('cs-inspector-code');
 const inspectorNoteEl = getEl<HTMLElement>('cs-inspector-note');
 const cliInstallEl = getEl<HTMLElement>('cli-install');
@@ -149,14 +201,28 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
   if (activeInspector === 'cut') {
     inspectorNoteEl.textContent =
       'Flip any toggle on the left — only this declarative CutManifest changes; recorded evidence stays immutable.';
-    inspectorCodeEl.textContent = JSON.stringify(activeClip.clip, null, 2);
+    inspectorJsonPanelEl.hidden = false;
+    inspectorCodeEl.hidden = true;
+    inspectorJsonEl.label = `${frame.take} · clip ${frame.clipIndex + 1}`;
+    inspectorJsonEl.identity = `cut:${frame.clipIndex}`;
+    inspectorJsonEl.value = activeClip.clip;
+    if (!customElements.get('typebook-json')) {
+      inspectorFallbackEl.textContent = JSON.stringify(activeClip.clip, null, 2);
+    }
     return;
   }
+
+  inspectorJsonPanelEl.hidden = true;
+  inspectorCodeEl.hidden = false;
+  inspectorCodeEl.dataset.mode = activeInspector;
 
   if (activeInspector === 'vtt') {
     inspectorNoteEl.textContent =
       'Synchronized WebVTT captions generated live from the exact same Composition timeline.';
-    inspectorCodeEl.textContent = webVtt(composition).trim() || 'WEBVTT\n\n(Captions disabled)';
+    const vtt = webVtt(composition).trim();
+    inspectorCodeEl.innerHTML = vtt
+      ? highlightWebVtt(vtt)
+      : '<span class="cs-tok-keyword">WEBVTT</span>\n\n<span class="cs-tok-muted">(Captions disabled)</span>';
     return;
   }
 
@@ -164,6 +230,10 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
     `Immutable ${frame.take}/events.jsonl — highlighted row is the latest semantic event at ${fmtSeconds(frame.sourceMs)}.`;
   const raw = bundle.rawEventsJsonl[frame.take] ?? '';
   const lines = raw.split(/\r?\n/).filter(Boolean);
+  if (lines.length === 0) {
+    inspectorCodeEl.innerHTML = '<span class="cs-tok-muted">(No timeline events — static snapshot take)</span>';
+    return;
+  }
   let activeLine = -1;
   for (let i = 0; i < lines.length; i++) {
     try {
@@ -176,8 +246,8 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
   inspectorCodeEl.innerHTML = lines
     .map((line, idx) =>
       idx === activeLine
-        ? `<span class="ev-active">${escapeHtml(line)}</span>`
-        : escapeHtml(line),
+        ? `<span class="ev-active">${highlightJsonLine(line)}</span>`
+        : highlightJsonLine(line),
     )
     .join('\n');
 }

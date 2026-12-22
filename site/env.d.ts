@@ -20,6 +20,16 @@ interface TypebookThemeApi {
   subscribe(listener: (resolved: 'light' | 'dark', current: 'os' | 'light' | 'dark') => void): () => void;
 }
 
+interface TypebookJsonElement extends HTMLElement {
+  value: unknown;
+  label: string | null;
+  identity: string | null;
+}
+
+interface HTMLElementTagNameMap {
+  'typebook-json': TypebookJsonElement;
+}
+
 interface Window {
   typebook?: {
     readonly theme: TypebookThemeApi;
