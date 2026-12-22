@@ -119,6 +119,7 @@ const toggleRings = getEl<HTMLInputElement>('toggle-rings');
 const clipTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-clip-jump]'));
 const tintButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-tint]'));
 const inspectorTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-panel]'));
+const evidenceTabBtn = inspectorTabButtons.find(btn => btn.dataset.panel === 'events');
 
 cliInstallEl.addEventListener('click', () => {
   void navigator.clipboard?.writeText('npx cut-studio studio');
@@ -192,8 +193,16 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
   const activeClip = composition.clips[frame.clipIndex];
   if (!activeClip) return;
 
+  const rawEvents = bundle.rawEventsJsonl[frame.take] ?? '';
+  const eventLines = rawEvents.split(/\r?\n/).filter(Boolean);
+  const hasTimelineEvents = eventLines.length > 0;
+
+  if (evidenceTabBtn) {
+    evidenceTabBtn.textContent = hasTimelineEvents ? 'events.jsonl' : 'bounds & code';
+  }
+
   const key = activeInspector === 'events'
-    ? `events:${frame.take}:${Math.floor(frame.sourceMs / 100)}`
+    ? (hasTimelineEvents ? `events:${frame.take}:${Math.floor(frame.sourceMs / 100)}` : `evidence:${frame.take}`)
     : `${activeInspector}:${frame.clipIndex}:${JSON.stringify(composition.cut)}`;
   if (key === lastInspectorKey) return;
   lastInspectorKey = key;
@@ -208,6 +217,26 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
     inspectorJsonEl.value = activeClip.clip;
     if (!customElements.get('typebook-json')) {
       inspectorFallbackEl.textContent = JSON.stringify(activeClip.clip, null, 2);
+    }
+    return;
+  }
+
+  if (activeInspector === 'events' && !hasTimelineEvents) {
+    const take = activeClip.take;
+    const snapshotEvidence = {
+      media: take.media,
+      bounds: take.bounds[0]?.boxes ?? {},
+      ...(take.code ? { code: take.code } : {}),
+    };
+    inspectorNoteEl.textContent =
+      `Immutable ${frame.take} snapshot evidence — recorded regions (bounds.jsonl) and multi-pane line geometry (code.json) that drive every spotlight and punch-in.`;
+    inspectorJsonPanelEl.hidden = false;
+    inspectorCodeEl.hidden = true;
+    inspectorJsonEl.label = `${frame.take} · bounds & code`;
+    inspectorJsonEl.identity = `evidence:${frame.take}`;
+    inspectorJsonEl.value = snapshotEvidence;
+    if (!customElements.get('typebook-json')) {
+      inspectorFallbackEl.textContent = JSON.stringify(snapshotEvidence, null, 2);
     }
     return;
   }
@@ -228,22 +257,16 @@ function renderInspector(frame: ReturnType<Composition['frameAt']>) {
 
   inspectorNoteEl.textContent =
     `Immutable ${frame.take}/events.jsonl — highlighted row is the latest semantic event at ${fmtSeconds(frame.sourceMs)}.`;
-  const raw = bundle.rawEventsJsonl[frame.take] ?? '';
-  const lines = raw.split(/\r?\n/).filter(Boolean);
-  if (lines.length === 0) {
-    inspectorCodeEl.innerHTML = '<span class="cs-tok-muted">(No timeline events — static snapshot take)</span>';
-    return;
-  }
   let activeLine = -1;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; i < eventLines.length; i++) {
     try {
-      const parsed = JSON.parse(lines[i]!) as { at?: number };
+      const parsed = JSON.parse(eventLines[i]!) as { at?: number };
       if (typeof parsed.at === 'number' && parsed.at <= frame.sourceMs) activeLine = i;
     } catch {
       // Ignore malformed line.
     }
   }
-  inspectorCodeEl.innerHTML = lines
+  inspectorCodeEl.innerHTML = eventLines
     .map((line, idx) =>
       idx === activeLine
         ? `<span class="ev-active">${highlightJsonLine(line)}</span>`
