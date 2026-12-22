@@ -1,8 +1,24 @@
 import { expect } from '../expect.ts';
 import type { Rect } from '../core/index.ts';
 
+export type StudioDomRoot = Document | ShadowRoot;
+
+let currentRoot: StudioDomRoot = document;
+
+export function setStudioDomRoot(root: StudioDomRoot): void {
+  currentRoot = root;
+}
+
+export function activeElement(): Element | null {
+  return currentRoot.activeElement;
+}
+
+export function toolHost(): HTMLElement {
+  return currentRoot instanceof ShadowRoot ? (currentRoot.host as HTMLElement) : currentRoot.body;
+}
+
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
-  const node = document.getElementById(id);
+  const node = currentRoot.getElementById(id);
   expect(node, `Missing control: ${id}`);
 
   return node as T;

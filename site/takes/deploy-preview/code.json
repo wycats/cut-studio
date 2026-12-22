@@ -1,0 +1,108 @@
+{
+  "mode": "static",
+  "file": "src/deploy.ts",
+  "x": 0.44296875,
+  "width": 0.53125,
+  "textX": 0.48359375,
+  "charWidth": 0.0070556640625,
+  "lines": [
+    {
+      "line": 1,
+      "y": 0.21783854166666666,
+      "height": 0.03888888888888892,
+      "text": "export async function deployPreview(branch: string) {"
+    },
+    {
+      "line": 2,
+      "y": 0.2567274305555556,
+      "height": 0.03888888888888886,
+      "text": "  const report = await runVerificationSuite(branch);"
+    },
+    {
+      "line": 3,
+      "y": 0.29561631944444444,
+      "height": 0.03888888888888892,
+      "text": "  if (!report.passed) throw new Error('Checks failed');"
+    },
+    {
+      "line": 4,
+      "y": 0.33450520833333336,
+      "height": 0.03888888888888886,
+      "text": "  return { artifact: report.id, sha: report.commit };"
+    },
+    {
+      "line": 5,
+      "y": 0.3733940972222222,
+      "height": 0.03888888888888892,
+      "text": "}"
+    },
+    {
+      "line": 6,
+      "y": 0.41228298611111114,
+      "height": 0.03888888888888886,
+      "text": " "
+    },
+    {
+      "line": 7,
+      "y": 0.451171875,
+      "height": 0.03888888888888886,
+      "text": "export async function approveRelease(artifact: string) {"
+    },
+    {
+      "line": 8,
+      "y": 0.49006076388888886,
+      "height": 0.03888888888888886,
+      "text": "  // Protected operator action — never accelerated"
+    },
+    {
+      "line": 9,
+      "y": 0.5289496527777777,
+      "height": 0.03888888888888897,
+      "text": "  const receipt = await promoteToEdge(artifact, {"
+    },
+    {
+      "line": 10,
+      "y": 0.5678385416666667,
+      "height": 0.03888888888888886,
+      "text": "    rollout: 'atomic',"
+    },
+    {
+      "line": 11,
+      "y": 0.6067274305555556,
+      "height": 0.03888888888888886,
+      "text": "    verifyHealth: true,"
+    },
+    {
+      "line": 12,
+      "y": 0.6456163194444444,
+      "height": 0.03888888888888886,
+      "text": "  });"
+    },
+    {
+      "line": 13,
+      "y": 0.6845052083333333,
+      "height": 0.03888888888888897,
+      "text": "  return receipt.url;"
+    },
+    {
+      "line": 14,
+      "y": 0.7233940972222223,
+      "height": 0.03888888888888886,
+      "text": "}"
+    }
+  ],
+  "symbols": [
+    {
+      "name": "deployPreview",
+      "kind": "function",
+      "startLine": 1,
+      "endLine": 6
+    },
+    {
+      "name": "approveRelease",
+      "kind": "function",
+      "startLine": 7,
+      "endLine": 14
+    }
+  ]
+}

@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Release Gate · Preview Deployment</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 1280px;
+      height: 720px;
+      background: radial-gradient(circle at 18% 0%, #172554 0%, #0b101b 42%, #090d16 100%);
+      color: #e6edf7;
+      font: 15px/1.45 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+      display: grid;
+      grid-template-rows: 58px 1fr;
+      overflow: hidden;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 32px;
+      border-bottom: 1px solid #1e293b;
+      background: rgba(9, 13, 22, 0.85);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      font-size: 16px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 99px;
+      background: #38bdf8;
+      box-shadow: 0 0 12px #38bdf8;
+    }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #94a3b8;
+      font-size: 13px;
+    }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: #132035;
+      border: 1px solid #263b5c;
+      color: #bae6fd;
+      font-weight: 500;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 510px 1fr;
+      gap: 24px;
+      padding: 26px 32px 28px;
+      min-height: 0;
+    }
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-height: 0;
+    }
+    .card {
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid #24324a;
+      border-radius: 14px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #7dd3fc;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+    }
+    p {
+      margin: 0;
+      color: #94a3b8;
+      font-size: 14px;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 10px 18px;
+      font: 600 14px/1 -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+      cursor: pointer;
+      transition: transform 0.12s, background-color 0.15s, opacity 0.15s;
+    }
+    #run-build {
+      background: #0284c7;
+      color: #fff;
+    }
+    #run-build:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    #approve {
+      background: #10b981;
+      color: #042f2e;
+    }
+    .progress-wrap {
+      height: 8px;
+      border-radius: 99px;
+      background: #172033;
+      overflow: hidden;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #818cf8);
+      transition: width 80ms linear;
+    }
+    .steps {
+      display: grid;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .step {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: #0d1526;
+      border: 1px solid #1e2a40;
+      color: #94a3b8;
+    }
+    .step[data-state=running] {
+      border-color: #38bdf8;
+      color: #e0f2fe;
+    }
+    .step[data-state=done] {
+      border-color: #164e3f;
+      color: #a7f3d0;
+    }
+    .step-badge {
+      font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+    }
+    #confirm-card {
+      border-color: #38bdf8;
+      background: linear-gradient(180deg, rgba(14, 116, 144, 0.22), rgba(15, 23, 42, 0.92));
+    }
+    #confirm-card[data-state=idle] {
+      border-color: #1e293b;
+      background: rgba(15, 23, 42, 0.55);
+      opacity: 0.62;
+    }
+    #confirm-card[data-state=published] {
+      border-color: #10b981;
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.2), rgba(15, 23, 42, 0.92));
+      opacity: 1;
+    }
+    .status-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #0a101d;
+      border: 1px solid #1e293b;
+      font-size: 13px;
+    }
+    #status-badge {
+      font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #94a3b8;
+    }
+    #status-badge[data-state=running] { color: #38bdf8; }
+    #status-badge[data-state=ready] { color: #fbbf24; }
+    #status-badge[data-state=published] { color: #34d399; }
+
+    .editor-card {
+      flex: 1;
+      padding: 0;
+      overflow: hidden;
+    }
+    .editor-tabbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      border-bottom: 1px solid #1e293b;
+      background: #0c1322;
+      font-size: 13px;
+    }
+    .editor-tab {
+      color: #e2e8f0;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .editor-hint {
+      color: #64748b;
+      font-size: 12px;
+    }
+    .monaco-editor {
+      flex: 1;
+      background: #0a0f1c;
+      padding: 18px 0;
+      display: grid;
+      grid-template-columns: 52px 1fr;
+      font: 15px/28px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .margin-view-overlays {
+      text-align: right;
+      padding-right: 16px;
+      color: #475569;
+      user-select: none;
+    }
+    .line-numbers, .view-line {
+      height: 28px;
+      line-height: 28px;
+      white-space: pre;
+    }
+    .view-lines {
+      position: relative;
+      padding-left: 10px;
+      color: #e2e8f0;
+    }
+    .kw { color: #c084fc; }
+    .fn { color: #38bdf8; }
+    .str { color: #86efac; }
+    .cm { color: #64748b; }
+    .ty { color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Acme Release Gate</span>
+    </div>
+    <div class="meta">
+      <span>branch: main</span>
+      <span class="pill">preview · v2.4.0</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <div class="col">
+      <section class="card" id="controls" data-cut-region="pipeline">
+        <div class="card-head">
+          <div>
+            <div class="eyebrow">01 · Preview Pipeline</div>
+            <h1>Verify &amp; Stage Build</h1>
+          </div>
+          <button id="run-build" type="button">Run checks</button>
+        </div>
+        <div class="progress-wrap" aria-hidden="true">
+          <div class="progress-bar" id="progress"></div>
+        </div>
+        <div class="steps">
+          <div class="step" data-step="0" data-state="idle"><span>Typecheck workspace</span><span class="step-badge">queued</span></div>
+          <div class="step" data-step="1" data-state="idle"><span>Bundle client &amp; edge assets</span><span class="step-badge">queued</span></div>
+          <div class="step" data-step="2" data-state="idle"><span>Verify preview smoke suite</span><span class="step-badge">queued</span></div>
+        </div>
+        <div class="status-line" id="status" data-cut-region="status">
+          <span id="status-text">Waiting to start preview verification</span>
+          <span id="status-badge" data-state="idle">IDLE</span>
+        </div>
+      </section>
+
+      <section class="card" id="confirm-card" data-state="idle" data-cut-region="approval">
+        <div class="card-head">
+          <div>
+            <div class="eyebrow">02 · Protected Gate</div>
+            <h1 id="gate-title">Production Approval</h1>
+          </div>
+          <button id="approve" type="button" disabled data-cut-region="approve">Approve</button>
+        </div>
+        <p id="gate-copy">Run preview verification before promoting v2.4.0 to production.</p>
+      </section>
+    </div>
+
+    <section class="card editor-card" data-cut-region="editor">
+      <div class="editor-tabbar">
+        <div class="editor-tab" role="tab" aria-selected="true" aria-label="deploy.ts, editor">src/deploy.ts</div>
+        <span class="editor-hint">TypeScript · UTF-8</span>
+      </div>
+      <div class="monaco-editor">
+        <div class="margin-view-overlays">
+          <div class="line-numbers">1</div>
+          <div class="line-numbers">2</div>
+          <div class="line-numbers">3</div>
+          <div class="line-numbers">4</div>
+          <div class="line-numbers">5</div>
+          <div class="line-numbers">6</div>
+          <div class="line-numbers">7</div>
+          <div class="line-numbers">8</div>
+          <div class="line-numbers">9</div>
+          <div class="line-numbers">10</div>
+          <div class="line-numbers">11</div>
+          <div class="line-numbers">12</div>
+          <div class="line-numbers">13</div>
+          <div class="line-numbers">14</div>
+        </div>
+        <div class="view-lines">
+          <div class="view-line"><span class="kw">export async function</span> <span class="fn">deployPreview</span>(branch: <span class="ty">string</span>) {</div>
+          <div class="view-line">  <span class="kw">const</span> report = <span class="kw">await</span> <span class="fn">runVerificationSuite</span>(branch);</div>
+          <div class="view-line">  <span class="kw">if</span> (!report.passed) <span class="kw">throw new</span> <span class="ty">Error</span>(<span class="str">'Checks failed'</span>);</div>
+          <div class="view-line">  <span class="kw">return</span> { artifact: report.id, sha: report.commit };</div>
+          <div class="view-line">}</div>
+          <div class="view-line"> </div>
+          <div class="view-line"><span class="kw">export async function</span> <span class="fn">approveRelease</span>(artifact: <span class="ty">string</span>) {</div>
+          <div class="view-line">  <span class="cm">// Protected operator action — never accelerated</span></div>
+          <div class="view-line">  <span class="kw">const</span> receipt = <span class="kw">await</span> <span class="fn">promoteToEdge</span>(artifact, {</div>
+          <div class="view-line">    rollout: <span class="str">'atomic'</span>,</div>
+          <div class="view-line">    verifyHealth: <span class="kw">true</span>,</div>
+          <div class="view-line">  });</div>
+          <div class="view-line">  <span class="kw">return</span> receipt.url;</div>
+          <div class="view-line">}</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const runBtn = document.getElementById('run-build');
+    const approveBtn = document.getElementById('approve');
+    const progress = document.getElementById('progress');
+    const statusText = document.getElementById('status-text');
+    const statusBadge = document.getElementById('status-badge');
+    const confirmCard = document.getElementById('confirm-card');
+    const gateTitle = document.getElementById('gate-title');
+    const gateCopy = document.getElementById('gate-copy');
+    const stepNodes = Array.from(document.querySelectorAll('.step'));
+
+    function setStep(idx, state, label) {
+      const node = stepNodes[idx];
+      node.dataset.state = state;
+      node.querySelector('.step-badge').textContent = label;
+    }
+
+    runBtn.addEventListener('click', () => {
+      runBtn.disabled = true;
+      statusText.textContent = 'Running preview verification checks…';
+      statusBadge.dataset.state = 'running';
+      statusBadge.textContent = 'RUNNING';
+      setStep(0, 'running', 'running');
+
+      const started = performance.now();
+      const totalMs = 2200;
+      const timer = setInterval(() => {
+        const elapsed = performance.now() - started;
+        const pct = Math.min(100, (elapsed / totalMs) * 100);
+        progress.style.width = `${pct.toFixed(1)}%`;
+
+        if (elapsed >= 700 && stepNodes[0].dataset.state !== 'done') {
+          setStep(0, 'done', '0.7s');
+          setStep(1, 'running', 'running');
+        }
+        if (elapsed >= 1500 && stepNodes[1].dataset.state !== 'done') {
+          setStep(1, 'done', '0.8s');
+          setStep(2, 'running', 'running');
+        }
+        if (elapsed >= totalMs) {
+          clearInterval(timer);
+          setStep(2, 'done', '0.7s');
+          progress.style.width = '100%';
+          statusText.textContent = 'All checks passed · ready for operator approval';
+          statusBadge.dataset.state = 'ready';
+          statusBadge.textContent = 'AWAITING GATE';
+          confirmCard.dataset.state = 'ready';
+          gateTitle.textContent = 'Approve v2.4.0 Promotion?';
+          gateCopy.textContent = '3/3 checks passed. Atomic rollout will publish to edge.';
+          approveBtn.disabled = false;
+        }
+      }, 40);
+    });
+
+    approveBtn.addEventListener('click', () => {
+      approveBtn.disabled = true;
+      approveBtn.textContent = 'Published';
+      confirmCard.dataset.state = 'published';
+      gateTitle.textContent = 'Promoted to Production';
+      gateCopy.textContent = 'v2.4.0 is live across all edge regions.';
+      statusText.textContent = 'Published preview · verified healthy';
+      statusBadge.dataset.state = 'published';
+      statusBadge.textContent = 'LIVE';
+    });
+  </script>
+</body>
+</html>

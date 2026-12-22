@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "media": {
+    "kind": "video",
+    "file": "capture.mp4",
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "fps": 30,
+    "frameCount": 137
+  },
+  "provenance": {
+    "recordedAt": "2026-12-22T01:46:31.004Z",
+    "producer": {
+      "name": "cut-studio-site",
+      "version": "0.2.0"
+    }
+  }
+}

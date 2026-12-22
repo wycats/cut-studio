@@ -1,6 +1,12 @@
 node_modules/
 dist/
 .local/
+.demo-takes/
+.site-dist/
+.vercel/
+.env.local
 *.log
 *.tgz
 .DS_Store
+.vercel
+.env*

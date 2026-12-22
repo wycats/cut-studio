@@ -1,7 +1,7 @@
 main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) var(--inspector-width);
-  height: calc(100dvh - var(--header));
+  height: calc(var(--studio-height, 100dvh) - var(--header));
   min-height: 33.75rem;
 }
 

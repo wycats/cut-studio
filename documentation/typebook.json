@@ -1,0 +1,80 @@
+{
+  "name": "Cut Studio",
+  "packageRoot": ".",
+  "typedoc": "typedoc.json",
+  "apiCategories": "categories.json",
+  "githubRepository": "wycats/cut-studio",
+  "client": {
+    "splitting": true
+  },
+  "passthrough": [
+    {
+      "from": "site/takes",
+      "to": "_takes"
+    }
+  ],
+  "sections": [
+    {
+      "id": "playground",
+      "label": "Playground",
+      "href": "playground/index.html",
+      "icon": "guide"
+    },
+    {
+      "id": "api",
+      "label": "Docs & API",
+      "href": "api/index.html",
+      "icon": "api",
+      "match": [
+        "api/",
+        "documents/",
+        "modules/",
+        "types/",
+        "functions/",
+        "classes/",
+        "interfaces/",
+        "variables/"
+      ]
+    },
+    {
+      "id": "files",
+      "label": "Files",
+      "href": "files/index.html",
+      "icon": "source"
+    }
+  ],
+  "pages": [
+    {
+      "route": "/",
+      "source": "site/landing.html",
+      "title": "Cut Studio",
+      "documentTitle": "Cut Studio — Reproducible Demo Recording & Non-Destructive Cut Editing",
+      "description": "Separate immutable recorded evidence from non-destructive editorial cuts with deterministic browser preview and 2× Retina MP4 export.",
+      "layout": "stage",
+      "section": "home",
+      "scripts": [
+        "site/landing.ts"
+      ]
+    },
+    {
+      "route": "/playground/",
+      "source": "site/playground.html",
+      "title": "Playground",
+      "documentTitle": "Playground — Cut Studio",
+      "description": "Edit real recorded takes directly in the browser with the full Cut Studio timeline, stage editor, and OPFS persistence.",
+      "layout": "stage",
+      "section": "playground",
+      "scripts": [
+        "site/playground.ts"
+      ]
+    }
+  ],
+  "documentationRoots": [
+    {
+      "path": "docs",
+      "section": "api",
+      "label": "Guides & RFCs",
+      "page": "api/index.html"
+    }
+  ]
+}

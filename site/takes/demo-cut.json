@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "inset": 0.9,
+  "clips": [
+    {
+      "take": "deploy-preview@demo",
+      "chapter": {
+        "title": "Preview Deploy Gate",
+        "subtitle": "Live capture · evidence-gated 4× wait acceleration",
+        "durationMs": 1400
+      },
+      "boundary": null,
+      "tint": "dark",
+      "spotlights": [
+        {
+          "startMs": 446,
+          "endMs": 2761,
+          "target": "pipeline"
+        },
+        {
+          "startMs": 2761,
+          "endMs": 3884,
+          "target": "approval"
+        },
+        {
+          "startMs": 3894,
+          "endMs": 4536,
+          "target": "lines:7-14"
+        }
+      ],
+      "punches": [
+        {
+          "startMs": 2801,
+          "endMs": 3854,
+          "target": "approval"
+        }
+      ],
+      "captions": [
+        {
+          "startMs": 366,
+          "endMs": 2741,
+          "text": "Unprotected wait windows compress 4× without skipping frames."
+        },
+        {
+          "startMs": 2761,
+          "endMs": 3884,
+          "text": "Protected approval beats stay at 1× with tracked spotlight and press rings."
+        },
+        {
+          "startMs": 3894,
+          "endMs": 4536,
+          "text": "Code maps spotlight exact function lines right over recorded video."
+        }
+      ],
+      "compression": [
+        {
+          "startMs": 446,
+          "endMs": 2761,
+          "rate": 4
+        }
+      ],
+      "pressRings": true
+    },
+    {
+      "take": "evidence-split@demo",
+      "durationMs": 6000,
+      "chapter": {
+        "title": "Immutable Evidence, Non-Destructive Cut",
+        "subtitle": "Snapshot · multi-pane code maps & multi-target intervals",
+        "durationMs": 1300
+      },
+      "boundary": null,
+      "tint": "dark",
+      "spotlights": [
+        {
+          "startMs": 100,
+          "endMs": 2000,
+          "target": [
+            "evidence-node",
+            "composition-node",
+            "outputs-node"
+          ]
+        },
+        {
+          "startMs": 2100,
+          "endMs": 4200,
+          "target": [
+            "left:lines:2-8",
+            "right:lines:2-8"
+          ]
+        },
+        {
+          "startMs": 4300,
+          "endMs": 5950,
+          "target": [
+            "left:lines:10-14",
+            "right:lines:10-14"
+          ]
+        }
+      ],
+      "punches": [
+        {
+          "startMs": 4350,
+          "endMs": 5900,
+          "target": [
+            "left:lines:10-14",
+            "right:lines:10-14"
+          ]
+        }
+      ],
+      "captions": [
+        {
+          "startMs": 0,
+          "endMs": 2000,
+          "text": "One pure Composition engine drives both browser preview and FFmpeg export."
+        },
+        {
+          "startMs": 2100,
+          "endMs": 4200,
+          "text": "Highlight related lines across left and right code panes simultaneously."
+        },
+        {
+          "startMs": 4300,
+          "endMs": 6000,
+          "text": "Adjust still clip pacing and targets anytime without re-recording."
+        }
+      ],
+      "compression": [],
+      "pressRings": false
+    }
+  ]
+}

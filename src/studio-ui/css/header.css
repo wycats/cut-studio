@@ -74,6 +74,18 @@ header button {
 #redo { margin-left: -0.375rem; }
 #undo:disabled, #redo:disabled { color: var(--text-dim); }
 
+#reset-demo {
+  color: var(--label);
+  border: 1px solid var(--border-mid);
+  padding-inline: 0.625rem;
+  margin-left: 0.375rem;
+}
+
+#reset-demo:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
 #save {
   background: var(--text);
   color: var(--surface);

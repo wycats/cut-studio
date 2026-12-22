@@ -4,7 +4,7 @@ import {
   overlayLayout,
   subtitleLeading,
 } from '../../core/index.ts';
-import { element, focusStagePart } from '../dom.ts';
+import { activeElement, element, focusStagePart } from '../dom.ts';
 import { fieldMaxLength, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { activeTool, isPlaying } from '../state/mode.ts';
@@ -20,7 +20,8 @@ export function mountTextFields(store: StudioStore) {
   let lastEditingField: StageField | null = null;
 
   function start(field: StageField) {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const active = activeElement();
+    if (active instanceof HTMLElement) active.blur();
     if (!store.startText(field)) return;
 
     editor.focus({ preventScroll: true });
@@ -34,7 +35,7 @@ export function mountTextFields(store: StudioStore) {
     let result: { field: StageField; committed: boolean } | null = null;
     try {
       editor.hidden = true;
-      if (document.activeElement === editor) editor.blur();
+      if (activeElement() === editor) editor.blur();
       result = store.finishText(commit);
     } finally {
       finishing = false;

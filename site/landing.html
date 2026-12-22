@@ -1,0 +1,144 @@
+<div class="cs-landing">
+  <section class="cs-hero">
+    <div class="cs-hero-copy">
+      <h1>Stop re-recording your demos</h1>
+      <p class="cs-lead">
+        Capture a web app or VS Code workflow once with Playwright, then shape the cut in the
+        browser. Because the take keeps the UI layout and timing intact, you can keep refining
+        callouts, captions, and pacing and export the exact same cut to MP4.
+      </p>
+      <div class="cs-cta-row">
+        <a class="cs-btn cs-btn-primary" href="/playground/">Open Live Playground →</a>
+        <a class="cs-btn cs-btn-secondary" href="/api/">Read Guides &amp; API</a>
+        <code class="cs-cli-pill" id="cli-install" title="Click to copy">npx cut-studio studio</code>
+      </div>
+    </div>
+  </section>
+
+  <section class="cs-showcase" data-reader-ignore-shortcuts aria-label="Interactive composition showcase">
+    <div class="cs-showcase-head">
+      <div class="cs-clip-tabs" role="tablist" aria-label="Demo clips">
+        <button type="button" class="cs-tab" role="tab" data-clip-jump="0" aria-selected="true">
+          <span class="cs-tab-num">01</span>
+          <span>Live Video · 4× Wait Compression</span>
+        </button>
+        <button type="button" class="cs-tab" role="tab" data-clip-jump="1" aria-selected="false">
+          <span class="cs-tab-num">02</span>
+          <span>Snapshot · Multi-Pane &amp; Multi-Target</span>
+        </button>
+      </div>
+      <div class="cs-metrics" aria-live="polite">
+        <span class="cs-metric">
+          <small>Output</small>
+          <strong id="cs-output-clock">0.00s / 0.00s</strong>
+        </span>
+        <span class="cs-metric">
+          <small>Source</small>
+          <strong id="cs-source-clock">0.00s</strong>
+        </span>
+        <span class="cs-rate-badge" id="cs-rate-badge" data-rate="1">1×</span>
+      </div>
+    </div>
+
+    <div class="cs-showcase-grid">
+      <div class="cs-stage-column">
+        <div class="cs-monitor">
+          <div class="cs-stage" id="cs-stage">
+            <div class="cs-viewport" id="cs-viewport"></div>
+            <div class="cs-overlay" id="cs-overlay"></div>
+          </div>
+        </div>
+
+        <div class="cs-transport">
+          <button type="button" class="cs-play-btn" id="cs-play" aria-label="Play composition">Play</button>
+          <button type="button" class="cs-step-btn" id="cs-step-back" aria-label="Previous frame" title="Previous frame (←)">−1f</button>
+          <button type="button" class="cs-step-btn" id="cs-step-fwd" aria-label="Next frame" title="Next frame (→)">+1f</button>
+          <input type="range" id="cs-scrub" class="cs-scrub" min="0" max="1000" step="1" value="0" aria-label="Composition playhead">
+          <span class="cs-kbd-hint">Space · ←/→</span>
+        </div>
+
+        <div class="cs-controls-panel" aria-label="Non-destructive cut controls">
+          <div class="cs-toggles">
+            <label class="cs-toggle">
+              <input type="checkbox" id="toggle-compression" checked>
+              <span>4× Wait Compression</span>
+              <em id="compression-savings">−1.71s</em>
+            </label>
+            <label class="cs-toggle">
+              <input type="checkbox" id="toggle-spotlights" checked>
+              <span>Spotlights</span>
+            </label>
+            <label class="cs-toggle">
+              <input type="checkbox" id="toggle-punches" checked>
+              <span>Punch-ins</span>
+            </label>
+            <label class="cs-toggle">
+              <input type="checkbox" id="toggle-captions" checked>
+              <span>Captions</span>
+            </label>
+            <label class="cs-toggle">
+              <input type="checkbox" id="toggle-rings" checked>
+              <span>Press Rings</span>
+            </label>
+          </div>
+          <div class="cs-tint-row" role="group" aria-label="Canvas tint">
+            <span class="cs-tint-label">Canvas</span>
+            <button type="button" class="cs-tint-btn" data-tint="auto" aria-pressed="true">Auto</button>
+            <button type="button" class="cs-tint-btn" data-tint="light" aria-pressed="false">Light</button>
+            <button type="button" class="cs-tint-btn" data-tint="dark" aria-pressed="false">Dark</button>
+            <button type="button" class="cs-tint-btn" data-tint="preview" aria-pressed="false">Accent</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="cs-inspector-column" aria-label="Live evidence and cut readout">
+        <div class="cs-inspector-tabs" role="tablist" aria-label="Inspector view">
+          <button type="button" class="cs-itab" role="tab" data-panel="cut" aria-selected="true">Cut JSON</button>
+          <button type="button" class="cs-itab" role="tab" data-panel="events" aria-selected="false">events.jsonl</button>
+          <button type="button" class="cs-itab" role="tab" data-panel="vtt" aria-selected="false">WebVTT</button>
+        </div>
+        <div class="cs-inspector-note" id="cs-inspector-note">
+          Flip any toggle on the left — only the cut manifest changes; recorded evidence is untouched.
+        </div>
+        <pre class="cs-code-box" id="cs-inspector-code"><code>Loading recorded demo takes…</code></pre>
+      </aside>
+    </div>
+  </section>
+
+  <section class="cs-architecture" aria-label="Four-layer package architecture">
+    <div class="cs-section-head">
+      <h2>Four acyclic layers, one pure model</h2>
+      <p>Import only the surface your environment needs — browser preview, Node CLI, Playwright capture, or macOS VS Code stage.</p>
+    </div>
+    <div class="cs-cards">
+      <a class="cs-card" href="/modules/core.html">
+        <span class="cs-card-pkg">cut-studio</span>
+        <h3>Pure Core Engine</h3>
+        <p>Evidence v2 &amp; Cut schemas, exact 30 fps integer-tick <code>Composition</code>, multi-pane <code>CodeMap</code>, multi-target codec, SVG overlay renderer, and WebVTT export. Zero Node deps.</p>
+      </a>
+      <a class="cs-card" href="/modules/node.html">
+        <span class="cs-card-pkg">cut-studio/node</span>
+        <h3>Config, Store &amp; Exporter</h3>
+        <p>Declarative <code>cut-studio.config.ts</code> loader &amp; scene runner, optimistic-concurrency project store (ETag/409), local Studio HTTP server, and deterministic FFmpeg + Playwright export.</p>
+      </a>
+      <a class="cs-card" href="/modules/capture.html">
+        <span class="cs-card-pkg">cut-studio/capture</span>
+        <h3>Web &amp; Snapshot Capture</h3>
+        <p><code>defineWebScene</code> &amp; <code>defineWebSnapshot</code>, automatic <code>[data-cut-region]</code> bounds sampling, single- and multi-pane Monaco code maps, CDP screencast, and atomic take writers.</p>
+      </a>
+      <a class="cs-card" href="/modules/vscode.html">
+        <span class="cs-card-pkg">cut-studio/vscode</span>
+        <h3>VS Code Stage Automation</h3>
+        <p>Isolated multi-profile macOS VS Code stages with declarative VSIX verification, presentation policies, built-in Chat workbench helpers, and split-pane editor snapshots.</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="cs-footer-cta">
+    <div>
+      <h2>Try editing this exact cut in your browser</h2>
+      <p>The Playground runs the real Cut Studio timeline, stage text editing, region &amp; code-range pickers, and OPFS persistence — zero install required.</p>
+    </div>
+    <a class="cs-btn cs-btn-primary" href="/playground/">Launch Studio Playground →</a>
+  </section>
+</div>

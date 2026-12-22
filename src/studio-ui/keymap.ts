@@ -12,7 +12,7 @@ export interface KeymapContext {
 interface KeyBinding {
   match: (event: KeyboardEvent) => boolean;
   when: (mode: Mode, target: EventTarget | null, ctx: KeymapContext) => boolean;
-  run: (event: KeyboardEvent, ctx: KeymapContext) => void;
+  run: (event: KeyboardEvent, target: EventTarget | null, ctx: KeymapContext) => void;
 }
 
 function isTextInput(target: EventTarget | null): boolean {
@@ -31,8 +31,8 @@ export function setupKeymap(ctx: KeymapContext): () => void {
     {
       match: event => event.key === 'Escape' && !event.repeat,
       when: mode => mode.kind !== 'dragging',
-      run: (event, { store }) => {
-        if (event.target instanceof HTMLInputElement) event.target.blur();
+      run: (_event, target, { store }) => {
+        if (target instanceof HTMLInputElement) target.blur();
         if (store.session.mode.kind === 'targeting') {
           store.setTool(null);
         } else {
@@ -43,7 +43,7 @@ export function setupKeymap(ctx: KeymapContext): () => void {
     {
       match: event => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z',
       when: (mode, target) => mode.kind !== 'dragging' && !isTextInput(target),
-      run: (event, { store }) => {
+      run: (event, _target, { store }) => {
         event.preventDefault();
         if (event.shiftKey) store.redo();
         else store.undo();
@@ -55,7 +55,7 @@ export function setupKeymap(ctx: KeymapContext): () => void {
         mode.kind !== 'dragging' &&
         !isTextInput(target) &&
         (!(target instanceof HTMLInputElement) || target === scrub),
-      run: (event, { store }) => {
+      run: (event, _target, { store }) => {
         event.preventDefault();
         const ticksPerMs = fps * 4;
         const delta = (event.key === 'ArrowLeft' ? -1 : 1) * 1000 / fps;
@@ -71,7 +71,7 @@ export function setupKeymap(ctx: KeymapContext): () => void {
         !isTextInput(target) &&
         !(target instanceof HTMLInputElement) &&
         !(target instanceof Element && target.closest('.sequence, #library, #library-panel, #conflict')),
-      run: (event, { togglePlayback }) => {
+      run: (event, _target, { togglePlayback }) => {
         event.preventDefault();
         if (!event.repeat) togglePlayback();
       },
@@ -83,8 +83,8 @@ export function setupKeymap(ctx: KeymapContext): () => void {
         mode.kind !== 'targeting' &&
         !isTextInput(target) &&
         (!(target instanceof HTMLInputElement) || target === scrub),
-      run: (event, { store, removeFocusedClip }) => {
-        const clipButton = focusedFilmstripClip(event.target);
+      run: (event, target, { store, removeFocusedClip }) => {
+        const clipButton = focusedFilmstripClip(target);
         if (clipButton) {
           if (removeFocusedClip(clipButton)) event.preventDefault();
           return;
@@ -101,10 +101,11 @@ export function setupKeymap(ctx: KeymapContext): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey) return;
 
+    const target = event.composedPath()[0] ?? event.target;
     const mode = ctx.store.session.mode;
     for (const binding of bindings) {
-      if (binding.match(event) && binding.when(mode, event.target, ctx)) {
-        binding.run(event, ctx);
+      if (binding.match(event) && binding.when(mode, target, ctx)) {
+        binding.run(event, target, ctx);
         return;
       }
     }

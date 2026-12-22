@@ -1,6 +1,6 @@
 import { expect } from '../../expect.ts';
 import { palettes, sceneTitle, type ResolvedClip } from '../../core/index.ts';
-import { button, duration, element, label } from '../dom.ts';
+import { activeElement, button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import type { StudioStore } from '../state/store.ts';
 import { createThumbnail } from './thumbnail.ts';
@@ -11,7 +11,10 @@ export type DragSource = (
   drop: (edge: number) => void,
 ) => void;
 
-export function mountFilmstrip(store: StudioStore) {
+export function mountFilmstrip(
+  store: StudioStore,
+  mediaUrl: (pin: string) => string = value => `/media/${value}`,
+) {
   const container = element('clips');
 
   let drag: {
@@ -92,7 +95,7 @@ export function mountFilmstrip(store: StudioStore) {
     moveRight.dataset.reorderRight = '';
 
     const remove = button(actionsRow, '×', () => {
-      const hadFocus = document.activeElement === remove;
+      const hadFocus = activeElement() === remove;
       if (!store.removeClip(index) || !hadFocus) return;
 
       const survivor = blocks[Math.min(index, blocks.length - 1)];
@@ -112,7 +115,7 @@ export function mountFilmstrip(store: StudioStore) {
       if (pin !== clip.take) {
         pin = clip.take;
         node.querySelector('.thumbnail')?.remove();
-        opening.after(createThumbnail(clip.take, take.media.file));
+        opening.after(createThumbnail(clip.take, take.media.file, undefined, mediaUrl));
       }
 
       const ms = end - offset;

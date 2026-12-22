@@ -1,4 +1,4 @@
-:root {
+:root, :host {
   /* Layout */
   --header: 3rem;
   --inspector-width: 19.875rem;
@@ -58,8 +58,8 @@
   --z-pin: 4;
 }
 
-body[data-tool=spotlights] { --tool: var(--spot); }
-body[data-tool=punches] { --tool: var(--punch); }
+body[data-tool=spotlights], :host([data-tool=spotlights]) { --tool: var(--spot); }
+body[data-tool=punches], :host([data-tool=punches]) { --tool: var(--punch); }
 
 [data-track=captions] { --color: var(--caption); }
 [data-track=spotlights] { --color: var(--spot); }

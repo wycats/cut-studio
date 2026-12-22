@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cut Studio · Evidence &amp; Non-Destructive Cut</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 1280px;
+      height: 720px;
+      background: #0a0e17;
+      color: #e6edf7;
+      font: 15px/1.45 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 20px;
+      padding: 28px 32px 30px;
+      overflow: hidden;
+    }
+    .arch-strip {
+      display: grid;
+      grid-template-columns: 1fr 44px 1fr 44px 1fr;
+      align-items: center;
+      gap: 10px;
+    }
+    .arch-node {
+      background: #111827;
+      border: 1px solid #263449;
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .arch-node strong {
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .arch-node span {
+      font-size: 12.5px;
+      color: #94a3b8;
+    }
+    .arch-tag {
+      font: 700 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #7dd3fc;
+      margin-bottom: 2px;
+    }
+    .arch-node.center .arch-tag { color: #c4b5fd; }
+    .arch-node.right .arch-tag { color: #6ee7b7; }
+    .arrow {
+      text-align: center;
+      color: #475569;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .panes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      min-height: 0;
+    }
+    .pane {
+      background: #0d1321;
+      border: 1px solid #24324a;
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .tabbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 18px;
+      border-bottom: 1px solid #1e293b;
+      background: #11192b;
+    }
+    .tab {
+      font: 600 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #e2e8f0;
+    }
+    .badge {
+      font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 4px 8px;
+      border-radius: 99px;
+      background: #162238;
+      color: #7dd3fc;
+    }
+    .badge.cut {
+      background: #231938;
+      color: #d8b4fe;
+    }
+    .monaco-editor {
+      flex: 1;
+      background: #0a0f1c;
+      padding: 18px 0;
+      display: grid;
+      grid-template-columns: 46px 1fr;
+      font: 14.5px/27px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .margin-view-overlays {
+      text-align: right;
+      padding-right: 14px;
+      color: #475569;
+      user-select: none;
+    }
+    .line-numbers, .view-line {
+      height: 27px;
+      line-height: 27px;
+      white-space: pre;
+    }
+    .view-lines {
+      position: relative;
+      padding-left: 8px;
+      color: #e2e8f0;
+    }
+    .kw { color: #c084fc; }
+    .fn { color: #38bdf8; }
+    .str { color: #86efac; }
+    .num { color: #fbbf24; }
+    .cm { color: #64748b; }
+  </style>
+</head>
+<body>
+  <section class="arch-strip">
+    <div class="arch-node" data-cut-region="evidence-node">
+      <div class="arch-tag">Immutable Evidence v2</div>
+      <strong>take.json · events.jsonl · bounds.jsonl</strong>
+      <span>Recorded once, pinned as scene@id</span>
+    </div>
+    <div class="arrow">→</div>
+    <div class="arch-node center" data-cut-region="composition-node">
+      <div class="arch-tag">Pure Core Engine</div>
+      <strong>Composition + renderOverlay()</strong>
+      <span>Exact 30 fps integer ticks, zero Node deps</span>
+    </div>
+    <div class="arrow">→</div>
+    <div class="arch-node right" data-cut-region="outputs-node">
+      <div class="arch-tag">Deterministic Outputs</div>
+      <strong>Live Browser Studio &amp; 2× Retina MP4</strong>
+      <span>Identical SVG overlays + synchronized WebVTT</span>
+    </div>
+  </section>
+
+  <section class="panes">
+    <article class="pane editor-group-container" data-cut-region="evidence-pane">
+      <div class="tabbar">
+        <div class="tab" role="tab" aria-selected="true" aria-label="evidence.ts, editor">evidence.ts</div>
+        <span class="badge">IMMUTABLE TAKE</span>
+      </div>
+      <div class="monaco-editor">
+        <div class="margin-view-overlays">
+          <div class="line-numbers">1</div>
+          <div class="line-numbers">2</div>
+          <div class="line-numbers">3</div>
+          <div class="line-numbers">4</div>
+          <div class="line-numbers">5</div>
+          <div class="line-numbers">6</div>
+          <div class="line-numbers">7</div>
+          <div class="line-numbers">8</div>
+          <div class="line-numbers">9</div>
+          <div class="line-numbers">10</div>
+          <div class="line-numbers">11</div>
+          <div class="line-numbers">12</div>
+          <div class="line-numbers">13</div>
+          <div class="line-numbers">14</div>
+        </div>
+        <div class="view-lines">
+          <div class="view-line"><span class="cm">// Recorded automatically during `cut-studio record`</span></div>
+          <div class="view-line"><span class="kw">export const</span> events = [</div>
+          <div class="view-line">  { kind: <span class="str">'wait-start'</span>, at: <span class="num">900</span>, reason: <span class="str">'build'</span> },</div>
+          <div class="view-line">  { kind: <span class="str">'wait-end'</span>, at: <span class="num">3100</span> },</div>
+          <div class="view-line">  { kind: <span class="str">'protect-start'</span>, at: <span class="num">3200</span>, reason: <span class="str">'gate'</span> },</div>
+          <div class="view-line">  { kind: <span class="str">'press'</span>, at: <span class="num">4300</span>, x: <span class="num">0.37</span>, y: <span class="num">0.69</span> },</div>
+          <div class="view-line">  { kind: <span class="str">'protect-end'</span>, at: <span class="num">5100</span> },</div>
+          <div class="view-line">];</div>
+          <div class="view-line"> </div>
+          <div class="view-line"><span class="kw">export const</span> codeMap = {</div>
+          <div class="view-line">  mode: <span class="str">'multi'</span>,</div>
+          <div class="view-line">  panes: [<span class="str">'left'</span>, <span class="str">'right'</span>],</div>
+          <div class="view-line">  bounds: <span class="str">'[data-cut-region]'</span>,</div>
+          <div class="view-line">};</div>
+        </div>
+      </div>
+    </article>
+
+    <article class="pane editor-group-container" data-cut-region="cut-pane">
+      <div class="tabbar">
+        <div class="tab" role="tab" aria-selected="true" aria-label="cut.ts, editor">cut.ts</div>
+        <span class="badge cut">NON-DESTRUCTIVE CUT</span>
+      </div>
+      <div class="monaco-editor">
+        <div class="margin-view-overlays">
+          <div class="line-numbers">1</div>
+          <div class="line-numbers">2</div>
+          <div class="line-numbers">3</div>
+          <div class="line-numbers">4</div>
+          <div class="line-numbers">5</div>
+          <div class="line-numbers">6</div>
+          <div class="line-numbers">7</div>
+          <div class="line-numbers">8</div>
+          <div class="line-numbers">9</div>
+          <div class="line-numbers">10</div>
+          <div class="line-numbers">11</div>
+          <div class="line-numbers">12</div>
+          <div class="line-numbers">13</div>
+          <div class="line-numbers">14</div>
+        </div>
+        <div class="view-lines">
+          <div class="view-line"><span class="cm">// Edited freely in Studio — never re-records media</span></div>
+          <div class="view-line"><span class="kw">export const</span> clip = {</div>
+          <div class="view-line">  take: <span class="str">'deploy-preview@demo'</span>,</div>
+          <div class="view-line">  compression: [{ startMs: <span class="num">900</span>, endMs: <span class="num">3100</span>, rate: <span class="num">4</span> }],</div>
+          <div class="view-line">  spotlights: [</div>
+          <div class="view-line">    { startMs: <span class="num">3200</span>, endMs: <span class="num">5100</span>, target: <span class="str">'approval'</span> },</div>
+          <div class="view-line">  ],</div>
+          <div class="view-line">};</div>
+          <div class="view-line"> </div>
+          <div class="view-line"><span class="kw">export const</span> compareBeat = {</div>
+          <div class="view-line">  target: [<span class="str">'left:lines:2-8'</span>, <span class="str">'right:lines:2-8'</span>],</div>
+          <div class="view-line">  durationMs: <span class="num">5500</span>,</div>
+          <div class="view-line">  captions: <span class="str">'Same pure engine in browser &amp; FFmpeg'</span>,</div>
+          <div class="view-line">};</div>
+        </div>
+      </div>
+    </article>
+  </section>
+</body>
+</html>

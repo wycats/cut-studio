@@ -1,11 +1,16 @@
-import { TakeSchema, TakeSummarySchema, initialClip, sceneTitle, type TakeSummary } from '../../core/index.ts';
+import { initialClip, sceneTitle, type TakeSummary } from '../../core/index.ts';
+import { httpStudioClient, type StudioClient } from '../client.ts';
 import { button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import type { StudioStore } from '../state/store.ts';
 import type { DragSource } from './filmstrip.ts';
 import { createThumbnail } from './thumbnail.ts';
 
-export function mountMediaBin(store: StudioStore, dragSource: DragSource) {
+export function mountMediaBin(
+  store: StudioStore,
+  dragSource: DragSource,
+  client: StudioClient = httpStudioClient,
+) {
   const toggle = element('library');
   const panel = element('library-panel');
   const list = element('takes');
@@ -25,7 +30,7 @@ export function mountMediaBin(store: StudioStore, dragSource: DragSource) {
     const name = sceneTitle(pin);
     item.className = 'take';
     item.title = `${name} · Drag to sequence or double-click to append`;
-    item.append(createThumbnail(pin, media, item));
+    item.append(createThumbnail(pin, media, item, client.mediaUrl));
     list.append(item);
 
     const caption = label(item, 'frame-caption');
@@ -53,10 +58,7 @@ export function mountMediaBin(store: StudioStore, dragSource: DragSource) {
       plus.disabled = true;
       title.textContent = name;
       try {
-        const response = await fetch(`/api/takes/${encodeURIComponent(pin)}`);
-        if (!response.ok) throw new Error('Take unavailable');
-
-        const take = TakeSchema.parse(await response.json());
+        const take = await client.loadTake(pin);
         const clip = initialClip(pin, take, sceneTitle(pin));
         store.addTakeClip(pin, take, clip, edge);
       } catch {
@@ -86,10 +88,7 @@ export function mountMediaBin(store: StudioStore, dragSource: DragSource) {
     request = new AbortController();
     const { signal } = request;
     try {
-      const response = await fetch('/api/takes', { signal });
-      if (!response.ok) throw new Error('Library unavailable');
-
-      const takes = TakeSummarySchema.array().parse(await response.json());
+      const takes = await client.listTakes(signal);
       if (signal.aborted) return;
 
       list.textContent = takes.length ? '' : 'No recorded takes yet.';

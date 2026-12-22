@@ -1,0 +1,219 @@
+{
+  "mode": "multi",
+  "panes": {
+    "left": {
+      "file": "evidence.ts",
+      "x": 0.02578125,
+      "width": 0.46484375,
+      "textX": 0.06171875,
+      "charWidth": 0.0068206787109375,
+      "lines": [
+        {
+          "line": 1,
+          "y": 0.2769097222222222,
+          "height": 0.03750000000000003,
+          "text": "// Recorded automatically during `cut-studio record`"
+        },
+        {
+          "line": 2,
+          "y": 0.31440972222222224,
+          "height": 0.03749999999999998,
+          "text": "export const events = ["
+        },
+        {
+          "line": 3,
+          "y": 0.3519097222222222,
+          "height": 0.03749999999999998,
+          "text": "  { kind: 'wait-start', at: 900, reason: 'build' },"
+        },
+        {
+          "line": 4,
+          "y": 0.3894097222222222,
+          "height": 0.03750000000000003,
+          "text": "  { kind: 'wait-end', at: 3100 },"
+        },
+        {
+          "line": 5,
+          "y": 0.42690972222222223,
+          "height": 0.03749999999999998,
+          "text": "  { kind: 'protect-start', at: 3200, reason: 'gate' },"
+        },
+        {
+          "line": 6,
+          "y": 0.4644097222222222,
+          "height": 0.03749999999999998,
+          "text": "  { kind: 'press', at: 4300, x: 0.37, y: 0.69 },"
+        },
+        {
+          "line": 7,
+          "y": 0.5019097222222222,
+          "height": 0.03750000000000009,
+          "text": "  { kind: 'protect-end', at: 5100 },"
+        },
+        {
+          "line": 8,
+          "y": 0.5394097222222223,
+          "height": 0.03749999999999998,
+          "text": "];"
+        },
+        {
+          "line": 9,
+          "y": 0.5769097222222223,
+          "height": 0.03749999999999998,
+          "text": " "
+        },
+        {
+          "line": 10,
+          "y": 0.6144097222222222,
+          "height": 0.03749999999999998,
+          "text": "export const codeMap = {"
+        },
+        {
+          "line": 11,
+          "y": 0.6519097222222222,
+          "height": 0.03749999999999998,
+          "text": "  mode: 'multi',"
+        },
+        {
+          "line": 12,
+          "y": 0.6894097222222222,
+          "height": 0.03750000000000009,
+          "text": "  panes: ['left', 'right'],"
+        },
+        {
+          "line": 13,
+          "y": 0.7269097222222223,
+          "height": 0.03749999999999998,
+          "text": "  bounds: '[data-cut-region]',"
+        },
+        {
+          "line": 14,
+          "y": 0.7644097222222223,
+          "height": 0.03749999999999998,
+          "text": "};"
+        }
+      ],
+      "symbols": [
+        {
+          "name": "events",
+          "kind": "variable",
+          "startLine": 2,
+          "endLine": 9
+        },
+        {
+          "name": "codeMap",
+          "kind": "variable",
+          "startLine": 10,
+          "endLine": 14
+        }
+      ]
+    },
+    "right": {
+      "file": "cut.ts",
+      "x": 0.509375,
+      "width": 0.46484375,
+      "textX": 0.5453125,
+      "charWidth": 0.0068206787109375,
+      "lines": [
+        {
+          "line": 1,
+          "y": 0.2769097222222222,
+          "height": 0.03750000000000003,
+          "text": "// Edited freely in Studio — never re-records media"
+        },
+        {
+          "line": 2,
+          "y": 0.31440972222222224,
+          "height": 0.03749999999999998,
+          "text": "export const clip = {"
+        },
+        {
+          "line": 3,
+          "y": 0.3519097222222222,
+          "height": 0.03749999999999998,
+          "text": "  take: 'deploy-preview@demo',"
+        },
+        {
+          "line": 4,
+          "y": 0.3894097222222222,
+          "height": 0.03750000000000003,
+          "text": "  compression: [{ startMs: 900, endMs: 3100, rate: 4 }],"
+        },
+        {
+          "line": 5,
+          "y": 0.42690972222222223,
+          "height": 0.03749999999999998,
+          "text": "  spotlights: ["
+        },
+        {
+          "line": 6,
+          "y": 0.4644097222222222,
+          "height": 0.03749999999999998,
+          "text": "    { startMs: 3200, endMs: 5100, target: 'approval' },"
+        },
+        {
+          "line": 7,
+          "y": 0.5019097222222222,
+          "height": 0.03750000000000009,
+          "text": "  ],"
+        },
+        {
+          "line": 8,
+          "y": 0.5394097222222223,
+          "height": 0.03749999999999998,
+          "text": "};"
+        },
+        {
+          "line": 9,
+          "y": 0.5769097222222223,
+          "height": 0.03749999999999998,
+          "text": " "
+        },
+        {
+          "line": 10,
+          "y": 0.6144097222222222,
+          "height": 0.03749999999999998,
+          "text": "export const compareBeat = {"
+        },
+        {
+          "line": 11,
+          "y": 0.6519097222222222,
+          "height": 0.03749999999999998,
+          "text": "  target: ['left:lines:2-8', 'right:lines:2-8'],"
+        },
+        {
+          "line": 12,
+          "y": 0.6894097222222222,
+          "height": 0.03750000000000009,
+          "text": "  durationMs: 5500,"
+        },
+        {
+          "line": 13,
+          "y": 0.7269097222222223,
+          "height": 0.03749999999999998,
+          "text": "  captions: 'Same pure engine in browser & FFmpeg',"
+        },
+        {
+          "line": 14,
+          "y": 0.7644097222222223,
+          "height": 0.03749999999999998,
+          "text": "};"
+        }
+      ],
+      "symbols": [
+        {
+          "name": "clip",
+          "kind": "variable",
+          "startLine": 2,
+          "endLine": 9
+        },
+        {
+          "name": "compareBeat",
+          "kind": "variable",
+          "startLine": 10,
+          "endLine": 14
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{"kind":"marker","at":383,"name":"start","label":"Start"}
+{"kind":"press","at":431,"x":0.36109375953674316,"y":0.17702777650621201}
+{"kind":"marker","at":446,"name":"checks-started","label":"Checks"}
+{"kind":"wait-start","at":446,"reason":"verification"}
+{"kind":"wait-end","at":2761}
+{"kind":"marker","at":2761,"name":"approval-ready","label":"Gate"}
+{"kind":"protect-start","at":2761,"reason":"approval"}
+{"kind":"press","at":3329,"x":0.3693125009536743,"y":0.6246944427490234}
+{"kind":"protect-end","at":3884}
+{"kind":"marker","at":3884,"name":"verified","label":"Live"}
