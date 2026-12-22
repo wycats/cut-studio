@@ -9,6 +9,7 @@ import {
   monaco,
   regions,
   samplePageBounds,
+  waitForLocatorState,
   web,
   type CaptureHost,
   type Encoder,
@@ -19,6 +20,7 @@ import {
   defineVscodeStage,
   sampleVscodeEditorGroupBounds,
   vscode,
+  vscodeGeometricRegionLocators,
   type StageHost,
   type StageSession,
 } from '../src/vscode/index.ts';
@@ -58,6 +60,7 @@ const fakeEncoder: Encoder = {
 class PageStageHost implements StageHost<'demo'> {
   alive = false;
   extensions = [{ id: 'github.copilot-chat', version: '0.32.0' }];
+  bundledExtensions: { id: string; version: string }[] | undefined = [];
   page: Page;
 
   constructor(page: Page) {
@@ -97,7 +100,7 @@ class PageStageHost implements StageHost<'demo'> {
     return {
       vscodeVersion: '1.150.0',
       extensions: this.extensions,
-      bundledExtensions: [],
+      ...(this.bundledExtensions !== undefined ? { bundledExtensions: this.bundledExtensions } : {}),
     };
   }
 }
@@ -610,6 +613,227 @@ describe('vscode.scene and copilotChat capability', () => {
         'wait-end',
         'marker',
       ]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('resolves split editor-group locators by visual geometry even when DOM order is reversed', async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+    try {
+      await page.setContent(`
+        <style>
+          body { margin: 0; }
+          .part.editor { position: relative; width: 1000px; height: 600px; }
+          .editor-group-container { position: absolute; }
+        </style>
+        <div class="part editor">
+          <div class="editor-group-container" style="left:500px;top:0;width:500px;height:600px">Right pane</div>
+          <div class="editor-group-container" style="left:0;top:0;width:500px;height:600px">Left pane</div>
+        </div>
+      `);
+
+      await expect(vscodeGeometricRegionLocators['editor-left'](page).textContent()).resolves.toBe('Left pane');
+      await expect(vscodeGeometricRegionLocators['editor-right'](page).textContent()).resolves.toBe('Right pane');
+      await expect(vscodeGeometricRegionLocators['editor-top'](page).count()).resolves.toBe(0);
+      await expect(vscodeGeometricRegionLocators['editor-bottom'](page).count()).resolves.toBe(0);
+
+      await page.setContent(`
+        <style>
+          body { margin: 0; }
+          .part.editor { position: relative; width: 1000px; height: 600px; }
+          .editor-group-container { position: absolute; }
+        </style>
+        <div class="part editor">
+          <div class="editor-group-container" style="left:0;top:300px;width:1000px;height:300px">Bottom pane</div>
+          <div class="editor-group-container" style="left:0;top:0;width:1000px;height:300px">Top pane</div>
+        </div>
+      `);
+
+      await expect(vscodeGeometricRegionLocators['editor-top'](page).textContent()).resolves.toBe('Top pane');
+      await expect(vscodeGeometricRegionLocators['editor-bottom'](page).textContent()).resolves.toBe('Bottom pane');
+      await expect(vscodeGeometricRegionLocators['editor-left'](page).count()).resolves.toBe(0);
+      await expect(vscodeGeometricRegionLocators['editor-right'](page).count()).resolves.toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('keeps retrying waitForLocatorState("disabled") on transient isEnabled errors and caps poll timeout', async () => {
+    const recordedTimeouts: number[] = [];
+    const flakyLocator = {
+      async isVisible() {
+        return true;
+      },
+      async isEnabled(options?: { timeout?: number }) {
+        if (options?.timeout !== undefined) {
+          recordedTimeouts.push(options.timeout);
+        }
+        throw new Error('Element is not attached to the DOM');
+      },
+    } as unknown as Parameters<typeof waitForLocatorState>[0];
+
+    await expect(
+      waitForLocatorState(flakyLocator, 'disabled', { timeoutMs: 120 }),
+    ).rejects.toThrow(/Timed out after 120ms waiting for target to become disabled/);
+
+    expect(recordedTimeouts.length).toBeGreaterThan(0);
+    expect(recordedTimeouts.every(timeout => timeout > 0 && timeout <= 120)).toBe(true);
+  });
+
+  it('forwards the configured root to capability metadata hooks in web.scene, web.snapshot, and vscode.scene', async () => {
+    const seenRoots: string[] = [];
+    const rootProbe = defineCapability({
+      name: 'root-probe',
+      metadata({ root }) {
+        seenRoots.push(root);
+        return { observedRoot: root };
+      },
+    });
+
+    const customRoot = join(tempDir, 'custom-takes');
+
+    const webScene = web.scene({
+      url: 'data:text/html,<main><button>Go</button></main>',
+      use: [rootProbe],
+      async run({ mark }) {
+        mark('done');
+      },
+    });
+
+    const webSnap = web.snapshot({
+      url: 'data:text/html,<main><h1>Snap</h1></main>',
+      use: [rootProbe],
+    });
+
+    const webConfig = defineConfig({
+      root: customRoot,
+      scenes: {
+        'probe-scene': webScene,
+        'probe-snap': webSnap,
+      },
+    });
+
+    const scenePin = await runScene(webConfig, 'probe-scene', {
+      configDir: tempDir,
+      overrides: { host: new ClockCaptureHost(), encoder: fakeEncoder },
+    });
+    const { take: webTake } = await loadTakeFromRoot(customRoot, scenePin);
+    expect(webTake.provenance.metadata?.observedRoot).toBe(customRoot);
+
+    const snapPin = await runScene(webConfig, 'probe-snap', {
+      configDir: tempDir,
+    });
+    const { take: snapTake } = await loadTakeFromRoot(customRoot, snapPin);
+    expect(snapTake.provenance.metadata?.observedRoot).toBe(customRoot);
+
+    const workspace = join(tempDir, 'probe-workspace');
+    await mkdir(workspace, { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+    try {
+      await page.setContent('<div class="monaco-workbench"></div>');
+      const stageHost = new PageStageHost(page);
+      const stageDef = defineVscodeStage({
+        storageRoot: './stage-storage',
+        profiles: { demo: { defaultPort: 9334 } },
+      });
+      const stage = stageDef.create({ configDir: tempDir, host: stageHost });
+      await stage.open('demo', workspace);
+
+      const vscodeScene = vscode.scene({
+        profile: 'demo',
+        use: [rootProbe],
+        async run({ mark }) {
+          mark('done');
+        },
+      });
+
+      const vscodeConfig = defineConfig({
+        root: customRoot,
+        stage: stageDef,
+        scenes: { 'probe-vscode': vscodeScene },
+      });
+
+      const vscodePin = await runScene(vscodeConfig, 'probe-vscode', {
+        configDir: tempDir,
+        overrides: {
+          stageHost,
+          host: new ClockCaptureHost(),
+          encoder: fakeEncoder,
+        },
+      });
+      const { take: vscodeTake } = await loadTakeFromRoot(customRoot, vscodePin);
+      expect(vscodeTake.provenance.metadata?.observedRoot).toBe(customRoot);
+    } finally {
+      await page.close();
+    }
+
+    expect(seenRoots).toEqual([customRoot, customRoot, customRoot]);
+  });
+
+  it('uses the configured stage appContentsPath when checking bundled Copilot Chat', async () => {
+    const fakeAppContents = join(tempDir, 'CustomVSCode.app', 'Contents');
+    const bundledCopilotDir = join(fakeAppContents, 'Resources', 'app', 'extensions', 'copilot');
+    await mkdir(bundledCopilotDir, { recursive: true });
+    await writeFile(join(bundledCopilotDir, 'package.json'), JSON.stringify({ version: '0.99.0' }));
+
+    const workspace = join(tempDir, 'bundled-copilot-workspace');
+    await mkdir(workspace, { recursive: true });
+
+    const page = await browser.newPage({ viewport: { width: 1200, height: 700 } });
+    try {
+      await page.setContent(`
+        <div class="monaco-workbench">
+          <div class="interactive-session" style="position:fixed;left:0;top:0;width:480px;height:700px">
+            <div class="interactive-input-part" style="position:fixed;left:0;top:580px;width:480px;height:120px">
+              <span aria-label="Models, GPT-5">GPT-5</span>
+              <span aria-label="Default Permissions">Manual</span>
+              <div class="monaco-editor" style="width:400px;height:40px"><textarea style="width:400px;height:40px"></textarea></div>
+            </div>
+          </div>
+        </div>
+      `);
+
+      const stageHost = new PageStageHost(page);
+      stageHost.extensions = [];
+      stageHost.bundledExtensions = undefined;
+
+      const stageDef = defineVscodeStage({
+        storageRoot: './stage-storage',
+        appContentsPath: fakeAppContents,
+        profiles: { demo: { defaultPort: 9335 } },
+      });
+      const stage = stageDef.create({ configDir: tempDir, host: stageHost });
+      await stage.open('demo', workspace);
+
+      const chatScene = vscode.scene({
+        profile: 'demo',
+        use: [copilotChat({ modelLabel: 'GPT-5' })],
+        async run({ mark }) {
+          mark('ok');
+        },
+      });
+
+      const config = defineConfig({
+        root: join(tempDir, 'takes'),
+        stage: stageDef,
+        scenes: { 'bundled-copilot': chatScene },
+      });
+
+      const pin = await runScene(config, 'bundled-copilot', {
+        configDir: tempDir,
+        overrides: {
+          stageHost,
+          host: new ClockCaptureHost(),
+          encoder: fakeEncoder,
+        },
+      });
+
+      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
+      expect(take.provenance.metadata?.vscode).toEqual({
+        vscodeVersion: '1.150.0',
+        copilotVersion: '0.99.0',
+      });
     } finally {
       await page.close();
     }

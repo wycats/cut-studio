@@ -398,18 +398,29 @@ export async function waitForLocatorState(
   const deadline = performance.now() + timeout;
   while (true) {
     checkHealth?.();
-    const visible = await target.isVisible().catch(() => false);
-    if (visible) {
-      const enabled = await target.isEnabled().catch(() => false);
-      if (state === 'enabled' && enabled) return;
-      if (state === 'disabled' && !enabled) return;
-    }
-
-    if (performance.now() >= deadline) {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) {
       throw new Error(`Timed out after ${timeout}ms waiting for target to become ${state}.`);
     }
 
-    await delay(Math.min(50, Math.max(5, deadline - performance.now())));
+    const visible = await target.isVisible().catch(() => false);
+    if (visible) {
+      try {
+        const enabled = await target.isEnabled({ timeout: Math.min(remaining, 250) });
+        if (state === 'enabled' && enabled) return;
+        if (state === 'disabled' && !enabled) return;
+      } catch {
+        // Element detached or raced during polling; keep retrying until deadline
+        // rather than treating an error as disabled.
+      }
+    }
+
+    const sleepMs = Math.min(50, Math.floor(deadline - performance.now()));
+    if (sleepMs <= 0) {
+      throw new Error(`Timed out after ${timeout}ms waiting for target to become ${state}.`);
+    }
+
+    await delay(sleepMs);
   }
 }
 
@@ -696,6 +707,7 @@ export interface WebSceneApiConfig<
     readonly fixture: F;
     readonly url?: string | undefined;
     readonly rehearse: boolean;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
@@ -734,6 +746,7 @@ export interface WebSnapshotApiConfig<
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
@@ -780,7 +793,7 @@ export const web = {
       ...(config.setup ? { setup: config.setup } : {}),
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
-          root: '.',
+          root: metaCtx.root,
           rehearse: metaCtx.rehearse,
           env: metaCtx,
         });
@@ -842,7 +855,7 @@ export const web = {
       ...(config.setup ? { setup: config.setup } : {}),
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
-          root: '.',
+          root: metaCtx.root,
           rehearse: false,
           env: metaCtx,
         });

@@ -116,6 +116,7 @@ export interface VscodeSnapshotApiConfig<
   readonly metadata?: (ctx: {
     readonly handle: StageHandle<P>;
     readonly fixture: F;
+    readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (
     ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P>,
@@ -197,7 +198,7 @@ export const vscode = {
       codeObserver,
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
-          root: '.',
+          root: metaCtx.root,
           rehearse: metaCtx.rehearse,
           env: metaCtx,
         });
@@ -274,7 +275,7 @@ export const vscode = {
       codeObserver,
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
-          root: '.',
+          root: metaCtx.root,
           rehearse: false,
           env: metaCtx,
         });
