@@ -47,16 +47,15 @@ cut-studio vscode stage <open|status|close> ...   # zero-config fallback
 | --- | --- | --- |
 | `cut-studio` | Pure (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec (`region`, `[<pane>:]lines:<start>[:<col>]-<end>[:<col>]`, single or simultaneous multi-target arrays), multi-pane `CodeMap`, still clip duration overrides, SVG overlay renderer, WebVTT formatter, read-only v1 take bridge. Zero Node/Playwright/FFmpeg deps. |
 | `cut-studio/node` | Node.js | Project config & scene runner (`defineConfig`, `loadProjectConfig`, `runScene`), filesystem `openProject` store (ETag/409 optimistic concurrency, lazy media loading), local Studio HTTP server (`startStudio`), deterministic FFmpeg + Playwright exporter (`exportCut`, `openExportHost`). |
-| `cut-studio/capture` | Node.js + Playwright | Declarative web video & snapshot scenes (`defineWebScene`, `defineWebSnapshot`), `[data-cut-region]` bounds sampling (`dataRegionBounds`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), single- and multi-pane Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writers (`recordTake`, `recordSnapshot`). |
-| `cut-studio/vscode` | macOS + VS Code + Playwright | Declarative VS Code stage, video & snapshot scenes (`defineVscodeStage`, `defineVscodeScene`, `defineVscodeSnapshot`, `workbenchSmokeScene`), built-in VS Code Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
+| `cut-studio/capture` | Node.js + Playwright | Ergonomic web video & snapshot scenes (`web.scene`, `web.snapshot`, `monaco`, `regions.only`, `defineCapability`), lower-level primitives (`defineWebScene`, `defineWebSnapshot`), `[data-cut-region]` bounds sampling (`dataRegionBounds`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), single- and multi-pane Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writers (`recordTake`, `recordSnapshot`). |
+| `cut-studio/vscode` | macOS + VS Code + Playwright | Ergonomic VS Code scenes & snapshots with built-in workbench regions (`vscode.scene`, `vscode.snapshot`, `vscodeWorkbenchRegions`), composable Copilot Chat capability (`copilotChat`), declarative stages (`defineVscodeStage`, `defineVscodeScene`, `defineVscodeSnapshot`, `workbenchSmokeScene`), Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
 
 ## Project configuration
 
 ### Web application (`cut-studio.config.ts`)
 
 ```ts
-import { setTimeout as delay } from 'node:timers/promises';
-import { defineWebScene, extractMonacoCodeMap, trustedClick } from 'cut-studio/capture';
+import { monaco, web } from 'cut-studio/capture';
 import { defineConfig } from 'cut-studio/node';
 
 export default defineConfig({
@@ -64,21 +63,21 @@ export default defineConfig({
   defaultCut: 'launch',
   producer: { name: 'acme-web', version: '1.0.0' },
   scenes: {
-    'deploy-preview': defineWebScene({
+    'deploy-preview': web.scene({
       url: 'http://localhost:3000/deploys',
-      selectors: { controls: '#controls', confirm: '#confirm-card' },
-      codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
-      async run({ page, recorder }) {
-        await delay(150);
-        await trustedClick(page.locator('#run-build'), recorder);
-        recorder.waitStart('preview-check');
-        await page.locator('#confirm-card').waitFor({ state: 'visible' });
-        recorder.waitEnd();
-        recorder.protectStart('approval');
-        recorder.mark('approval-visible', 'Approve');
-        await trustedClick(page.locator('#approve'), recorder);
-        recorder.protectEnd();
-        recorder.mark('verified', 'Published');
+      regions: { controls: '#controls', confirm: '#confirm-card' },
+      code: monaco({ file: 'deploy.ts' }),
+      async run({ button, region, click, idle, realtime, hold, mark }) {
+        await hold(150);
+        await click(button('Run build'));
+        await idle('preview-check').waitFor(region('confirm'));
+
+        const approval = realtime('approval');
+        mark('approval-visible', 'Approve');
+        await approval.click(button('Approve'));
+        await approval.hold(300);
+
+        mark('verified', 'Published');
       },
     }),
   },

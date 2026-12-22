@@ -14,10 +14,14 @@ export interface MonacoCodeMapOptions {
   /** CSS selector for target Monaco editor containers. */
   editorSelector?: string;
   /** Optional explicit pane names (ordered left-to-right, top-to-bottom) for multi-pane captures. */
+  panes?: readonly string[];
+  /** Alias for `panes` kept for backwards compatibility. */
   paneNames?: readonly string[];
-  /** When false, emits geometry-only line entries without source text. Defaults to true. */
+  /** When false, omits source text from `lines` in `code.json`. Defaults to true. */
   includeText?: boolean;
-  /** Explicit symbol ranges; if omitted and text is available, simple top-level declarations are extracted. */
+  /** When true (default), infers top-level declaration symbol ranges even when `includeText` is false. */
+  includeSymbols?: boolean;
+  /** Explicit symbol ranges; if omitted and `includeSymbols` is true, top-level declarations are extracted. */
   symbols?: CodeSymbol[];
 }
 
@@ -143,8 +147,11 @@ export async function extractMonacoCodeMap(
   options: MonacoCodeMapOptions = {},
 ): Promise<CodeMap | undefined> {
   const includeText = options.includeText ?? true;
+  const includeSymbols = options.includeSymbols ?? true;
+  const needsText = includeText || (includeSymbols && options.symbols === undefined);
+  const paneNames = options.panes ?? options.paneNames;
 
-  const rawPanes = await page.evaluate(({ editorSelector, fileOverride, includeText }) => {
+  const rawPanes = await page.evaluate(({ editorSelector, fileOverride, needsText }) => {
     const visible = (element: Element) => {
       if (typeof element.checkVisibility === 'function') {
         if (!element.checkVisibility({ checkVisibilityCSS: true })) return false;
@@ -239,7 +246,7 @@ export async function extractMonacoCodeMap(
         const height = bottom - y;
         if (height <= 0) continue;
 
-        const text = includeText
+        const text = needsText
           ? (node.textContent ?? '').replace(/\u00a0/g, ' ')
           : undefined;
 
@@ -292,14 +299,19 @@ export async function extractMonacoCodeMap(
   }, {
     editorSelector: options.editorSelector ?? null,
     fileOverride: options.file ?? null,
-    includeText,
+    needsText,
   });
 
   if (!rawPanes.length) return undefined;
 
-  if (rawPanes.length === 1 && !options.paneNames?.length) {
+  const stripText = (lines: readonly { line: number; y: number; height: number; text?: string }[]) =>
+    includeText
+      ? [...lines]
+      : lines.map(({ line, y, height }) => ({ line, y, height }));
+
+  if (rawPanes.length === 1 && !paneNames?.length) {
     const sole = rawPanes[0]!;
-    const symbols = options.symbols ?? (includeText ? inferSymbolsFromLines(sole.lines) : []);
+    const symbols = options.symbols ?? (includeSymbols ? inferSymbolsFromLines(sole.lines) : []);
     return CodeMapSchema.parse({
       mode: 'static',
       file: sole.file,
@@ -307,23 +319,23 @@ export async function extractMonacoCodeMap(
       width: sole.width,
       textX: sole.textX,
       ...(sole.charWidth !== undefined ? { charWidth: sole.charWidth } : {}),
-      lines: sole.lines,
+      lines: stripText(sole.lines),
       symbols,
     });
   }
 
-  const keyed = orderAndKeyPanes(rawPanes, options.paneNames);
+  const keyed = orderAndKeyPanes(rawPanes, paneNames);
   const panes: Record<string, CodeSurface> = {};
 
   for (const { id, pane } of keyed) {
-    const symbols = includeText ? inferSymbolsFromLines(pane.lines) : [];
+    const symbols = includeSymbols ? inferSymbolsFromLines(pane.lines) : [];
     panes[id] = {
       file: pane.file,
       x: pane.x,
       width: pane.width,
       textX: pane.textX,
       ...(pane.charWidth !== undefined ? { charWidth: pane.charWidth } : {}),
-      lines: pane.lines,
+      lines: stripText(pane.lines),
       symbols,
     };
   }

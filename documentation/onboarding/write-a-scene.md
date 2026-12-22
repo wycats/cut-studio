@@ -1,0 +1,84 @@
+# Write or tweak a scene
+
+Whether you generated your first scene with a coding agent or wrote it from scratch, every Cut Studio scene uses the same four building blocks:
+
+- **Targets** — `button()`, `link()`, `text()`, `label()`, `role()`, `testId()`, `css()`, and `region()` all return real Playwright `Locator`s you can chain and compose.
+- **Actions & waits** — `click()`, `fill()`, `key()`, `hold()`, `mark()`, and `waitFor(target, state?)` (`visible`, `hidden`, `enabled`, `disabled`, `attached`, `detached`).
+- **Editorial pacing** — `idle(reason)` marks compressible system latency (4× in Studio); `realtime(reason)` keeps meaningful beats at 1×.
+- **Observations** — `regions` tracks named bounding boxes into `bounds.jsonl`; `code: monaco(...)` tracks editor line geometry and top-level symbols into `code.json`.
+
+## VS Code scenes with composable capabilities
+
+`vscode.scene` ships with built-in semantic workbench regions—`editor-left`, `editor-right`, `terminal`, `panel`, `sidebar`, `quick-input`, and more—plus automatic Monaco code tracking and `workbench.command(...)`.
+
+Extension-specific workflows plug in cleanly through `use: [...]`. Adding `copilotChat()` contributes the five Chat regions (`chat`, `chat-input`, `chat-response`, `chat-tool`, `chat-confirmation`), runs Copilot readiness checks in preflight, and injects a typed `chat` helper into `run(...)`. Click any symbol below to inspect its type:
+
+```ts twoslash
+import { monaco } from 'cut-studio/capture';
+import { defineConfig } from 'cut-studio/node';
+import { copilotChat, defineVscodeStage, vscode } from 'cut-studio/vscode';
+
+export default defineConfig({
+  root: './.demo-takes',
+  stage: defineVscodeStage({
+    profiles: {
+      demo: { defaultPort: 9333 },
+    },
+  }),
+  scenes: {
+    'explain-approval': vscode.scene({
+      profile: 'demo',
+      use: [copilotChat({ modelLabel: 'GPT-5' })],
+      code: monaco({ panes: ['implementation', 'tests'] }),
+      async preflight({ region, waitFor }) {
+        await waitFor(region('editor-left'));
+        await waitFor(region('editor-right'));
+        await waitFor(region('chat-input'));
+      },
+      async run({ chat, workbench, idle, realtime, mark }) {
+        const turn = await chat.submit(
+          'Explain how the approval gate works and how the tests verify it.',
+        );
+
+        await idle('model').run(() =>
+          turn.waitForResponse({ expectText: /approval/i }),
+        );
+        mark('explanation-ready', 'Explanation');
+
+        const review = realtime('review');
+        await review.hold(1200);
+        await review.run(() => workbench.command('View: Focus Second Editor Group'));
+        await review.hold(1500);
+        mark('reviewed', 'Tests');
+      },
+    }),
+  },
+});
+```
+
+No VS Code CSS internals, no manual response-count bookkeeping, and full TypeScript autocomplete on `region(...)` (including `editor-left`, `editor-right`, and `chat-input`).
+
+## Still snapshots for diagrams and split-pane code
+
+For static screens, architecture diagrams, or side-by-side code comparisons, swap `.scene` for `.snapshot`. Snapshots expose the same targeting vocabulary inside `prepare(...)` without live pacing primitives:
+
+```ts
+import { monaco, web } from 'cut-studio/capture';
+import { defineConfig } from 'cut-studio/node';
+
+export default defineConfig({
+  scenes: {
+    'evidence-split': web.snapshot({
+      url: 'http://localhost:3000/split-pane.html',
+      durationMs: 6000,
+      code: monaco({ panes: ['evidence', 'cut'] }),
+      async prepare({ region, waitFor }) {
+        await waitFor(region('evidence-pane'));
+        await waitFor(region('cut-pane'));
+      },
+    }),
+  },
+});
+```
+
+For the full reference on every target helper, wait state, VS Code region, redaction option (`monaco({ includeText: false })`), and authoring custom capabilities with `defineCapability(...)`, see the **Interacting with the screen** guide. Next, head to **Step 03** to shape your cut in Studio and export MP4 + WebVTT.

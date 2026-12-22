@@ -11,14 +11,10 @@ Because `cut-studio` targets Node `>= 22.18.0`, `.ts` config files load directly
 
 ## Web application config
 
+Use `web.scene` for live video takes and `web.snapshot` for declarative still captures. Click any symbol below to inspect its type or jump to its definition:
+
 ```ts twoslash
-import { setTimeout as delay } from 'node:timers/promises';
-import {
-  defineWebScene,
-  defineWebSnapshot,
-  extractMonacoCodeMap,
-  trustedClick,
-} from 'cut-studio/capture';
+import { monaco, web } from 'cut-studio/capture';
 import { defineConfig } from 'cut-studio/node';
 
 export default defineConfig({
@@ -26,26 +22,25 @@ export default defineConfig({
   defaultCut: 'launch',
   producer: { name: 'acme-web', version: '1.0.0' },
   scenes: {
-    'deploy-preview': defineWebScene({
+    'deploy-preview': web.scene({
       url: 'http://localhost:3000/deploys',
       viewport: { width: 1280, height: 720 },
-      selectors: { controls: '#controls', confirm: '#confirm-card' },
-      codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
-      async run({ page, recorder }) {
-        await delay(150);
-        await trustedClick(page.locator('#run-build'), recorder);
-        recorder.waitStart('preview-check');
-        await page.locator('#confirm-card').waitFor({ state: 'visible' });
-        recorder.waitEnd();
+      regions: { controls: '#controls', confirm: '#confirm-card' },
+      code: monaco({ file: 'deploy.ts' }),
+      async run({ button, region, click, idle, realtime, hold, mark }) {
+        await hold(150);
+        await click(button('Run build'));
+        await idle('preview-check').waitFor(region('confirm'));
 
-        recorder.protectStart('approval');
-        recorder.mark('approval-visible', 'Approve');
-        await trustedClick(page.locator('#approve'), recorder);
-        recorder.protectEnd();
-        recorder.mark('verified', 'Published');
+        const approval = realtime('approval');
+        mark('approval-visible', 'Approve');
+        await approval.click(button('Approve'));
+        await approval.hold(300);
+
+        mark('verified', 'Published');
       },
     }),
-    'architecture-diagram': defineWebSnapshot({
+    'architecture-diagram': web.snapshot({
       url: 'http://localhost:3000/diagrams/architecture.html',
       durationMs: 6000,
     }),
@@ -53,17 +48,21 @@ export default defineConfig({
 });
 ```
 
-Running `cut-studio record deploy-preview` captures the live screen along with every configured region selector and Monaco line span into immutable Evidence v2:
+Running `cut-studio record deploy-preview` captures the live screen along with every configured region selector, `[data-cut-region]` element, and Monaco line span into immutable Evidence v2:
 
 ![Captured demo application overlaid with its recorded data-cut-region bounds and Monaco code.json line geometry](../media/capture-tracked-regions.png)
 
 ## Multi-profile VS Code extension config
 
+`vscode.scene` and `vscode.snapshot` include built-in semantic VS Code workbench regions, default Monaco code tracking, and composable `use: [copilotChat(...)]` capabilities:
+
 ```ts
+import { monaco } from 'cut-studio/capture';
 import { defineConfig } from 'cut-studio/node';
 import {
-  defineVscodeSnapshot,
+  copilotChat,
   defineVscodeStage,
+  vscode,
   workbenchSmokeScene,
 } from 'cut-studio/vscode';
 
@@ -94,7 +93,21 @@ export default defineConfig({
   }),
   scenes: {
     'workbench-smoke': workbenchSmokeScene({ profile: 'marketplace' }),
-    'split-comparison': defineVscodeSnapshot({
+    'chat-approval': vscode.scene({
+      profile: 'internal',
+      requireVsix: true,
+      use: [copilotChat({ modelLabel: 'GPT-5' })],
+      code: monaco({ panes: ['implementation', 'tests'] }),
+      async run({ chat, idle, realtime, mark }) {
+        const turn = await chat.submit('Deploy this workspace');
+        const confirm = await idle('tool').run(() =>
+          turn.waitForConfirmation({ match: /deploy/i }),
+        );
+        await realtime('approval').run(() => confirm.allow());
+        mark('approved', 'Approved');
+      },
+    }),
+    'split-comparison': vscode.snapshot({
       profile: 'marketplace',
       durationMs: 6000,
     }),
@@ -103,3 +116,5 @@ export default defineConfig({
 ```
 
 Any CLI flag (`--root`, `--config`) or environment variable (`CUT_STUDIO_ROOT`, `CUT_STUDIO_CUT`, `CUT_STUDIO_CONFIG`) overrides the discovered configuration on a per-invocation basis.
+
+For full details on targets, waiting, pacing handles, built-in VS Code regions, and custom capabilities, see **Interacting with the screen**. The lower-level `defineWebScene`, `defineWebSnapshot`, `defineVscodeScene`, and `defineVscodeSnapshot` constructors remain exported for custom capture integrations.

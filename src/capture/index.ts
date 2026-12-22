@@ -13,3 +13,4 @@ export * from './monaco.ts';
 export * from './record.ts';
 export * from './fixtures.ts';
 export * from './web-scene.ts';
+export * from './scene-api.ts';

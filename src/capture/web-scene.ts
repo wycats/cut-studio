@@ -1,5 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
-import type { CodeMap, JsonValue, PresentationPolicy } from '../core/index.ts';
+import type { BoundFrame, CodeMap, JsonValue, PresentationPolicy } from '../core/index.ts';
 import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
 import { cdpCapture, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
@@ -46,6 +46,7 @@ export interface WebSceneRunContext<F> extends WebSceneContext<F> {
 }
 
 export interface WebSceneRunOverrides {
+  readonly page?: Page | undefined;
   readonly host?: CaptureHost | undefined;
   readonly encoder?: Encoder | undefined;
 }
@@ -66,13 +67,15 @@ export interface WebSceneConfig<F = undefined> {
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
+  readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  readonly disabledRegions?: ReadonlySet<string> | undefined;
   readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: PageCodeObserver | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
     readonly rehearse: boolean;
-  }) => Record<string, JsonValue>;
+  }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
   ) => Promise<void | (() => Promise<void>) | WebSceneSetupResult>;
@@ -172,23 +175,26 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
       const fixture = loadedFixture?.data as F;
 
       const attached = runtime.cdp !== undefined;
-      const browser = attached
-        ? await chromium.connectOverCDP(runtime.cdp!)
-        : await chromium.launch();
+      const ownedBrowser = !overrides?.page;
+      const browser = ownedBrowser
+        ? (attached ? await chromium.connectOverCDP(runtime.cdp!) : await chromium.launch())
+        : undefined;
 
-      let page: Page | undefined;
+      let page: Page | undefined = overrides?.page;
       let openedPage = false;
       let cleanup: (() => Promise<void>) | undefined;
 
       try {
         let context: BrowserContext;
-        if (attached) {
-          const selected = await selectAttachedPage(browser, config);
+        if (page) {
+          context = page.context();
+        } else if (attached) {
+          const selected = await selectAttachedPage(browser!, config);
           page = selected.page;
           context = selected.context;
           openedPage = selected.openedPage;
         } else {
-          page = await browser.newPage({
+          page = await browser!.newPage({
             viewport: config.viewport ?? { width: 1280, height: 720 },
             deviceScaleFactor: config.deviceScaleFactor ?? 2,
           });
@@ -233,7 +239,7 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
         }
 
         const sceneMetadata = config.metadata
-          ? config.metadata({ fixture, url: resolvedUrl, rehearse: runtime.rehearse })
+          ? await config.metadata({ fixture, url: resolvedUrl, rehearse: runtime.rehearse })
           : undefined;
         if (sceneMetadata && Object.hasOwn(sceneMetadata, 'rehearse')) {
           throw new Error('Scene metadata cannot use reserved key "rehearse".');
@@ -248,6 +254,8 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
         try {
           const host = overrides?.host ?? cdpCapture(page, cdp!, {
             dataRegions: config.dataRegions,
+            extraBounds: config.extraBounds,
+            disabledRegions: config.disabledRegions,
           });
           return await recordTake({
             root: runtime.root,
@@ -282,7 +290,9 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
           if (attached && openedPage && page) {
             await page.close().catch(() => undefined);
           }
-          await browser.close();
+          if (ownedBrowser && browser) {
+            await browser.close();
+          }
         }
       }
     },
@@ -311,12 +321,14 @@ export interface WebSnapshotConfig<F = undefined> {
   readonly selectors?: Selectors | undefined;
   /** Defaults to `true` so `[data-cut-region="<id>"]` elements are captured automatically. */
   readonly dataRegions?: boolean | undefined;
+  readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  readonly disabledRegions?: ReadonlySet<string> | undefined;
   readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: PageCodeObserver | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
-  }) => Record<string, JsonValue>;
+  }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly setup?: (
     ctx: WebSceneContext<F>,
   ) => Promise<void | (() => Promise<void>) | WebSceneSetupResult>;
@@ -345,7 +357,7 @@ export function defineWebSnapshot<F = undefined>(
 
       if (overrides?.capture && !overrides.page) {
         const sceneMetadata = config.metadata
-          ? config.metadata({ fixture, url: typeof config.url === 'string' ? config.url : undefined })
+          ? await config.metadata({ fixture, url: typeof config.url === 'string' ? config.url : undefined })
           : undefined;
 
         return recordSnapshot({
@@ -431,7 +443,7 @@ export function defineWebSnapshot<F = undefined>(
         }
 
         const sceneMetadata = config.metadata
-          ? config.metadata({ fixture, url: resolvedUrl })
+          ? await config.metadata({ fixture, url: resolvedUrl })
           : undefined;
 
         return await recordSnapshot({
@@ -441,6 +453,8 @@ export function defineWebSnapshot<F = undefined>(
           ...(overrides?.capture ? { capture: overrides.capture } : {}),
           selectors: config.selectors ?? {},
           dataRegions: config.dataRegions ?? true,
+          extraBounds: config.extraBounds,
+          disabledRegions: config.disabledRegions,
           durationMs: config.durationMs,
           async preflight() {
             await assertDomProbes(page!, fixture, config.fixture?.requires);

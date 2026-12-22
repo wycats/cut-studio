@@ -2,15 +2,22 @@
   "pages": [
     {
       "id": "index",
-      "title": "Record your first take",
+      "title": "Record with your agent",
       "step": "01",
+      "navigation": true,
+      "generator": null
+    },
+    {
+      "id": "write-a-scene",
+      "title": "Write or tweak a scene",
+      "step": "02",
       "navigation": true,
       "generator": null
     },
     {
       "id": "shape-and-export",
       "title": "Shape the cut & export",
-      "step": "02",
+      "step": "03",
       "navigation": true,
       "generator": null
     }

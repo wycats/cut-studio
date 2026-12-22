@@ -39,6 +39,10 @@ export interface CdpCaptureOptions {
   guard?: (page: Page) => Promise<void> | void;
   /** When true, also auto-discovers visible `[data-cut-region="<id>"]` elements into `bounds.jsonl`. */
   dataRegions?: boolean | undefined;
+  /** Optional host/capability semantic region sampler resolved before discovery and explicit selectors. */
+  extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
+  /** Region IDs explicitly disabled for this scene. */
+  disabledRegions?: ReadonlySet<string> | undefined;
 }
 
 export function cdpCapture(page: Page, cdp: CDPSession, options: CdpCaptureOptions = {}): CaptureHost {
@@ -73,6 +77,8 @@ export function cdpCapture(page: Page, cdp: CDPSession, options: CdpCaptureOptio
         selectors,
         dataRegions: options.dataRegions,
         guard: options.guard,
+        extraBounds: options.extraBounds,
+        disabledRegions: options.disabledRegions,
       });
     },
   };
