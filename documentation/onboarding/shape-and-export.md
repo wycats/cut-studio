@@ -1,0 +1,34 @@
+# Shape the cut & export
+
+Once you have a recorded take, open it in Cut Studio to shape captions, spotlights, punch-ins, and 4× wait compression directly in the browser—or try the exact same editor right now in the [Live Playground](/playground/).
+
+![Full Cut Studio browser editor showing the 16:9 stage, timeline tracks for captions, spotlights, punch-ins, and 4x latency compression, and the canvas inspector](../../docs/media/studio-editor-overview.png)
+
+## 1. Launch Studio
+
+```sh
+npx cut-studio studio
+```
+
+Studio serves your `.demo-takes/` project locally and edits `.demo-takes/cuts/launch.json` non-destructively:
+
+- **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place.
+- **4× wait compression:** Unprotected `wait` windows compress 4× without dropping frames, while `protect` beats stay at 1× with tracked spotlights and press rings.
+- **Tracked region & code spotlights:** Arm **Spotlight** or **Punch in**, click any recorded region or drag across Monaco lines, and hold `Shift` (or click **+ Target**) to highlight multiple targets at once.
+
+![Cut Studio inspector showing multi-target spotlight chips for left and right code panes with line-range controls and timeline selection](../../docs/media/studio-inspector-edit.png)
+
+## 2. Preview every beat before exporting
+
+Because the browser stage and the offline exporter evaluate the exact same pure `Composition` and `renderOverlay` functions, what you step through frame-by-frame in Studio is what renders to disk:
+
+![Composed frame showing simultaneous spotlights across two side-by-side code panes with synchronized caption](../../docs/media/snapshot-multipane-spotlight.png)
+
+## 3. Validate and export MP4 + WebVTT
+
+```sh
+npx cut-studio validate launch
+npx cut-studio export launch --out ./launch.mp4
+```
+
+Cut Studio renders the SVG overlay stack through headless Chromium, composites it with your captured video or Retina PNG in FFmpeg (`libx264`, `yuv420p`, `-movflags +faststart`), and writes a synchronized `./launch.vtt` caption sidecar alongside the MP4.

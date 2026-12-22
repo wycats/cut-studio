@@ -376,9 +376,8 @@ playBtn.addEventListener('click', () => setPlaying(!playing));
 stepBackBtn.addEventListener('click', () => stepFrames(-1));
 stepFwdBtn.addEventListener('click', () => stepFrames(1));
 scrubInput.addEventListener('input', () => {
-  setPlaying(false);
   outputMs = Number(scrubInput.value);
-  render();
+  setPlaying(false);
 });
 
 for (const btn of clipTabButtons) {

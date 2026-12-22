@@ -7,6 +7,12 @@ category: Guides
 
 Every Cut Studio workflow rests on one boundary: **takes are immutable recorded facts**, while **cuts are small, diffable JSON editorial instructions**.
 
+The two frames below come from the exact same recorded take (`deploy-preview@demo`). Nothing was re-recorded between them—only the cut manifest chooses where to compress idle wait time at 4× versus where to hold 1×, punch in, and spotlight the protected approval gate:
+
+![Compressed 4x wait window highlighting the verification pipeline with a corner speed pill and caption](../media/cut-stage-4x-wait.png)
+
+![Protected 1x approval beat punched into the approval card with tracked spotlight, press ring, and caption](../media/cut-stage-spotlight.png)
+
 ## Evidence v2 directory layout
 
 Each recorded take lives at `<root>/takes/<scene>/<id>/` and is addressed by its pin `scene@id`:

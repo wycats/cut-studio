@@ -1,3 +1,10 @@
+/**
+ * Playwright web and snapshot capture: 30 fps CDP screencast recording,
+ * `[data-cut-region]` bounds sampling, and single/multi-pane Monaco code maps.
+ *
+ * @packageDocumentation
+ * @category Packages
+ */
 export * from './sequence.ts';
 export * from './cdp.ts';
 export * from './dom.ts';

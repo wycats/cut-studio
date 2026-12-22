@@ -1,3 +1,10 @@
+/**
+ * Pure browser-safe Cut Studio engine: Evidence v2 & Cut schemas, exact 30 fps
+ * Composition timeline, SVG overlay renderer, and WebVTT export.
+ *
+ * @packageDocumentation
+ * @category Packages
+ */
 export * from './constants.ts';
 export * from './evidence.ts';
 export * from './cut.ts';
