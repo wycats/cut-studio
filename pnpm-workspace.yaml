@@ -1,4 +1,4 @@
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
-  - typebook-docs@0.1.0-alpha.7
+  - typebook-docs@0.1.0-alpha.9
