@@ -1,3 +1,10 @@
+/**
+ * Node runtime for Cut Studio: declarative `cut-studio.config.ts` loader,
+ * scene runner, project store, Studio HTTP server, and FFmpeg exporter.
+ *
+ * @packageDocumentation
+ * @category Packages
+ */
 export * from './assets.ts';
 export * from './config.ts';
 export * from './project.ts';

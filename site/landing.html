@@ -9,7 +9,7 @@
       </p>
       <div class="cs-cta-row">
         <a class="cs-btn cs-btn-primary" href="/playground/">Open Live Playground →</a>
-        <a class="cs-btn cs-btn-secondary" href="/api/">Read Guides &amp; API</a>
+        <a class="cs-btn cs-btn-secondary" href="/getting-started/">Start the Quickstart</a>
         <code class="cs-cli-pill" id="cli-install" title="Click to copy">npx cut-studio studio</code>
       </div>
     </div>
@@ -110,31 +110,46 @@
     </div>
   </section>
 
-  <section class="cs-architecture" aria-label="Four-layer package architecture">
+  <section class="cs-workflow" aria-label="How Cut Studio works">
     <div class="cs-section-head">
-      <h2>Four acyclic layers, one pure model</h2>
-      <p>Import only the surface your environment needs — browser preview, Node CLI, Playwright capture, or macOS VS Code stage.</p>
+      <h2>How a take becomes a cut</h2>
+      <p>Record once with Playwright, shape every beat in the browser, and export the exact same composition to Retina MP4.</p>
     </div>
-    <div class="cs-cards">
-      <a class="cs-card" href="/modules/core.html">
-        <span class="cs-card-pkg">cut-studio</span>
-        <h3>Pure Core Engine</h3>
-        <p>Evidence v2 &amp; Cut schemas, exact 30 fps integer-tick <code>Composition</code>, multi-pane <code>CodeMap</code>, multi-target codec, SVG overlay renderer, and WebVTT export. Zero Node deps.</p>
+    <div class="cs-beats">
+      <a class="cs-beat" href="/getting-started/">
+        <div class="cs-beat-media">
+          <img src="/doc-media/capture-tracked-regions.png" alt="Playwright capture overlaid with recorded data-cut-region bounding boxes and Monaco code line geometry" loading="lazy">
+        </div>
+        <div class="cs-beat-body">
+          <span class="cs-beat-step">01 · Record once</span>
+          <h3>Capture the UI, not just pixels</h3>
+          <p>Run a Playwright scene against your web app or VS Code workbench. Cut Studio records 30 fps video or Retina snapshots alongside DOM region bounds, Monaco line maps, and semantic waits.</p>
+          <span class="cs-beat-link">Start the Quickstart →</span>
+        </div>
       </a>
-      <a class="cs-card" href="/modules/node.html">
-        <span class="cs-card-pkg">cut-studio/node</span>
-        <h3>Config, Store &amp; Exporter</h3>
-        <p>Declarative <code>cut-studio.config.ts</code> loader &amp; scene runner, optimistic-concurrency project store (ETag/409), local Studio HTTP server, and deterministic FFmpeg + Playwright export.</p>
+
+      <a class="cs-beat" href="/playground/">
+        <div class="cs-beat-media">
+          <img src="/doc-media/studio-editor-overview.png" alt="Cut Studio browser editor showing the live 16:9 stage, timeline tracks, and inspector" loading="lazy">
+        </div>
+        <div class="cs-beat-body">
+          <span class="cs-beat-step">02 · Shape the cut</span>
+          <h3>Direct captions, spotlights, and pacing</h3>
+          <p>Compress idle waits 4× while keeping key beats at 1×, drag spotlights over regions or code lines, and edit copy right on the stage. Your cut stays a small, diffable JSON file.</p>
+          <span class="cs-beat-link">Try the live Playground →</span>
+        </div>
       </a>
-      <a class="cs-card" href="/modules/capture.html">
-        <span class="cs-card-pkg">cut-studio/capture</span>
-        <h3>Web &amp; Snapshot Capture</h3>
-        <p><code>defineWebScene</code> &amp; <code>defineWebSnapshot</code>, automatic <code>[data-cut-region]</code> bounds sampling, single- and multi-pane Monaco code maps, CDP screencast, and atomic take writers.</p>
-      </a>
-      <a class="cs-card" href="/modules/vscode.html">
-        <span class="cs-card-pkg">cut-studio/vscode</span>
-        <h3>VS Code Stage Automation</h3>
-        <p>Isolated multi-profile macOS VS Code stages with declarative VSIX verification, presentation policies, built-in Chat workbench helpers, and split-pane editor snapshots.</p>
+
+      <a class="cs-beat" href="/api/">
+        <div class="cs-beat-media">
+          <img src="/doc-media/snapshot-multipane-spotlight.png" alt="Composed frame highlighting matching code lines across two side-by-side panes with a synchronized caption" loading="lazy">
+        </div>
+        <div class="cs-beat-body">
+          <span class="cs-beat-step">03 · Export everywhere</span>
+          <h3>Same engine in browser and FFmpeg</h3>
+          <p>One pure composition engine renders both the live browser preview and headless Chromium + FFmpeg export—so every eased punch-in, multi-pane spotlight, and WebVTT cue ships pixel-for-pixel.</p>
+          <span class="cs-beat-link">Explore Guides &amp; API →</span>
+        </div>
       </a>
     </div>
   </section>

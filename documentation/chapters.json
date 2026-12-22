@@ -1,0 +1,19 @@
+{
+  "pages": [
+    {
+      "id": "index",
+      "title": "Record your first take",
+      "step": "01",
+      "navigation": true,
+      "generator": null
+    },
+    {
+      "id": "shape-and-export",
+      "title": "Shape the cut & export",
+      "step": "02",
+      "navigation": true,
+      "generator": null
+    }
+  ],
+  "returnLabel": "Explore the guides"
+}

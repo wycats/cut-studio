@@ -1,3 +1,8 @@
+---
+title: "RFC 0002: Declarative Snapshots, Still Duration Overrides, Multi-Pane Code Maps, and Multi-Target Intervals"
+category: RFCs
+---
+
 # RFC 0002: Declarative Snapshots, Still Duration Overrides, Multi-Pane Code Maps, and Multi-Target Intervals
 
 - **Status:** Accepted (`0.2.0`)

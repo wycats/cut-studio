@@ -2,6 +2,7 @@
   "name": "Cut Studio",
   "packageRoot": ".",
   "typedoc": "typedoc.json",
+  "onboarding": "chapters.json",
   "apiCategories": "categories.json",
   "githubRepository": "wycats/cut-studio",
   "client": {
@@ -11,9 +12,19 @@
     {
       "from": "site/takes",
       "to": "_takes"
+    },
+    {
+      "from": "docs/media",
+      "to": "doc-media"
     }
   ],
   "sections": [
+    {
+      "id": "getting-started",
+      "label": "Getting started",
+      "href": "getting-started/index.html",
+      "icon": "guide"
+    },
     {
       "id": "playground",
       "label": "Playground",
@@ -70,6 +81,12 @@
     }
   ],
   "documentationRoots": [
+    {
+      "path": "documentation/onboarding",
+      "section": "getting-started",
+      "label": "Getting started",
+      "page": "getting-started/index.html"
+    },
     {
       "path": "docs",
       "section": "api",

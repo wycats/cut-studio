@@ -1,3 +1,8 @@
+---
+title: "RFC 0001: Project and Scene Configuration"
+category: RFCs
+---
+
 # RFC 0001: Project and Scene Configuration
 
 - **Status:** Accepted (pre-`0.1.0`)

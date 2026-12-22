@@ -24,7 +24,6 @@
   "tsconfig": "../tsconfig.json",
   "readme": "../README.md",
   "projectDocuments": [
-    "../docs/guides/getting-started.md",
     "../docs/guides/configuration.md",
     "../docs/guides/recording-and-snapshots.md",
     "../docs/guides/evidence-and-cuts.md",

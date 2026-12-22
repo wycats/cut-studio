@@ -53,6 +53,10 @@ export default defineConfig({
 });
 ```
 
+Running `cut-studio record deploy-preview` captures the live screen along with every configured region selector and Monaco line span into immutable Evidence v2:
+
+![Captured demo application overlaid with its recorded data-cut-region bounds and Monaco code.json line geometry](../media/capture-tracked-regions.png)
+
 ## Multi-profile VS Code extension config
 
 ```ts
