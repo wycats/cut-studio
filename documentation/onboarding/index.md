@@ -1,8 +1,10 @@
 # Record with your agent
 
-Capture a web app or VS Code workflow once. Alongside the video or Retina still, Cut Studio records named UI region bounds, Monaco line geometry, and editorial timing markers—so you can reshape pacing, spotlights, and captions in Studio without ever re-recording.
+Describe the demo you want, let your coding agent drive your app once, and edit the result like a film—not a fragile screen recording.
 
-![Live Playwright capture showing tracked data-cut-region boxes for pipeline and approval alongside Monaco code.json line geometry](../../docs/media/capture-tracked-regions.png)
+While your agent walks through the flow in a real browser (or VS Code), Cut Studio records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Afterward, you open the take in Studio to spotlight panels or lines of code, speed up slow waits, and add captions—without ever re-recording.
+
+![Captured demo app showing tracked UI panels and code lines alongside the recorded screen](../../docs/media/capture-tracked-regions.png)
 
 ## 1. Install Cut Studio
 
@@ -69,23 +71,23 @@ export default defineConfig({
 });
 ```
 
-Notice what isn't in that file: no manual `recorder` threading, no raw `waitStart`/`waitEnd` bookkeeping, and no nested callback scopes just to keep a multi-step beat in real time. Consecutive operations on `const approval = realtime('approval')` automatically coalesce into one continuous 1× protected window in `events.jsonl`.
+Notice how readable the script stays: `button('Approve release')` and `click(...)` describe what happens on screen, `idle('verification')` marks waiting that Studio can speed up 4×, and reusing `const approval = realtime('approval')` keeps that whole beat playing at 1×. If a timing or step isn't quite right, you can tweak a line directly instead of starting over.
 
-## 4. Record immutable evidence
+## 4. Record the take
 
 ```sh
 npx cut-studio record deploy-preview
 ```
 
-Cut Studio writes a pinned take into `.demo-takes/takes/deploy-preview/<id>/`:
+Cut Studio saves each recording as an immutable take under `.demo-takes/takes/deploy-preview/<id>/`:
 
 ```text
 .demo-takes/takes/deploy-preview/<id>/
-├── take.json       # Media geometry, provenance, and optional policy
+├── take.json       # Dimensions, frame rate, and provenance
 ├── capture.mp4     # Constant 30 fps H.264 video (or capture.png for snapshots)
-├── events.jsonl    # Markers, press coordinates, idle/realtime windows
-├── bounds.jsonl    # Tracked region rectangles over time
-└── code.json       # Single- or multi-pane Monaco line geometry & symbols
+├── events.jsonl    # Click coordinates, markers, and idle/realtime spans
+├── bounds.jsonl    # Tracked UI region positions over time
+└── code.json       # Visible Monaco editor line positions & symbols
 ```
 
-Takes are immutable. Head to **Step 02** to customize scenes for VS Code, Copilot Chat, or still snapshots—or jump straight to **Step 03** to open Studio and export your cut.
+Because takes are immutable, you can experiment freely with captions, spotlights, and pacing without ever re-running the browser. Head to **Step 02** to customize scenes for VS Code, Copilot Chat, or still snapshots—or jump straight to **Step 03** to open Studio and export your video.
