@@ -81,4 +81,4 @@ export default defineConfig({
 });
 ```
 
-For the full reference on every target helper, wait state, VS Code region, redaction option (`monaco({ includeText: false })`), and authoring custom capabilities with `defineCapability(...)`, see the **Interacting with the screen** guide. Next, head to **Step 03** to shape your cut in Studio and export MP4 + WebVTT.
+For the full reference on every target helper, wait state, VS Code region, redaction option (`monaco({ includeText: false })`), and authoring custom capabilities with `defineCapability(...)`, see [Interacting with the screen](../documents/interacting-with-the-screen.html). Next, head to [Step 03](./shape-and-export.html) to shape your cut in Studio and export MP4 + WebVTT.

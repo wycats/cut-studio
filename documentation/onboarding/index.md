@@ -8,7 +8,7 @@ A scene is a small Playwright script that drives your running app (or VS Code) t
 
 ## 1. Install Cut Studio
 
-Cut Studio requires **Node 22.18+** (for native `.ts` config loading), **Playwright** (`playwright-core` + Chromium), and **FFmpeg** on your `PATH` for MP4 encoding and export.
+Cut Studio requires **Node 24 LTS** (Node 22.18+ minimum for native `.ts` config loading), **Playwright** (`playwright-core` + Chromium), and **FFmpeg** on your `PATH` for MP4 encoding and export.
 
 ```sh
 pnpm add -D cut-studio playwright-core
@@ -76,7 +76,7 @@ Notice how readable the script stays: `button('Approve release')` and `click(...
 ## 4. Record the take
 
 ```sh
-npx cut-studio record deploy-preview
+pnpm exec cut-studio record deploy-preview
 ```
 
 Cut Studio saves each recording as an immutable take under `.demo-takes/takes/deploy-preview/<id>/`:
@@ -90,4 +90,4 @@ Cut Studio saves each recording as an immutable take under `.demo-takes/takes/de
 └── code.json       # Visible Monaco editor line positions & symbols
 ```
 
-Because takes are immutable, you can experiment freely with captions, spotlights, and pacing from that single recording. Head to **Step 02** to customize scenes for VS Code, Copilot Chat, or still snapshots, or jump straight to **Step 03** to open Studio and export your video.
+Because takes are immutable, you can experiment freely with captions, spotlights, and pacing from that single recording. Head to [Step 02](./write-a-scene.html) to customize scenes for VS Code, Copilot Chat, or still snapshots, or jump straight to [Step 03](./shape-and-export.html) to open Studio and export your video.

@@ -7,7 +7,7 @@ Once you have a recorded take, open it in Cut Studio to shape captions, spotligh
 ## 1. Launch Studio
 
 ```sh
-npx cut-studio studio
+pnpm exec cut-studio studio
 ```
 
 Studio serves your `.demo-takes/` project locally and edits `.demo-takes/cuts/launch.json` non-destructively:
@@ -27,8 +27,8 @@ Because the browser stage and the offline exporter evaluate the exact same pure 
 ## 3. Validate and export MP4 + WebVTT
 
 ```sh
-npx cut-studio validate launch
-npx cut-studio export launch --out ./launch.mp4
+pnpm exec cut-studio validate launch
+pnpm exec cut-studio export launch --out ./launch.mp4
 ```
 
 Cut Studio renders the SVG overlay stack through headless Chromium, composites it with your captured video or Retina PNG in FFmpeg (`libx264`, `yuv420p`, `-movflags +faststart`), and writes a synchronized `./launch.vtt` caption sidecar alongside the MP4.
