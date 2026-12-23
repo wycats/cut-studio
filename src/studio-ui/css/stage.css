@@ -89,6 +89,7 @@ body:not([data-tool]) #targets, :host(:not([data-tool])) #targets { pointer-even
   overflow: hidden;
   white-space: pre;
   field-sizing: content;
+  text-rendering: geometricPrecision;
   min-width: 1em;
   border-radius: 0.2em;
   outline: 1px solid var(--accent);
