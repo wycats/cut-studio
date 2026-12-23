@@ -31,6 +31,7 @@
     "../docs/guides/studio-and-export.md",
     "../docs/rfcs/0001-project-and-scene-config.md",
     "../docs/rfcs/0002-snapshots-multipane-and-multitarget.md",
-    "../docs/rfcs/0003-honest-pacing-defaults.md"
+    "../docs/rfcs/0003-honest-pacing-defaults.md",
+    "../docs/rfcs/0004-native-cli-wasm-core-and-media-engine.md"
   ]
 }
