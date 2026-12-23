@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { openProject, sampleRoot, startStudio } from '../src/node/index.ts';
+import { initCut, openProject, sampleRoot, selectDefaultTakePins, startStudio } from '../src/node/index.ts';
 
 let root: string;
 
@@ -262,4 +262,58 @@ it('auto-seeds openProject from latest take per scene in configured order when r
   expect(store.project.cut.clips[0]?.chapter).toBeUndefined();
   expect(store.project.cut.clips[1]?.chapter?.title).toBe('Deploy');
   expect((await store.listTakes()).some(take => take.pin === 'studio@example')).toBe(false);
+});
+
+it('filters automatic cut seeds to a single device scale while rejecting mixed explicit pins', async () => {
+  const sample = join(sampleRoot, 'studio', 'example');
+  const writeTake = async (scene: string, id: string, scale: 1 | 2, recordedAt: string) => {
+    const dir = join(root, 'takes', scene, id);
+    await cp(sample, dir, { recursive: true });
+    const manifestPath = join(dir, 'take.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest.media.scale = scale;
+    manifest.provenance = { ...manifest.provenance, recordedAt };
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  };
+
+  await writeTake('intro', 'retina', 2, '2090-01-01T00:00:00.000Z');
+  await writeTake('legacy', 'standard', 1, '2090-01-02T00:00:00.000Z');
+  await writeTake('detail', 'retina', 2, '2090-01-03T00:00:00.000Z');
+
+  expect(await selectDefaultTakePins(root, ['intro', 'legacy', 'detail'])).toEqual([
+    'intro@retina',
+    'detail@retina',
+  ]);
+
+  const store = await openProject(root, 'launch', [], { sceneOrder: ['intro', 'legacy', 'detail'] });
+  expect(store.project.cut.clips.map(clip => clip.take)).toEqual([
+    'intro@retina',
+    'detail@retina',
+  ]);
+
+  const initialized = await initCut(root, 'launch', { sceneOrder: ['intro', 'legacy', 'detail'] });
+  expect(initialized.pins).toEqual(['intro@retina', 'detail@retina']);
+
+  await expect(initCut(root, 'mixed', { pins: ['intro@retina', 'legacy@standard'] }))
+    .rejects.toThrow(/Use a single device scale per cut/);
+});
+
+it('allows initCut --force to replace malformed cut files', async () => {
+  const sample = join(sampleRoot, 'studio', 'example');
+  await cp(sample, join(root, 'takes', 'intro', 'one'), { recursive: true });
+
+  const cutsDir = join(root, 'cuts');
+  await mkdir(cutsDir, { recursive: true });
+  await writeFile(join(cutsDir, 'broken.json'), '{not valid json');
+
+  await expect(initCut(root, 'broken')).rejects.toThrow(/already exists.*--force/);
+
+  const replaced = await initCut(root, 'broken', { force: true });
+  expect(replaced.pins).toEqual(['intro@one']);
+
+  await writeFile(join(cutsDir, 'broken.json'), JSON.stringify({ schemaVersion: 1, clips: 'invalid' }));
+  await expect(initCut(root, 'broken')).rejects.toThrow(/already exists.*--force/);
+
+  const replacedSchema = await initCut(root, 'broken', { force: true });
+  expect(replacedSchema.cut.clips.map(clip => clip.take)).toEqual(['intro@one']);
 });
