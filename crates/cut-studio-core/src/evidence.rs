@@ -182,11 +182,7 @@ pub fn is_valid_iso_datetime(s: &str) -> bool {
         }
     }
 
-    if idx == b.len() - 1 && (b[idx] == b'Z' || b[idx] == b'z') {
-        return true;
-    }
-
-    false
+    idx == b.len() - 1 && (b[idx] == b'Z' || b[idx] == b'z')
 }
 
 pub fn validate_unit(v: f64, field: &str) -> Result<()> {
