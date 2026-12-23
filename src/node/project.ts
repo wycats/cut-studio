@@ -128,13 +128,33 @@ async function directories(path: string) {
   }
 }
 
-export async function listTakesInRoot(root: string, includeSample = false): Promise<TakeSummary[]> {
-  const results: TakeSummary[] = [];
+interface IndexedTake {
+  readonly summary: TakeSummary;
+  readonly scale: 1 | 2;
+}
+
+function manifestScale(raw: unknown): 1 | 2 {
+  const version = typeof raw === 'object' && raw !== null && 'schemaVersion' in raw
+    ? (raw as { schemaVersion?: unknown }).schemaVersion
+    : undefined;
+  if (version === 2) {
+    return (raw as { media: { scale: 1 | 2 } }).media.scale;
+  }
+
+  return (raw as { deviceScaleFactor: 1 | 2 }).deviceScaleFactor;
+}
+
+async function listIndexedTakesInRoot(
+  root: string,
+  includeSample = false,
+): Promise<IndexedTake[]> {
+  const results: IndexedTake[] = [];
 
   async function include(source: string, scene: string, id: string, ...parts: string[]) {
     try {
       const { raw, recordedAt } = await readManifestFile(source, [...parts, scene, id]);
-      results.push(summarizeTakeManifest(raw, `${scene}@${id}`, scene, recordedAt));
+      const summary = summarizeTakeManifest(raw, `${scene}@${id}`, scene, recordedAt);
+      results.push({ summary, scale: manifestScale(raw) });
     } catch {
       // Skip incomplete recordings. Validate the full take when previewing or adding it.
     }
@@ -152,7 +172,127 @@ export async function listTakesInRoot(root: string, includeSample = false): Prom
     await include(sampleRoot, 'studio', 'example');
   }
 
-  return results.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
+  return results.sort((a, b) => b.summary.recordedAt.localeCompare(a.summary.recordedAt));
+}
+
+export async function listTakesInRoot(root: string, includeSample = false): Promise<TakeSummary[]> {
+  return (await listIndexedTakesInRoot(root, includeSample)).map(entry => entry.summary);
+}
+
+/**
+ * Pick the latest recorded take pin per scene under `<root>/takes/`.
+ * Scenes listed in `sceneOrder` come first in declared order, followed by
+ * any remaining recorded scenes ordered chronologically. Because a cut must
+ * use a single device scale, takes whose scale differs from the first
+ * selected take are omitted.
+ */
+export async function selectDefaultTakePins(
+  root: string,
+  sceneOrder: readonly string[] = [],
+): Promise<string[]> {
+  const takes = await listIndexedTakesInRoot(root, false);
+  const latestByScene = new Map<string, IndexedTake>();
+  for (const entry of takes) {
+    if (!latestByScene.has(entry.summary.scene)) {
+      latestByScene.set(entry.summary.scene, entry);
+    }
+  }
+
+  const ordered: IndexedTake[] = [];
+  const included = new Set<string>();
+  for (const scene of sceneOrder) {
+    const match = latestByScene.get(scene);
+    if (match && !included.has(scene)) {
+      ordered.push(match);
+      included.add(scene);
+    }
+  }
+
+  const remaining = [...latestByScene.values()]
+    .filter(entry => !included.has(entry.summary.scene))
+    .sort((a, b) =>
+      a.summary.recordedAt.localeCompare(b.summary.recordedAt)
+      || a.summary.scene.localeCompare(b.summary.scene));
+
+  for (const entry of remaining) {
+    ordered.push(entry);
+  }
+
+  const anchorScale = ordered[0]?.scale;
+  if (anchorScale === undefined) return [];
+
+  return ordered
+    .filter(entry => entry.scale === anchorScale)
+    .map(entry => entry.summary.pin);
+}
+
+export interface InitCutOptions {
+  readonly pins?: readonly string[] | undefined;
+  readonly sceneOrder?: readonly string[] | undefined;
+  readonly force?: boolean | undefined;
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/**
+ * Create and persist `<root>/cuts/<name>.json` seeded from explicit take pins
+ * or the latest recorded take per scene.
+ */
+export async function initCut(
+  root: string,
+  name: string,
+  options: InitCutOptions = {},
+): Promise<{ path: string; cut: CutManifest; pins: string[] }> {
+  const cutName = NameSchema.parse(name);
+  const directory = join(root, 'cuts');
+  const path = join(directory, `${cutName}.json`);
+  if (!options.force && (await pathExists(path))) {
+    throw new Error(
+      `Cut "${cutName}" already exists at ${path}. Pass --force to overwrite it.`,
+    );
+  }
+
+  const pins = options.pins?.length
+    ? [...options.pins]
+    : await selectDefaultTakePins(root, options.sceneOrder);
+  if (!pins.length) {
+    throw new Error(
+      `No recorded takes found under ${join(root, 'takes')}. Record a scene first with "cut-studio record <scene>" or pass explicit <scene>@<id> pins.`,
+    );
+  }
+
+  const takes: Record<string, Take> = {};
+  for (const pin of new Set(pins)) {
+    const source = pin === 'studio@example' ? sampleRoot : root;
+    const { take } = await loadTakeFromRoot(source, pin);
+    takes[pin] = take;
+  }
+
+  const cut = CutManifestSchema.parse({
+    schemaVersion: 1,
+    clips: pins.map((pin, index) =>
+      initialClip(pin, takeFor(takes, pin), index ? sceneTitle(pin) : undefined)),
+  });
+  validateCut(cut, takes);
+
+  await mkdir(directory, { recursive: true });
+  const temporary = join(directory, `${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify(cut, null, 2) + '\n', { flag: 'wx' });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+
+  return { path, cut, pins };
 }
 
 async function readCut(path: string) {
@@ -174,7 +314,16 @@ function activeTakesFor(cut: CutManifest, cache: Record<string, Take>): Record<s
   return active;
 }
 
-export async function openProject(root: string, name: string, pins: string[] = []): Promise<ProjectStore> {
+export interface OpenProjectOptions {
+  readonly sceneOrder?: readonly string[] | undefined;
+}
+
+export async function openProject(
+  root: string,
+  name: string,
+  pins: string[] = [],
+  options: OpenProjectOptions = {},
+): Promise<ProjectStore> {
   const directory = join(root, 'cuts');
   const path = join(directory, `${NameSchema.parse(name)}.json`);
   const saved = await readCut(path);
@@ -182,7 +331,15 @@ export async function openProject(root: string, name: string, pins: string[] = [
     throw new Error('Cut already exists. Omit pins to reopen it.');
   }
 
-  const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
+  let selected: string[];
+  if (saved) {
+    selected = saved.clips.map(clip => clip.take);
+  } else if (pins.length) {
+    selected = pins;
+  } else {
+    const discovered = await selectDefaultTakePins(root, options.sceneOrder);
+    selected = discovered.length ? discovered : ['studio@example'];
+  }
   const takeCache: Record<string, Take> = {};
   const media = new Map<string, TakeMedia>();
 

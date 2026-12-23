@@ -12,23 +12,22 @@ Cut Studio requires **Node 24 LTS** (Node 22.18+ minimum for native `.ts` config
 
 ```sh
 pnpm add -D cut-studio playwright-core
+pnpm exec playwright-core install chromium --only-shell
 ```
 
-## 2. Ask your coding agent to write the scene
+## 2. Give your coding agent the Cut Studio skill
 
-Your coding agent already knows your app's routes, labels, and dev server, so you can describe the flow you want to show and let it write `cut-studio.config.ts` for you. *(Interactive click-to-record that emits the same TypeScript scene is coming next.)*
+Your coding agent already knows your app's routes, labels, and dev server, so you can install the Cut Studio skill and describe the flow you want to film. *(Interactive click-to-record that emits the same TypeScript scene is coming next.)*
 
-Paste these rules into your agent prompt alongside the flow you want to film:
+```sh
+npx skills add wycats/cut-studio
+```
 
-> Add a Cut Studio scene in `cut-studio.config.ts` using `defineConfig` from `cut-studio/node` and `web.scene` (or `vscode.scene` with `use: [copilotChat()]`) from `cut-studio/capture` / `cut-studio/vscode`.
->
-> - Prefer accessible targets (`button`, `link`, `text`, `label`, `role`) over brittle CSS selectors.
-> - Use scene actions (`click`, `fill`, `key`) for recorded interactions.
-> - Mark system waiting with `idle('reason').waitFor(...)` so Studio can compress latency 4×.
-> - Use `realtime('reason')` for meaningful demonstrations and decisions so Studio keeps them at 1×.
-> - Use `hold(ms)` for deliberate viewing beats and `mark(name, label)` for timeline anchors.
-> - Declare `regions` for areas we'll want to spotlight or punch into (no app HTML changes required; `[data-cut-region]` attributes are also discovered automatically).
-> - Fall back to `page` (standard Playwright) for anything not covered by the scene helpers.
+Then ask your agent to set up and record the demo:
+
+> Use the `cut-studio` skill to add a `deploy-preview` scene in `cut-studio.config.ts` for our preview deployment flow, starting our dev server cleanly in `setup()`, tracking the key panels as regions, and recording a take.
+
+If your editor or agent does not use `npx skills`, the skill also ships inside `node_modules/cut-studio/skills/cut-studio/SKILL.md` alongside Cut Studio's TypeScript types and README, so you can point your agent straight at that file.
 
 ## 3. Read and tweak what the agent writes
 

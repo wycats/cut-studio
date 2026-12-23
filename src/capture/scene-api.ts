@@ -31,6 +31,31 @@ export interface WaitForOptions {
 }
 
 /**
+ * Matching options for accessible target helpers (`button`, `link`, `text`, `label`, `role`).
+ */
+export interface TargetMatchOptions {
+  /** Override exact string matching (`true` by default on `button`/`link`/`text`/`role`; `false` by default on `label`). */
+  readonly exact?: boolean | undefined;
+}
+
+/**
+ * Option matcher accepted by {@link PrepareScene.select} for HTML `<select>` controls.
+ */
+export interface SelectOptionDescriptor {
+  readonly value?: string | undefined;
+  readonly label?: string | undefined;
+  readonly index?: number | undefined;
+}
+
+/**
+ * Single or multiple `<select>` option values accepted by {@link PrepareScene.select}.
+ */
+export type SelectValue =
+  | string
+  | SelectOptionDescriptor
+  | readonly (string | SelectOptionDescriptor)[];
+
+/**
  * Declarative Monaco code-map observation descriptor created by {@link monaco}.
  */
 export interface MonacoCodeSpec {
@@ -314,13 +339,21 @@ export function resolveRegions(
  * Target constructors returning standard Playwright {@link Locator} instances.
  */
 export interface SceneTargets<R extends string = string> {
-  button(name: string | RegExp): Locator;
-  link(name: string | RegExp): Locator;
-  text(content: string | RegExp): Locator;
-  label(content: string | RegExp): Locator;
-  role(role: AriaRole, name?: string | RegExp): Locator;
+  /** Match an ARIA `button` by accessible name. String names match exact by default (`options.exact` overrides). */
+  button(name: string | RegExp, options?: TargetMatchOptions): Locator;
+  /** Match an ARIA `link` by accessible name. String names match exact by default (`options.exact` overrides). */
+  link(name: string | RegExp, options?: TargetMatchOptions): Locator;
+  /** Match visible element text. String values match exact by default (`options.exact` overrides). */
+  text(content: string | RegExp, options?: TargetMatchOptions): Locator;
+  /** Match a form control by its `<label>` / accessible label. Defaults to non-exact matching (`exact: false`) so wrapped `<label>Name <select>...</select></label>` works without a RegExp. */
+  label(content: string | RegExp, options?: TargetMatchOptions): Locator;
+  /** Match any ARIA role, optionally filtered by accessible name (exact by default for string names). */
+  role(role: AriaRole, name?: string | RegExp, options?: TargetMatchOptions): Locator;
+  /** Match an element by `data-testid`. */
   testId(id: string | RegExp): Locator;
+  /** Escape hatch: match by raw CSS selector. */
   css(selector: string): Locator;
+  /** Resolve a declared `regions` entry or `[data-cut-region="<name>"]` element. */
   region(name: R): Locator;
 }
 
@@ -335,15 +368,21 @@ export interface PrepareScene<R extends string = string, F = undefined> extends 
   readonly fixture: F;
   readonly rehearse: boolean;
   readonly root: string;
+  /** Click a target element. During `run()`, records trusted pointer coordinates for optional press rings. */
   click(target: Locator): Promise<void>;
+  /** Fill an `<input>` or `<textarea>` with `value`. */
   fill(target: Locator, value: string): Promise<void>;
+  /** Choose one or more `<option>` entries on a `<select>` control by value, label, or index (no press ring). */
+  select(target: Locator, value: SelectValue): Promise<void>;
+  /** Press a keyboard shortcut or key combo globally or on `target`. */
   key(combo: string, target?: Locator): Promise<void>;
+  /** Wait until `target` reaches `state` (`'visible'`, `'hidden'`, `'enabled'`, `'disabled'`, `'attached'`, or `'detached'`). Both `'enabled'` and `'disabled'` also wait for `target` to be visible first. */
   waitFor(target: Locator, state?: WaitState, options?: WaitForOptions): Promise<void>;
 }
 
 /**
  * Reusable editorial modifier marking uninterrupted system latency eligible
- * for 4× compression in Cut Studio.
+ * for default 4× compression in Cut Studio.
  */
 export interface IdlePace {
   waitFor(target: Locator, state?: WaitState, options?: WaitForOptions): Promise<void>;
@@ -351,13 +390,17 @@ export interface IdlePace {
 }
 
 /**
- * Reusable editorial modifier marking a meaningful 1× beat that is never
- * accelerated. Consecutive operations on the same handle coalesce into one
- * continuous protected window in `events.jsonl`.
+ * Reusable editorial modifier marking a beat intended to play at 1× realtime.
+ * Consecutive operations on the same handle coalesce into one continuous
+ * `protect` window in `events.jsonl` (a `mark()` call splits the window).
+ * Under the default `'advisory'` pacing policy, compressing across a protected
+ * beat later in Studio raises a `realtime-override` warning; under `'strict'`
+ * it is rejected.
  */
 export interface RealtimePace {
   click(target: Locator): Promise<void>;
   fill(target: Locator, value: string): Promise<void>;
+  select(target: Locator, value: SelectValue): Promise<void>;
   key(combo: string, target?: Locator): Promise<void>;
   waitFor(target: Locator, state?: WaitState, options?: WaitForOptions): Promise<void>;
   hold(ms: number): Promise<void>;
@@ -370,14 +413,39 @@ export interface RealtimePace {
  */
 export interface Scene<R extends string = string, F = undefined> extends PrepareScene<R, F> {
   readonly recorder: EvidenceRecorder;
+  /** Pause for `ms` milliseconds on the capture clock to give viewers a deliberate beat. */
   hold(ms: number): Promise<void>;
+  /** Emit a named timeline marker (and optional Studio label) at the current timestamp. */
   mark(name: string, label?: string): void;
+  /** Mark a system-waiting span eligible for default 4× compression in new cuts. */
   idle(reason: string): IdlePace;
+  /** Mark a meaningful beat intended to play at 1× realtime. */
   realtime(reason: string): RealtimePace;
 }
 
 function escapeAttributeSelector(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function normalizeSelectOption(option: SelectOptionDescriptor): { value?: string; label?: string; index?: number } {
+  return {
+    ...(option.value !== undefined ? { value: option.value } : {}),
+    ...(option.label !== undefined ? { label: option.label } : {}),
+    ...(option.index !== undefined ? { index: option.index } : {}),
+  };
+}
+
+function toPlaywrightSelectOption(
+  value: SelectValue,
+): Parameters<Locator['selectOption']>[0] {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    if (value.every((item): item is string => typeof item === 'string')) {
+      return [...value];
+    }
+    return value.map(item => (typeof item === 'string' ? { value: item } : normalizeSelectOption(item)));
+  }
+  return normalizeSelectOption(value as SelectOptionDescriptor);
 }
 
 export async function waitForLocatorState(
@@ -438,22 +506,22 @@ export function createPrepareScene<R extends string, F>(
 ): PrepareScene<R, F> {
   const { page } = ctx;
 
-  const button = (name: string | RegExp): Locator =>
-    page.getByRole('button', { name, exact: typeof name === 'string' });
+  const button = (name: string | RegExp, options?: TargetMatchOptions): Locator =>
+    page.getByRole('button', { name, exact: options?.exact ?? typeof name === 'string' });
 
-  const link = (name: string | RegExp): Locator =>
-    page.getByRole('link', { name, exact: typeof name === 'string' });
+  const link = (name: string | RegExp, options?: TargetMatchOptions): Locator =>
+    page.getByRole('link', { name, exact: options?.exact ?? typeof name === 'string' });
 
-  const text = (content: string | RegExp): Locator =>
-    page.getByText(content, { exact: typeof content === 'string' });
+  const text = (content: string | RegExp, options?: TargetMatchOptions): Locator =>
+    page.getByText(content, { exact: options?.exact ?? typeof content === 'string' });
 
-  const label = (content: string | RegExp): Locator =>
-    page.getByLabel(content, { exact: typeof content === 'string' });
+  const label = (content: string | RegExp, options?: TargetMatchOptions): Locator =>
+    page.getByLabel(content, { exact: options?.exact ?? false });
 
-  const role = (ariaRole: AriaRole, name?: string | RegExp): Locator =>
+  const role = (ariaRole: AriaRole, name?: string | RegExp, options?: TargetMatchOptions): Locator =>
     name === undefined
       ? page.getByRole(ariaRole)
-      : page.getByRole(ariaRole, { name, exact: typeof name === 'string' });
+      : page.getByRole(ariaRole, { name, exact: options?.exact ?? typeof name === 'string' });
 
   const testId = (id: string | RegExp): Locator => page.getByTestId(id);
 
@@ -475,6 +543,10 @@ export function createPrepareScene<R extends string, F>(
 
   const fill = async (target: Locator, value: string): Promise<void> => {
     await target.fill(value);
+  };
+
+  const select = async (target: Locator, value: SelectValue): Promise<void> => {
+    await target.selectOption(toPlaywrightSelectOption(value));
   };
 
   const key = async (combo: string, target?: Locator): Promise<void> => {
@@ -504,6 +576,7 @@ export function createPrepareScene<R extends string, F>(
     region,
     click,
     fill,
+    select,
     key,
     waitFor,
   };
@@ -534,6 +607,13 @@ export function createScene<R extends string, F>(
     assertNotIdle('fill');
     recorder.check();
     await target.fill(value);
+    recorder.check();
+  };
+
+  const select = async (target: Locator, value: SelectValue): Promise<void> => {
+    assertNotIdle('select');
+    recorder.check();
+    await target.selectOption(toPlaywrightSelectOption(value));
     recorder.check();
   };
 
@@ -612,6 +692,7 @@ export function createScene<R extends string, F>(
   const realtime = (reason: string): RealtimePace => ({
     click: target => runRealtime(reason, () => click(target)),
     fill: (target, value) => runRealtime(reason, () => fill(target, value)),
+    select: (target, value) => runRealtime(reason, () => select(target, value)),
     key: (combo, target) => runRealtime(reason, () => key(combo, target)),
     waitFor: (target, state = 'visible', options) =>
       runRealtime(reason, () => waitFor(target, state, options)),
@@ -624,6 +705,7 @@ export function createScene<R extends string, F>(
     recorder,
     click,
     fill,
+    select,
     key,
     waitFor,
     hold,
@@ -683,6 +765,7 @@ export interface WebSceneApiConfig<
   Reg extends RegionInput<any, any> = EmptyRegionMap,
   Caps extends readonly Capability<any, any, any, any>[] = readonly [],
 > {
+  /** Target URL to open before `preflight` and `run` (can also be returned dynamically by `setup`). */
   readonly url?:
     | string
     | ((ctx: { readonly fixture: F; readonly root: string; readonly rehearse: boolean }) => string | Promise<string>)
@@ -691,10 +774,15 @@ export interface WebSceneApiConfig<
     readonly waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' | undefined;
     readonly timeout?: number | undefined;
   } | undefined;
+  /** Tab matcher used when attaching to an existing Chromium window via `--cdp`. */
   readonly pageMatch?: string | RegExp | ((page: Page) => boolean) | undefined;
+  /** Logical CSS viewport dimensions (defaults to `1280x720`). */
   readonly viewport?: { readonly width: number; readonly height: number } | undefined;
+  /** Display scale factor (`1` or `2`; defaults to `2` for Retina capture). */
   readonly deviceScaleFactor?: 1 | 2 | undefined;
+  /** Set `true` if the scene supports `--rehearse` dry runs. */
   readonly supportsRehearse?: boolean | undefined;
+  /** Optional typed fixture JSON schema and default filename under `fixturesDir`. */
   readonly fixture?: FixtureSpec<F> | undefined;
   /** Named UI regions to track alongside automatic `[data-cut-region]` discovery (use `regions.only(...)` to disable discovery). */
   readonly regions?: Reg | undefined;
@@ -702,6 +790,7 @@ export interface WebSceneApiConfig<
   readonly code?: CodeSpec | undefined;
   /** Composable capability plugins adding regions, preflight checks, provenance metadata, and `run` helpers. */
   readonly use?: Caps | undefined;
+  /** Presentation and pacing policy embedded into the take's `take.json`. */
   readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
@@ -709,12 +798,19 @@ export interface WebSceneApiConfig<
     readonly rehearse: boolean;
     readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
+  /**
+   * Optional pre-navigation hook (e.g., start an ephemeral dev server on port `0`).
+   * Return `{ url, cleanup }` (or a cleanup function) so Cut Studio navigates to `url`
+   * and always tears down the server after recording finishes or fails.
+   */
   readonly setup?: (
     ctx: WebSceneContext<F>,
   ) => Promise<void | (() => Promise<void>) | WebSceneSetupResult>;
+  /** Readiness assertions executed after navigation and before frame recording begins. */
   readonly preflight?: (
     ctx: PrepareScene<EffectiveRegionId<never, Reg, Caps, true>, F>,
   ) => Promise<void>;
+  /** Recorded scene performance executed while CDP screencast and DOM region sampling are active. */
   run(
     ctx: Scene<EffectiveRegionId<never, Reg, Caps, true>, F>
       & CapabilitiesHelpers<Caps>,
@@ -726,6 +822,7 @@ export interface WebSnapshotApiConfig<
   Reg extends RegionInput<any, any> = EmptyRegionMap,
   Caps extends readonly Capability<any, any, any, any>[] = readonly [],
 > {
+  /** Target URL to open before `preflight` and `prepare` (can also be returned dynamically by `setup`). */
   readonly url?:
     | string
     | ((ctx: { readonly fixture: F; readonly root: string }) => string | Promise<string>)
@@ -735,12 +832,18 @@ export interface WebSnapshotApiConfig<
     readonly timeout?: number | undefined;
   } | undefined;
   readonly pageMatch?: string | RegExp | ((page: Page) => boolean) | undefined;
+  /** Logical CSS viewport dimensions (defaults to `1280x720`). */
   readonly viewport?: { readonly width: number; readonly height: number } | undefined;
+  /** Display scale factor (`1` or `2`; defaults to `2` for Retina PNG capture). */
   readonly deviceScaleFactor?: 1 | 2 | undefined;
+  /** Default playback duration in milliseconds for the still clip (defaults to `5000`). */
   readonly durationMs?: number | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
+  /** Named UI regions to track alongside automatic `[data-cut-region]` discovery (use `regions.only(...)` to disable discovery). */
   readonly regions?: Reg | undefined;
+  /** Declarative code tracking (`monaco(...)`), custom observer, or `false`. */
   readonly code?: CodeSpec | undefined;
+  /** Composable capability plugins adding regions, preflight checks, provenance metadata, and `prepare` helpers. */
   readonly use?: Caps | undefined;
   readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (ctx: {
@@ -748,12 +851,15 @@ export interface WebSnapshotApiConfig<
     readonly url?: string | undefined;
     readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
+  /** Optional pre-navigation hook returning `{ url, cleanup }` or a cleanup callback. */
   readonly setup?: (
     ctx: WebSceneContext<F>,
   ) => Promise<void | (() => Promise<void>) | WebSceneSetupResult>;
+  /** Readiness assertions executed after navigation and before `prepare`. */
   readonly preflight?: (
     ctx: PrepareScene<EffectiveRegionId<never, Reg, Caps, true>, F>,
   ) => Promise<void>;
+  /** Optional page preparation steps executed right before capturing the Retina PNG still. */
   readonly prepare?: (
     ctx: PrepareScene<EffectiveRegionId<never, Reg, Caps, true>, F>
       & CapabilitiesHelpers<Caps>,

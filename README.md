@@ -22,13 +22,14 @@ npx cut-studio validate example
 npx cut-studio export example --out ./example.mp4
 ```
 
-Place a `cut-studio.config.ts` (or `.mts`, `.mjs`, `.js`) at your package or repository root so the CLI automatically discovers your project `root`, `defaultCut`, optional VS Code `stage` profiles, and named `scenes` (see [RFC 0001](docs/rfcs/0001-project-and-scene-config.md)). You can override `--root <dir>` (`CUT_STUDIO_ROOT`), default cut (`CUT_STUDIO_CUT`), or `--config <path>` (`CUT_STUDIO_CONFIG`) at any time.
+Place a `cut-studio.config.ts` (or `.mts`, `.mjs`, `.js`) at your package or repository root so the CLI automatically discovers your project `root`, `defaultCut`, optional VS Code `stage` profiles, and named `scenes` (see [RFC 0001](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0001-project-and-scene-config.md)). You can override `--root <dir>` (`CUT_STUDIO_ROOT`), default cut (`CUT_STUDIO_CUT`), or `--config <path>` (`CUT_STUDIO_CONFIG`) at any time.
 
 ### CLI commands
 
 ```sh
 cut-studio record <scene> [--cdp <url>] [--rehearse] [--fixture <name-or-path>] [--root <dir>] [--config <path>]
 cut-studio scenes [--config <path>]
+cut-studio cut init [cut] [pins...] [--force] [--root <dir>] [--config <path>]
 cut-studio stage open <profile> <workspace> [--vsix <path>] [--port <port>] [--config <path>]
 cut-studio stage status [profile] [--config <path>]
 cut-studio stage close <profile> [--config <path>]
@@ -65,12 +66,18 @@ export default defineConfig({
   scenes: {
     'deploy-preview': web.scene({
       url: 'http://localhost:3000/deploys',
+      // Or use setup() to start an ephemeral dev server on port 0 and return { url, cleanup }.
       regions: { controls: '#controls', confirm: '#confirm-card' },
       code: monaco({ file: 'deploy.ts' }),
-      async run({ button, region, click, idle, realtime, hold, mark }) {
+      async preflight({ button, waitFor }) {
+        await waitFor(button('Run build'), 'enabled');
+      },
+      async run({ button, label, region, click, fill, select, idle, realtime, hold, mark }) {
         await hold(150);
+        await fill(label('Branch'), 'feat/preview');
+        await select(label('Region'), 'iad1');
         await click(button('Run build'));
-        await idle('preview-check').waitFor(region('confirm'));
+        await idle('preview-check').waitFor(region('confirm'), 'visible');
 
         const approval = realtime('approval');
         mark('approval-visible', 'Approve');
@@ -84,7 +91,9 @@ export default defineConfig({
 });
 ```
 
-See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API, [RFC 0002](docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots, `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches, and [RFC 0003](docs/rfcs/0003-honest-pacing-defaults.md) for honest pacing defaults and post-recording speed adjustments.
+`web.scene` captures `1280×720` at `2×` Retina by default (`deviceScaleFactor: 2`), skips hidden `regions` until they become visible, and exposes `button`, `link`, `text`, `label`, `role`, `testId`, `region`, and `css` target helpers (`label` matches non-exact by default for wrapped `<label><select>` controls; pass `{ exact: false }` on others as needed) alongside `click`, `fill`, `select`, `key`, `waitFor` (`'visible' | 'hidden' | 'enabled' | 'disabled' | 'attached' | 'detached'`), `hold`, `mark`, `idle`, and `realtime`. After recording, run `cut-studio studio` to open the latest takes immediately in the editor, or `cut-studio cut init && cut-studio validate` for headless workflows.
+
+See [examples/web/record.ts](https://github.com/wycats/cut-studio/blob/main/examples/web/record.ts) for the lower-level `recordTake` API, [RFC 0002](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots, `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches, and [RFC 0003](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0003-honest-pacing-defaults.md) for honest pacing defaults and post-recording speed adjustments.
 
 ### Multi-profile VS Code extension (`cut-studio.config.ts`)
 
@@ -120,7 +129,7 @@ export default defineConfig({
 });
 ```
 
-See [examples/vscode/smoke.ts](examples/vscode/smoke.ts) for the lower-level `createMacStage` API.
+See [examples/vscode/smoke.ts](https://github.com/wycats/cut-studio/blob/main/examples/vscode/smoke.ts) for the lower-level `createMacStage` API.
 
 ## Evidence v2 directory format
 

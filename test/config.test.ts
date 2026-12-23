@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ import {
   openProject,
   resolveProjectPaths,
   runScene,
+  sampleRoot,
   validateProjectConfig,
 } from '../src/node/index.ts';
 import {
@@ -640,5 +641,84 @@ describe('CLI config subcommands', () => {
 
     expect(warnings.some(line => line.includes('[realtime-override]') && line.includes('approval'))).toBe(true);
     expect(logs.some(line => line.includes('Valid cut "warn-cut"'))).toBe(true);
+  });
+
+  it('defaults configured projects without defaultCut to "default" while keeping zero-config "example"', () => {
+    const noConfig = resolveProjectPaths(
+      { config: undefined, configPath: undefined, configDir: undefined },
+      { cwd: tempDir },
+    );
+    expect(noConfig.defaultCut).toBe('example');
+
+    const withConfig = resolveProjectPaths(
+      {
+        config: defineConfig({ root: './.demo-takes' }),
+        configPath: join(tempDir, 'cut-studio.config.ts'),
+        configDir: tempDir,
+      },
+      { cwd: tempDir },
+    );
+    expect(withConfig.defaultCut).toBe('default');
+  });
+
+  it('supports cut-studio cut init (including @-disambiguated pins and --force) and friendly validate errors', async () => {
+    const configPath = join(tempDir, 'cut-studio.config.mjs');
+    await writeFile(
+      configPath,
+      'export default { root: "./.takes", defaultCut: "launch", scenes: { intro: { kind: "web", execute() {} }, deploy: { kind: "web", execute() {} } } };\n',
+    );
+
+    const takesRoot = join(tempDir, '.takes');
+
+    // Empty takes directory fails cut init with an actionable message.
+    await expect(runCli(['cut', 'init', '--config', configPath])).rejects.toThrow(
+      /No recorded takes found/,
+    );
+
+    // Seed two real takes on disk.
+    const introDir = join(takesRoot, 'takes', 'intro', 'one');
+    const deployDir = join(takesRoot, 'takes', 'deploy', 'two');
+    await cp(join(sampleRoot, 'studio', 'example'), introDir, { recursive: true });
+    await cp(join(sampleRoot, 'studio', 'example'), deployDir, { recursive: true });
+    const t1 = new Date('2090-01-01');
+    const t2 = new Date('2090-01-02');
+    await utimes(join(introDir, 'take.json'), t1, t1);
+    await utimes(join(deployDir, 'take.json'), t2, t2);
+
+    // Missing cut in validate gives a helpful cut-init hint instead of raw ENOENT,
+    // and never silently falls back to studio@example even for "example".
+    await expect(runCli(['validate', '--config', configPath])).rejects.toThrow(
+      /Cut "launch" not found.*cut-studio cut init launch/,
+    );
+    await expect(runCli(['validate', 'example', '--config', configPath])).rejects.toThrow(
+      /Cut "example" not found/,
+    );
+
+    // cut init with no args uses defaultCut and config.scenes order.
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.join(' '));
+    try {
+      await runCli(['cut', 'init', '--config', configPath]);
+      await runCli(['validate', '--config', configPath]);
+
+      // Refuses overwrite without --force.
+      await expect(runCli(['cut', 'init', '--config', configPath])).rejects.toThrow(
+        /already exists.*--force/,
+      );
+
+      // @-disambiguated positional pin targets defaultCut when --force is passed.
+      await runCli(['cut', 'init', 'deploy@two', '--force', '--config', configPath]);
+    } finally {
+      console.log = origLog;
+    }
+
+    expect(logs.some(line => line.includes('Initialized cut "launch" (2 clip(s))'))).toBe(true);
+    expect(logs.some(line => line.includes('Valid cut "launch": 2 clip(s)'))).toBe(true);
+
+    const saved = JSON.parse(await readFile(join(takesRoot, 'cuts', 'launch.json'), 'utf8')) as {
+      clips: { take: string }[];
+    };
+    expect(saved.clips.map(clip => clip.take)).toEqual(['deploy@two']);
   });
 });

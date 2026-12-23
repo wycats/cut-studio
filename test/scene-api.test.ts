@@ -838,4 +838,72 @@ describe('vscode.scene and copilotChat capability', () => {
       await page.close();
     }
   });
+
+  it('supports select(), non-exact wrapped labels by default, and explicit { exact } overrides on targets', async () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <body>
+          <label>
+            Target region
+            <select id="region-select">
+              <option value="iad1">US East (iad1)</option>
+              <option value="fra1">Frankfurt (fra1)</option>
+            </select>
+          </label>
+          <button>Deploy <span>3</span></button>
+          <p id="status">Not ready</p>
+        </body>
+      </html>
+    `;
+
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    try {
+      await page.setContent(html);
+
+      const scene = web.scene({
+        async preflight({ label, button, text, waitFor }) {
+          await waitFor(label('Target region'), 'visible');
+          await expect(label('Target region', { exact: true }).count()).resolves.toBe(0);
+          await expect(button('Deploy').count()).resolves.toBe(0);
+          await waitFor(button('Deploy', { exact: false }), 'visible');
+          await expect(text('ready').count()).resolves.toBe(0);
+          await waitFor(text('ready', { exact: false }), 'visible');
+        },
+        async run({ label, select, realtime, idle, mark }) {
+          await select(label('Target region'), 'fra1');
+          await expect(label('Target region').inputValue()).resolves.toBe('fra1');
+
+          await realtime('pick-label').select(label('Target region'), { label: 'US East (iad1)' });
+          await expect(label('Target region').inputValue()).resolves.toBe('iad1');
+
+          await expect(
+            idle('wait').run(() => select(label('Target region'), 'fra1')),
+          ).rejects.toThrow(/Cannot call select\(\) inside idle/);
+
+          mark('selected', 'Selected');
+        },
+      });
+
+      const config = defineConfig({
+        root: join(tempDir, 'takes'),
+        scenes: { 'select-test': scene },
+      });
+
+      const pin = await runScene(config, 'select-test', {
+        configDir: tempDir,
+        overrides: {
+          page,
+          host: new ClockCaptureHost(),
+          encoder: fakeEncoder,
+        },
+      });
+
+      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
+      expect(take.events.filter(event => event.kind === 'press')).toEqual([]);
+      expect(take.events.some(event => event.kind === 'protect-start' && event.reason === 'pick-label')).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
 });

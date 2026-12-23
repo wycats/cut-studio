@@ -10,7 +10,7 @@ Once you have a recorded take, open it in Cut Studio to shape captions, spotligh
 pnpm exec cut-studio studio
 ```
 
-Studio serves your `.demo-takes/` project locally and edits `.demo-takes/cuts/launch.json` non-destructively:
+Studio serves your `.demo-takes/` project locally and loads the latest recorded take for each scene right away when `.demo-takes/cuts/launch.json` does not exist yet (writing the cut file on Save):
 
 - **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place, and toggle press rings, tint, inset, and boundary badges in the Canvas inspector.
 - **4× speed & honest pacing:** Recorded `idle()` waits start compressed at `4×` in new cuts, and you can trim, delete, or add `4× Speed` spans anywhere on a video take. Every accelerated frame carries an unconditional `4×` corner badge, and compressing across a recorded `realtime()` beat raises an explicit warning in Studio and the CLI.
@@ -26,7 +26,10 @@ Because the browser stage and the offline exporter evaluate the exact same pure 
 
 ## 3. Validate and export MP4 + WebVTT
 
+If you have not saved a cut from Studio yet (for example, in a headless or agent workflow), initialize the cut file from your recorded takes first:
+
 ```sh
+pnpm exec cut-studio cut init launch
 pnpm exec cut-studio validate launch
 pnpm exec cut-studio export launch --out ./launch.mp4
 ```
