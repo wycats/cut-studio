@@ -1,0 +1,18 @@
+[package]
+name = "cut-studio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure Rust Cut Studio engine: Evidence v2 & Cut schemas, exact 30 fps composition, target resolution, and typed OverlayScene layout."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+skrifa.workspace = true
+thiserror.workspace = true
+unicode-segmentation.workspace = true
+wuff.workspace = true
+
+[dev-dependencies]
+parley = { version = "0.14", default-features = false, features = ["std"] }
