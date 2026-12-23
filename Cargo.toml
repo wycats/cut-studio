@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/cut-studio-core",
+  "crates/cut-studio-wasm",
+]
+
+[workspace.package]
+version = "0.3.0-dev"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/wycats/cut-studio"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+skrifa = "0.50"
+thiserror = "2.0"
+unicode-segmentation = "1.12"
+wasm-bindgen = "=0.2.106"
+wuff = "0.2"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
