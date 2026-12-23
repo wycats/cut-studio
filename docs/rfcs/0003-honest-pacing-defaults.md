@@ -5,7 +5,7 @@ category: RFCs
 
 # RFC 0003: Honest Pacing Defaults and Post-Recording Speed Adjustments
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Target repository:** `wycats/cut-studio`
 - **Target entry points:** `cut-studio`, `cut-studio/node`, `cut-studio/capture`, `cut-studio/vscode`, CLI, Studio UI
 
