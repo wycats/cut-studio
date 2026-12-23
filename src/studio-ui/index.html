@@ -76,7 +76,7 @@
             <span><svg><use href="#captions-icon"/></svg>Captions</span>
             <span><svg><use href="#spot"/></svg>Spotlights</span>
             <span><svg><use href="#punch"/></svg>Punch-ins</span>
-            <span><svg><use href="#speed"/></svg>4× Latency</span>
+            <span><svg><use href="#speed"/></svg>4× Speed</span>
           </div>
           <div id="rail" tabindex="-1" role="group" aria-label="Timeline">
             <input id="scrub" aria-label="Take playhead" type="range" min="0" step="1">
@@ -95,6 +95,7 @@
           <button id="spotlights" aria-pressed="false"><svg><use href="#spot"/></svg>Spotlight</button>
           <button id="punches" aria-pressed="false"><svg><use href="#punch"/></svg>Punch in</button>
           <button id="add"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Caption</button>
+          <button id="add-speed"><svg><use href="#speed"/></svg>4× Speed</button>
         </div>
       </section>
       <section id="selection" aria-label="Selected item">
@@ -103,6 +104,7 @@
         <div id="inspector" hidden>
           <input id="caption" aria-label="Caption text" maxlength="86">
           <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
+          <p id="pacing-warning" class="pacing-warning" role="status" hidden></p>
           <div id="target-chips" role="group" aria-label="Targets" hidden></div>
           <div id="code-picker" hidden>
             <div id="code-panes" role="group" aria-label="Code panes" hidden></div>

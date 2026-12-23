@@ -9,6 +9,7 @@ import {
   TakeSchema,
   boxAt,
   codeRangeBoxes,
+  compose,
   evaluateCutAt,
   layout,
   parseLineTarget,
@@ -68,7 +69,7 @@ describe('versioned evidence', () => {
     expect(() => CutManifestSchema.parse(cut)).toThrow(/disjoint/);
   });
 
-  it('requires latency evidence and preserves confirmation through verification', async () => {
+  it('advises on realtime overrides by default and enforces latency evidence under strict pacing', async () => {
     const { cut, clip, takes, take } = await fixture();
     take.events.splice(5, 0,
       { kind: 'wait-start', at: 3100, reason: 'model' },
@@ -76,6 +77,19 @@ describe('versioned evidence', () => {
     );
     clip.compression = [{ startMs: 3100, endMs: 4000, rate: 4 }];
 
+    // Default advisory pacing permits post-recording compression and flags realtime overrides.
+    const advisory = compose(cut, takes);
+    expect(advisory.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'realtime-override',
+        clipIndex: 0,
+        span: { startMs: 3100, endMs: 4000 },
+        reasons: ['approval'],
+      }),
+    ]);
+
+    // Strict pacing policy restores the hard evidence gate.
+    take.policy = { pacing: 'strict' };
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
 
     clip.compression = [{ startMs: 900, endMs: 2000, rate: 4 }];

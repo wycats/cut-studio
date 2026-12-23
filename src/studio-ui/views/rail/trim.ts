@@ -1,19 +1,21 @@
 import {
   clipSourceDurationMs,
   editableTrimLimits,
+  overriddenRealtimeReasons,
   takeMarkers,
   targetBoxAt,
   type Clip,
+  type Take,
 } from '../../../core/index.ts';
 import { selectedItem } from '../../state/derive.ts';
 import type { Edge, Selection } from '../../state/history.ts';
 import type { StudioStore } from '../../state/store.ts';
 
-function boundaryLabel(clip: Clip, { track, index }: Selection, edge: Edge, limit: number): string {
+function boundaryLabel(clip: Clip, take: Take, { track, index }: Selection, edge: Edge, limit: number): string {
   const start = edge === 'startMs';
   const neighbor = start ? clip[track][index - 1]?.endMs : clip[track][index + 1]?.startMs;
   if (neighbor === limit) return 'Adjacent bar';
-  if (track === 'compression') return '4× limited to eligible latency';
+  if (track === 'compression' && take.policy?.pacing === 'strict') return '4× limited to eligible latency';
 
   return start ? 'Start of take' : 'End of take';
 }
@@ -66,7 +68,8 @@ export function attachTrimHandle(
     const start = edge === 'startMs';
     const lower = start ? min : item.startMs + 1;
     const upper = start ? item.endMs - 1 : max;
-    const boundary = boundaryLabel(clip, selection, edge, start ? min : max);
+    const boundary = boundaryLabel(clip, take, selection, edge, start ? min : max);
+    const protectedSpans = store.derived.activeClip.protectedWindows;
     const unit = total / rail.clientWidth;
     const stops = takeMarkers(take).map(pin => pin.at).filter(t => t >= lower && t <= upper);
     rail.classList.add('trimming');
@@ -85,6 +88,13 @@ export function attachTrimHandle(
       }
 
       const missing = start && 'target' in item && !targetBoxAt(take, item.target, ms);
+      const nextSpan = start
+        ? { startMs: ms, endMs: item.endMs }
+        : { startMs: item.startMs, endMs: ms };
+      const overridden = selection.track === 'compression'
+        ? overriddenRealtimeReasons(nextSpan, protectedSpans)
+        : [];
+
       let message = '';
       if (missing) {
         message = 'Region not tracked here';
@@ -92,6 +102,8 @@ export function attachTrimHandle(
         message = boundary;
       } else if (start ? proposed >= upper : proposed <= lower) {
         message = 'Minimum length reached';
+      } else if (overridden.length) {
+        message = `Overrides realtime beat: ${overridden.join(', ')}`;
       }
 
       store.setTrimFeedback(message);

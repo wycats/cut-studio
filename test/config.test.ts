@@ -15,6 +15,7 @@ import {
   findConfigFile,
   loadProjectConfig,
   loadTakeFromRoot,
+  openProject,
   resolveProjectPaths,
   runScene,
   validateProjectConfig,
@@ -234,6 +235,39 @@ describe('config validation and compile-time profile typing', () => {
     expect(() => validateProjectConfig(defineConfig({
       stage,
       scenes: { conflict: conflicting },
+    }))).toThrow(/already defines a mandatory policy/);
+
+    // Orthogonal policy fields merge cleanly (profile sets disclosure; scene adds pacing: 'strict').
+    const strictOnInternal = defineVscodeScene({
+      profile: 'internal',
+      policy: { pacing: 'strict' },
+      async run() {},
+    });
+
+    expect(() => validateProjectConfig(defineConfig({
+      stage,
+      scenes: { strictOnInternal },
+    }))).not.toThrow();
+
+    const strictStage = defineVscodeStage({
+      storageRoot: tempDir,
+      profiles: {
+        verified: {
+          defaultPort: 9324,
+          policy: { pacing: 'strict' },
+        },
+      },
+    });
+
+    expect(() => validateProjectConfig(defineConfig({
+      stage: strictStage,
+      scenes: {
+        weakened: defineVscodeScene({
+          profile: 'verified',
+          policy: { pacing: 'advisory' },
+          async run() {},
+        }),
+      },
     }))).toThrow(/already defines a mandatory policy/);
 
     const orphan = defineVscodeScene({
@@ -584,5 +618,27 @@ describe('CLI config subcommands', () => {
 
     await expect(runScene(config, 'bad', { configDir: tempDir })).rejects.toThrow();
     expect(await readFile(join(fixturesDir, 'bad.json'), 'utf8')).toContain('not-an-object');
+  });
+
+  it('prints realtime-override diagnostics as warnings from cut-studio validate', async () => {
+    const store = await openProject(tempDir, 'warn-cut');
+    store.project.cut.clips[0]!.compression = [{ startMs: 3100, endMs: 4000, rate: 4 }];
+    await store.save(store.project.cut, store.revision);
+
+    const logs: string[] = [];
+    const warnings: string[] = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...args: unknown[]) => logs.push(args.join(' '));
+    console.warn = (...args: unknown[]) => warnings.push(args.join(' '));
+    try {
+      await runCli(['validate', 'warn-cut', '--root', tempDir]);
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+
+    expect(warnings.some(line => line.includes('[realtime-override]') && line.includes('approval'))).toBe(true);
+    expect(logs.some(line => line.includes('Valid cut "warn-cut"'))).toBe(true);
   });
 });

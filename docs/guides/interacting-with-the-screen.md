@@ -11,7 +11,7 @@ Every scene is built from four concepts:
 
 1. **Targets:** locate elements on screen using real Playwright `Locator`s.
 2. **Actions & waiting:** drive the app and synchronize on visible or enabled state.
-3. **Editorial pacing:** tell Studio which spans are compressible latency (`idle`) and which beats must play at 1× (`realtime`).
+3. **Default pacing intent:** tell Studio which spans should default to `4×` (`idle`) and which beats are intended for `1×` (`realtime`).
 4. **Observations & capabilities:** declare tracked UI `regions`, Monaco `code` maps, and composable plugins via `use: [...]`.
 
 ## Complete example
@@ -93,7 +93,7 @@ All target methods are bound to the scene context so destructuring (`async run({
 | `await click(target)` | Performs a trusted pointer click, records `{ kind: 'press', x, y }` for optional press rings, and verifies recorder health. |
 | `await fill(target, value)` | Fills an input or textarea while keeping recorder health checks active. |
 | `await key(combo, target?)` | Presses a keyboard shortcut (`'Enter'`, `'Escape'`, `'Meta+K'`) on `target` or the focused page. |
-| `await hold(ms)` | Deliberate authored screen time (pauses in bounded increments with recorder health checks). Never compressed unless inside `idle`. |
+| `await hold(ms)` | Deliberate authored screen time (pauses in bounded increments with recorder health checks). Plays at `1×` by default unless wrapped in `idle` or sped up later in Studio. |
 | `mark(name, label?)` | Records a named timeline anchor in `events.jsonl` that Studio can snap captions, spotlights, and punch-ins to. |
 
 ### Waiting (`waitFor`)
@@ -113,15 +113,15 @@ All six states accept an optional `{ timeoutMs }` third argument (default `10_00
 
 In `preflight` and snapshot `prepare`, the scene provides the same target helpers, `waitFor`, and uninstrumented `click`/`fill`/`key` without editorial pacing (`idle`, `realtime`, `hold`, `mark`), since snapshots capture a single state rather than a timed performance.
 
-## 3. Editorial pacing: `idle` vs. `realtime`
+## 3. Default pacing intent: `idle` vs. `realtime`
 
-Cut Studio distinguishes three kinds of recorded footage:
+Recording captures immutable footage alongside your pacing intent, while Studio lets you tweak final pacing afterward. Every frame exported above `1×` always renders a visible `4×` badge in the top gutter.
 
-| Footage | Authoring | What Studio does |
+| Footage | Authoring | Default cut & Studio behavior |
 | --- | --- | --- |
-| **Ordinary** | Plain `click`, `fill`, `waitFor`, `hold` | Plays at 1×; eligible for ordinary editing. |
-| **Idle latency** | `idle(reason)` | Emits `wait-start` / `wait-end` so Studio can compress uninterrupted waiting **4×** without dropping frames. |
-| **Protected beat** | `realtime(reason)` | Emits `protect-start` / `protect-end` so Studio locks the beat at **1×**, even if a wait overlaps it. |
+| **Ordinary** | Plain `click`, `fill`, `waitFor`, `hold` | Plays at `1×` by default; can be sped up to `4×` afterward in Studio (under default `'advisory'` pacing). |
+| **Idle latency** | `idle(reason)` | Emits `wait-start` / `wait-end`. New cuts seed `4×` compression automatically; any removed portion stays available as a one-click `+ 4×` suggestion in Studio. |
+| **Realtime beat** | `realtime(reason)` | Emits `protect-start` / `protect-end` to mark beats intended for `1×`. Speeding across it later succeeds with an explicit `realtime-override` warning in Studio and the CLI (or is hard-blocked when `policy: { pacing: 'strict' }` is set). |
 
 ### Single-operation and multi-step beats
 

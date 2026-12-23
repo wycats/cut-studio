@@ -1,10 +1,15 @@
 # Write or tweak a scene
 
-Whether you generated your first scene with a coding agent or wrote it from scratch, every Cut Studio scene uses the same four building blocks:
+Whether you generated your first scene with a coding agent or wrote it from scratch, a Cut Studio scene records **immutable observations** and **default pacing intent**, while visual presentation and final pacing stay configurable afterward in Studio:
 
-- **Targets:** `button()`, `link()`, `text()`, `label()`, `role()`, `testId()`, `css()`, and `region()` all return real Playwright `Locator`s you can chain and compose.
-- **Actions & waits:** `click()`, `fill()`, `key()`, `hold()`, `mark()`, and `waitFor(target, state?)` (`visible`, `hidden`, `enabled`, `disabled`, `attached`, `detached`).
-- **Editorial pacing:** `idle(reason)` marks compressible system latency (4× in Studio); `realtime(reason)` keeps meaningful beats at 1×.
+- **Recorded once:** video or Retina still frames, named UI `regions` (`bounds.jsonl`), Monaco line and symbol geometry (`code.json`), timeline `mark()` anchors, and click coordinates from `click()` (`events.jsonl`).
+- **Configured later in Studio (`cut.json`):** whether clicks render animated press rings (`pressRings`), which regions or code lines get spotlights or punch-ins, captions, opening cards, still durations, and final `4×` speed intervals.
+
+Every scene combines four building blocks:
+
+- **Targets:** `button()`, `link()`, `text()`, `label()`, `role()`, `testId()`, `css()`, and `region()` return standard Playwright `Locator`s you can chain and compose.
+- **Actions & waits:** `click()` records pointer coordinates for optional press rings in Studio; `fill()`, `key()`, `hold()`, `mark()`, and `waitFor(target, state?)` (`visible`, `hidden`, `enabled`, `disabled`, `attached`, `detached`) drive the app cleanly.
+- **Default pacing intent:** `idle(reason)` seeds default `4×` compression in new cuts; `realtime(reason)` marks beats intended for `1×` so Studio and the CLI warn you if you later speed across them. You can adjust, remove, or add `4×` intervals afterward in Studio, and every accelerated frame displays a visible `4×` badge in output.
 - **Observations:** `regions` tracks named bounding boxes into `bounds.jsonl`; `code: monaco(...)` tracks editor line geometry and top-level symbols into `code.json`.
 
 ## VS Code scenes with composable capabilities

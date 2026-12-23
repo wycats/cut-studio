@@ -2,7 +2,7 @@
 
 Reproducible demo recording, non-destructive cut editing, and deterministic 1×/2× Retina video export.
 
-Cut Studio separates **immutable recorded evidence** (video or still capture, timestamped semantic events, tracked DOM bounds, and optional static code maps) from **non-destructive editorial cuts** (captions, tracked spotlights, eased punch-ins, code-range highlights, chapter cards, and evidence-gated 4× wait acceleration). Both the live browser preview and the offline FFmpeg renderer evaluate the exact same pure `Composition` model and SVG overlay renderer.
+Cut Studio separates **immutable recorded evidence** (video or still capture, timestamped semantic events, tracked DOM bounds, and optional static code maps) from **non-destructive editorial cuts** (captions, tracked spotlights, eased punch-ins, code-range highlights, chapter cards, optional press rings, and honest 4× speed adjustments). Both the live browser preview and the offline FFmpeg renderer evaluate the exact same pure `Composition` model and SVG overlay renderer.
 
 ## Requirements
 
@@ -84,7 +84,7 @@ export default defineConfig({
 });
 ```
 
-See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API, and [RFC 0002](docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots (`defineWebSnapshot`, `defineVscodeSnapshot`), `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches.
+See [examples/web/record.ts](examples/web/record.ts) for the lower-level `recordTake` API, [RFC 0002](docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots, `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches, and [RFC 0003](docs/rfcs/0003-honest-pacing-defaults.md) for honest pacing defaults and post-recording speed adjustments.
 
 ### Multi-profile VS Code extension (`cut-studio.config.ts`)
 
@@ -127,7 +127,7 @@ See [examples/vscode/smoke.ts](examples/vscode/smoke.ts) for the lower-level `cr
 Each immutable take lives at `<root>/takes/<scene>/<id>/` and is addressed by its pin `scene@id`:
 
 - `take.json` — `schemaVersion: 2`, discriminated `media` (`video` with exact `frameCount` at 30 fps, or `still` with `durationMs`; `scale` `1` or `2`), generic `provenance`, and optional `policy` (e.g., locked `disclosure` badge and palette `tint`).
-- `events.jsonl` — ordered semantic events (`marker`, `wait-start` / `wait-end`, `protect-start` / `protect-end`, `press`). Only uninterrupted `wait` windows outside `protect` windows are eligible for 4× compression.
+- `events.jsonl` — ordered semantic events (`marker`, `wait-start` / `wait-end`, `protect-start` / `protect-end`, `press`). Uninterrupted `wait` windows seed default 4× compression in new cuts; compressing across a `protect` window emits a `realtime-override` warning (or fails validation when `policy.pacing` is `'strict'`).
 - `bounds.jsonl` — strictly increasing `{ tMs, boxes }` snapshots mapping target names to normalized `[0, 1]` rectangles.
 - `code.json` (optional) — static code geometry in either single-pane (`mode: 'static'`, `lines:10:3-12:14`) or multi-pane (`mode: 'multi'`, `panes: { left, right }`, `left:lines:10-14`) form. Source text is optional; geometry-only code maps are supported.
 

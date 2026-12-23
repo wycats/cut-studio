@@ -290,6 +290,9 @@ export async function runCli(argv: string[]) {
 
     const store = await openProject(root, name);
     const composition = compose(store.project.cut, store.project.takes);
+    for (const diagnostic of composition.diagnostics) {
+      console.warn(`Warning [${diagnostic.code}]: ${diagnostic.message}`);
+    }
     const { width, height, frameCount, deviceScaleFactor } = composition.output;
     console.log(`Valid cut "${name}": ${composition.clips.length} clip(s), ${frameCount} frames (${composition.durationMs}ms) at ${width}x${height} (${deviceScaleFactor}x)`);
     return;
@@ -347,6 +350,10 @@ export async function runCli(argv: string[]) {
     const host = await openExportHost(store);
     try {
       const { cut, takes } = store.project;
+      const composition = compose(cut, takes);
+      for (const diagnostic of composition.diagnostics) {
+        console.warn(`Warning [${diagnostic.code}]: ${diagnostic.message}`);
+      }
       await exportCut(host, cut, takes, output);
       console.log(`Rendered ${output} and WebVTT sidecar`);
     } finally {

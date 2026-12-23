@@ -4,6 +4,7 @@ import {
   clipSourceDurationMs,
   describeTarget,
   latencyWindows,
+  overriddenRealtimeReasons,
   type Interval,
 } from '../../../core/index.ts';
 import { button, element, time } from '../../dom.ts';
@@ -25,7 +26,7 @@ export function mountLanes(store: StudioStore) {
   });
 
   function update(derived: DerivedState) {
-    const { clip, take } = derived.activeClip;
+    const { clip, take, protectedWindows: protectedSpans } = derived.activeClip;
     const opening = clip.chapter?.durationMs ?? 0;
     const duration = clipSourceDurationMs(clip, take);
     const total = opening + duration;
@@ -82,7 +83,18 @@ export function mountLanes(store: StudioStore) {
         const labelEl = bar.firstElementChild;
         expect(labelEl, 'Missing bar label');
         labelEl.textContent = text;
-        bar.title = `${trackNames[track]} · ${text} · ${time(item.startMs)} – ${time(item.endMs)}`;
+        const overridden = track === 'compression'
+          ? overriddenRealtimeReasons(item, protectedSpans)
+          : [];
+        if (overridden.length) {
+          bar.dataset.warning = 'realtime-override';
+        } else {
+          delete bar.dataset.warning;
+        }
+        const overrideSuffix = overridden.length
+          ? ` · Overrides realtime beat: ${overridden.join(', ')}`
+          : '';
+        bar.title = `${trackNames[track]} · ${text} · ${time(item.startMs)} – ${time(item.endMs)}${overrideSuffix}`;
         bar.setAttribute('aria-label', bar.title);
 
         const isSelected = Boolean(activeSel && activeSel.track === track && activeSel.index === index);

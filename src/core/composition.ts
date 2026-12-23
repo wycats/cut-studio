@@ -4,6 +4,7 @@ import type { Clip, CutManifest, Interval } from './cut.ts';
 import {
   TICKS_PER_FRAME,
   TICKS_PER_MS,
+  type PacingPolicy,
   type Take,
   type Takes,
 } from './evidence.ts';
@@ -19,11 +20,15 @@ import {
 import { resolveTarget } from './targets.ts';
 import {
   clipOutputTicks,
+  clipSourceDurationMs,
   clipSourceExactDurationMs,
   containsInterval,
   latencyWindows,
   outputToSource,
+  overriddenRealtimeReasons,
+  protectedWindows,
   sourceToOutput,
+  type ProtectedWindow,
 } from './time.ts';
 
 export interface ChapterItem {
@@ -51,12 +56,25 @@ export interface ResolvedPresentation {
   };
 }
 
-export interface CompositionDiagnostic {
+export interface MixedBuildDiagnostic {
   readonly code: 'mixed-build';
   readonly scope: string;
   readonly message: string;
   readonly clipIndices: readonly number[];
 }
+
+export interface RealtimeOverrideDiagnostic {
+  readonly code: 'realtime-override';
+  readonly clipIndex: number;
+  readonly take: string;
+  readonly span: Interval;
+  readonly reasons: readonly string[];
+  readonly message: string;
+}
+
+export type CompositionDiagnostic =
+  | MixedBuildDiagnostic
+  | RealtimeOverrideDiagnostic;
 
 export interface CaptionCue {
   readonly startMs: number;
@@ -82,6 +100,8 @@ export interface ResolvedClip {
   readonly endTicks: number;
   readonly durationMs: number;
   readonly latencyWindows: readonly Interval[];
+  readonly protectedWindows: readonly ProtectedWindow[];
+  readonly pacing: PacingPolicy;
   readonly presentation: ResolvedPresentation;
 }
 
@@ -201,6 +221,25 @@ function buildDiagnostics(clips: readonly ResolvedClip[]): CompositionDiagnostic
     }
   }
 
+  for (const { clip, clipIndex, protectedWindows: protectedSpans } of clips) {
+    for (const span of clip.compression) {
+      const reasons = overriddenRealtimeReasons(span, protectedSpans);
+      if (!reasons.length) continue;
+
+      const reasonList = reasons.map(reason => `"${reason}"`).join(', ');
+      const start = (span.startMs / 1000).toFixed(2);
+      const end = (span.endMs / 1000).toFixed(2);
+      diagnostics.push({
+        code: 'realtime-override',
+        clipIndex,
+        take: clip.take,
+        span: { startMs: span.startMs, endMs: span.endMs },
+        reasons,
+        message: `4× speed (${start}s–${end}s) overrides realtime beat ${reasonList} in ${clip.take}`,
+      });
+    }
+  }
+
   return diagnostics;
 }
 
@@ -230,6 +269,8 @@ function resolveClips(cut: CutManifest, takes: Takes): {
       endTicks: durationTicks,
       durationMs: clipTicks / TICKS_PER_MS,
       latencyWindows: latencyWindows(take.events),
+      protectedWindows: protectedWindows(take.events, clipSourceDurationMs(clip, take)),
+      pacing: take.policy?.pacing ?? 'advisory',
       presentation: resolvePresentation(clip, take),
     };
   });
@@ -266,10 +307,12 @@ export function validateCut(cut: CutManifest, takes: Takes): void {
       throw new Error('Interval exceeds take duration');
     }
 
-    const windows = latencyWindows(take.events);
-    for (const span of clip.compression) {
-      if (!windows.some(w => span.startMs >= w.startMs && span.endMs <= w.endMs)) {
-        throw new Error('Compress only uninterrupted eligible latency');
+    if (take.policy?.pacing === 'strict') {
+      const windows = latencyWindows(take.events);
+      for (const span of clip.compression) {
+        if (!windows.some(w => span.startMs >= w.startMs && span.endMs <= w.endMs)) {
+          throw new Error('Compress only uninterrupted eligible latency');
+        }
       }
     }
 

@@ -476,6 +476,30 @@ export class StudioStore {
     };
   }
 
+  compressionAtPlayhead(): { next: Selection; span: Interval | null } {
+    const active = this.currentDerived.activeClip;
+    const items = active.clip.compression;
+    const sourceMs = this.currentDerived.frame.sourceMs;
+    const duration = clipSourceDurationMs(active.clip, active.take);
+    const existing = intervalAtPlayhead(items, sourceMs);
+    if (existing) {
+      return { next: { track: 'compression', index: existing.index }, span: null };
+    }
+
+    const index = items.filter(item => item.endMs <= sourceMs).length;
+    const startMs = Math.floor(sourceMs);
+    const following = items.find(entry => entry.startMs > startMs);
+    const endMs = Math.min(startMs + 2000, following?.startMs ?? duration);
+    if (endMs <= startMs) {
+      return { next: { track: 'compression', index }, span: null };
+    }
+
+    return {
+      next: { track: 'compression', index },
+      span: { startMs, endMs },
+    };
+  }
+
   startText(field: StageField): boolean {
     if (this.session.mode.kind !== 'idle' || this.transaction) return false;
 

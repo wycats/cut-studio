@@ -1,7 +1,7 @@
 import { access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NameSchema, type PresentationPolicy } from '../core/index.ts';
+import { NameSchema, mergePresentationPolicy, type PresentationPolicy } from '../core/index.ts';
 
 export const configFilenames = [
   'cut-studio.config.ts',
@@ -170,11 +170,10 @@ export function validateProjectConfig(config: AnyProjectConfig): void {
       }
 
       const profileConfig = config.stage.profiles[scene.profile];
-      if (profileConfig?.policy && scene.policy) {
-        throw new Error(
-          `Scene "${sceneId}" cannot declare policy because stage profile "${scene.profile}" already defines a mandatory policy.`,
-        );
-      }
+      mergePresentationPolicy(profileConfig?.policy, scene.policy, {
+        sceneId,
+        profile: scene.profile,
+      });
     }
   }
 }

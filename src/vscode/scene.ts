@@ -20,7 +20,7 @@ import {
   type Selectors,
   type SnapshotCaptureResult,
 } from '../capture/index.ts';
-import type { BoundFrame, JsonValue, PresentationPolicy } from '../core/index.ts';
+import { mergePresentationPolicy, type BoundFrame, type JsonValue, type PresentationPolicy } from '../core/index.ts';
 import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
 import {
   createChatWorkbench,
@@ -173,11 +173,10 @@ export function defineVscodeScene<
         throw new Error(`Unknown stage profile "${config.profile}" for scene "${runtime.sceneId}".`);
       }
 
-      if (profileConfig.policy && config.policy) {
-        throw new Error(
-          `Scene "${runtime.sceneId}" cannot declare policy because stage profile "${config.profile}" already defines a mandatory policy.`,
-        );
-      }
+      const policy = mergePresentationPolicy(profileConfig.policy, config.policy, {
+        sceneId: runtime.sceneId,
+        profile: config.profile,
+      });
 
       const stage = overrides?.stage ?? stageDef.create({
         configDir: runtime.configDir,
@@ -288,7 +287,7 @@ export function defineVscodeScene<
               ? monacoCodeObserver(session.page)
               : undefined;
 
-        const policy = profileConfig.policy ?? config.policy;
+        // Effective policy was validated and merged against the stage profile above.
         const buildScope = profileConfig.buildScope ?? config.profile;
 
         return await recordTake({
@@ -471,11 +470,10 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
         throw new Error(`Unknown stage profile "${config.profile}" for scene "${runtime.sceneId}".`);
       }
 
-      if (profileConfig.policy && config.policy) {
-        throw new Error(
-          `Scene "${runtime.sceneId}" cannot declare policy because stage profile "${config.profile}" already defines a mandatory policy.`,
-        );
-      }
+      const policy = mergePresentationPolicy(profileConfig.policy, config.policy, {
+        sceneId: runtime.sceneId,
+        profile: config.profile,
+      });
 
       const stage = overrides?.stage ?? stageDef.create({
         configDir: runtime.configDir,
@@ -562,7 +560,7 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
               })
               : undefined;
 
-        const policy = profileConfig.policy ?? config.policy;
+        // Effective policy was validated and merged against the stage profile above.
         const buildScope = profileConfig.buildScope ?? config.profile;
 
         return await recordSnapshot({

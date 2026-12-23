@@ -118,7 +118,8 @@ test('add a new preview recording from the library and reopen the saved sequence
     const [intro, preview] = await blocks.evaluateAll(nodes => nodes.map(node => node.clientWidth));
     expect(intro, 'Missing intro width');
     expect(preview, 'Missing preview width');
-    assert.ok(Math.abs(intro / preview - 5.5 / 8.4) < 0.01);
+    // Added take seeds 4× compression from its 2.0s recorded latency window (1.4s card + 5.5s = 6.9s).
+    assert.ok(Math.abs(intro / preview - 5.5 / 6.9) < 0.01);
 
     await page.keyboard.press('Control+z');
     assert.equal(await badge.isVisible(), false);
@@ -823,16 +824,31 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     assert.equal(await start.inputValue(), '0.90');
     await page.getByRole('button', { name: 'Delete selected item' }).click();
 
+    // Still takes hide the ad-hoc 4× Speed palette button while keeping eligible suggestions.
+    assert.equal(await page.locator('#add-speed').isVisible(), false);
+
+    // Under default advisory pacing, dragging 4× into a realtime beat succeeds with live + inspector warnings.
     await drag('compression', 'endMs', rail.width * 2 / 7, async () => {
-      assert.match(await feedback.innerText(), /eligible latency/);
-      assert.equal(await page.locator('#scrub').inputValue(), '2899');
+      assert.match(await feedback.innerText(), /Overrides realtime beat: approval/);
     });
-    assert.equal(await end.inputValue(), '2.90');
+    assert.ok(Number(await end.inputValue()) > 3.0);
+    assert.equal(
+      await page.locator('#lanes [data-track=compression] .bar').first().getAttribute('data-warning'),
+      'realtime-override',
+    );
+    assert.match(await page.locator('#pacing-warning').innerText(), /Overrides realtime beat: approval/);
+    assert.match(await page.locator('#builds').innerText(), /4× overrides realtime beat: approval/);
+
     await start.fill('1.403');
     await end.focus();
-    await end.fill('3.2');
+    await end.fill('2.9');
     await end.blur();
     assert.equal(await end.inputValue(), '2.90');
+    assert.equal(
+      await page.locator('#lanes [data-track=compression] .bar').first().getAttribute('data-warning'),
+      null,
+    );
+    assert.equal(await page.locator('#pacing-warning').isVisible(), false);
 
     await page.getByRole('button', { name: /^approval-visible ·/ }).click();
     await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
@@ -1203,8 +1219,12 @@ test('generic web recording example records valid v2 evidence with code map and 
 
   const clip = cut.clips[0];
   expect(clip, 'Missing recorded web clip');
+  assert.ok(clip.compression.length > 0, 'Expected recorded idle wait to seed default 4× compression');
   clip.captions = [{ startMs: 0, endMs: 500, text: 'Triggering preview check.' }];
   clip.spotlights = [{ startMs: 0, endMs: 500, target: 'lines:2' }];
+
+  const expectedFrames = compose(cut, takes).output.frameCount;
+  assert.ok(expectedFrames < take.media.frameCount, 'Expected default 4× compression to shorten output');
 
   const host = await openExportHost(store);
   try {
@@ -1217,7 +1237,7 @@ test('generic web recording example records valid v2 evidence with code map and 
     const [w, h, frames] = stdout.trim().split(',').map(Number);
     assert.equal(w, 1280);
     assert.equal(h, 720);
-    assert.equal(frames, take.media.frameCount);
+    assert.equal(frames, expectedFrames);
 
     const vtt = await readFile(join(root, 'web-demo.vtt'), 'utf8');
     assert.match(vtt, /Triggering preview check\./);
@@ -1519,6 +1539,83 @@ test('Studio UI edits still duration with overhang trim/floor and multi-pane mul
     assert.equal(await chips.count(), 2);
 
     assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test('Studio UI supports ad-hoc 4x speed on advisory video takes and clamps strict pacing takes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cut-studio-pacing-ui-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const advisoryDir = join(root, 'takes', 'video', 'advisory');
+  const strictDir = join(root, 'takes', 'video', 'strict');
+  await cp(join(sampleRoot, 'studio', 'example'), advisoryDir, { recursive: true });
+  await cp(join(sampleRoot, 'studio', 'example'), strictDir, { recursive: true });
+
+  // Synthesize a tiny 7s 30fps MP4 for both takes so Studio serves real video takes from disk.
+  await promisify(execFile)('ffmpeg', [
+    '-y', '-nostdin', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'color=c=0x111111:s=1280x720:r=30:d=7',
+    '-frames:v', '210', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    join(advisoryDir, 'capture.mp4'),
+  ]);
+  await cp(join(advisoryDir, 'capture.mp4'), join(strictDir, 'capture.mp4'));
+
+  const baseManifest = JSON.parse(await readFile(join(advisoryDir, 'take.json'), 'utf8'));
+  const videoMedia = {
+    kind: 'video',
+    file: 'capture.mp4',
+    width: 1280,
+    height: 720,
+    scale: 1,
+    fps: 30,
+    frameCount: 210,
+  };
+  await writeFile(join(advisoryDir, 'take.json'), JSON.stringify({ ...baseManifest, media: videoMedia }));
+  await writeFile(join(strictDir, 'take.json'), JSON.stringify({
+    ...baseManifest,
+    media: videoMedia,
+    policy: { pacing: 'strict' },
+  }));
+
+  const store = await openProject(root, 'pacing-ui', ['video@advisory', 'video@strict']);
+  store.project.cut.clips[0]!.compression = [];
+  await store.save(store.project.cut, store.revision);
+
+  const server = await startStudio(store, 0);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.goto(server.origin, { waitUntil: 'networkidle' });
+
+    // 1. Advisory video clip: 4× Speed button is visible and inserts a 4× bar at playhead with no warnings.
+    const addSpeed = page.locator('#add-speed');
+    assert.equal(await addSpeed.isVisible(), true);
+    await addSpeed.click();
+    assert.equal(await page.locator('#lanes [data-track=compression] .bar').count(), 1);
+    assert.equal(await page.locator('#startMs').inputValue(), '0.00');
+    assert.equal(await page.locator('#endMs').inputValue(), '2.00');
+    assert.equal(await page.locator('#pacing-warning').isVisible(), false);
+
+    // 2. Switch to strict video clip: 4× Speed button is hidden and end trim clamps to eligible latency (2.90s).
+    await page.locator('.timeline #clips .clip-select').nth(1).click();
+    assert.equal(await addSpeed.isVisible(), false);
+
+    const rail = await page.locator('#rail').boundingBox();
+    expect(rail, 'Missing rail');
+    const bar = page.locator('#lanes [data-track=compression] .bar').first();
+    await bar.click();
+    const handle = bar.locator('[data-edge=endMs]');
+    const box = await handle.boundingBox();
+    expect(box, 'Missing end handle');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + rail.width * 2 / 7, box.y + box.height / 2, { steps: 6 });
+    assert.match(await page.locator('#trim-feedback').innerText(), /eligible latency/);
+    await page.mouse.up();
+    assert.equal(await page.locator('#endMs').inputValue(), '2.90');
   } finally {
     await browser.close();
     await server.close();
