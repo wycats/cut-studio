@@ -7,6 +7,8 @@ import {
   describeTarget,
   editableTrimLimits,
   formatLineTarget,
+  intervalAtPlayhead,
+  overriddenRealtimeReasons,
   palettes,
   parseLineTarget,
   removeTarget,
@@ -28,6 +30,7 @@ export function mountInspector(store: StudioStore) {
   const spotBtn = element<HTMLButtonElement>('spotlights');
   const punchBtn = element<HTMLButtonElement>('punches');
   const addCaptionBtn = element<HTMLButtonElement>('add');
+  const addSpeedBtn = element<HTMLButtonElement>('add-speed');
   const deleteBtn = element<HTMLButtonElement>('delete');
   const selectionSection = element('selection');
   const itemNameEl = element('item-name');
@@ -37,6 +40,7 @@ export function mountInspector(store: StudioStore) {
   const detailEl = element('detail');
   const detailLabelEl = element('detail-label');
   const detailValueEl = element('detail-value');
+  const pacingWarningEl = element('pacing-warning');
   const targetChipsEl = element('target-chips');
   const codePickerEl = element('code-picker');
   const codePanesEl = element('code-panes');
@@ -97,6 +101,16 @@ export function mountInspector(store: StudioStore) {
     store.select(next, 'startMs', true);
     captionInput.focus();
     captionInput.select();
+  };
+
+  addSpeedBtn.onclick = () => {
+    store.setTool(null);
+    const { next, span } = store.compressionAtPlayhead();
+    if (span) {
+      store.accelerate(span);
+    } else if (store.derived.activeClip.clip.compression[next.index]) {
+      store.select(next, 'startMs', true);
+    }
   };
 
   deleteBtn.onclick = () => store.removeSelection();
@@ -369,9 +383,13 @@ export function mountInspector(store: StudioStore) {
       spotBtn.setAttribute('aria-pressed', String(tool === 'spotlights'));
       punchBtn.setAttribute('aria-pressed', String(tool === 'punches'));
 
-      const { clip, take } = derived.activeClip;
+      const { clip, take, pacing, protectedWindows: protectedSpans } = derived.activeClip;
       const duration = clipSourceDurationMs(clip, take);
       addCaptionBtn.disabled = derived.frame.sourceMs >= duration;
+      const canAddAdHocSpeed = take.media.kind === 'video' && pacing !== 'strict';
+      const insideCompression = Boolean(intervalAtPlayhead(clip.compression, derived.frame.sourceMs));
+      addSpeedBtn.hidden = !canAddAdHocSpeed;
+      addSpeedBtn.disabled = !canAddAdHocSpeed || insideCompression || derived.frame.sourceMs >= duration;
 
       // Canvas controls
       const presentation = derived.presentation;
@@ -447,6 +465,8 @@ export function mountInspector(store: StudioStore) {
 
       detailEl.hidden = 'text' in item;
       if ('target' in item && (active.track === 'spotlights' || active.track === 'punches')) {
+        pacingWarningEl.hidden = true;
+        pacingWarningEl.textContent = '';
         const targets = targetList(item.target);
         detailLabelEl.textContent = targets.length > 1 ? 'Targets' : 'Region';
         detailValueEl.textContent = describeTarget(item.target, take.code);
@@ -487,6 +507,14 @@ export function mountInspector(store: StudioStore) {
         if ('rate' in item) {
           detailLabelEl.textContent = 'Time saved';
           detailValueEl.textContent = time((item.endMs - item.startMs) * 0.75);
+          const reasons = overriddenRealtimeReasons(item, protectedSpans);
+          pacingWarningEl.hidden = reasons.length === 0;
+          pacingWarningEl.textContent = reasons.length
+            ? `Overrides realtime beat: ${reasons.join(', ')}`
+            : '';
+        } else {
+          pacingWarningEl.hidden = true;
+          pacingWarningEl.textContent = '';
         }
       }
 

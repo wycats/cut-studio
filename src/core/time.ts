@@ -16,8 +16,57 @@ export interface TakeMarker {
   readonly label: string;
 }
 
+export interface ProtectedWindow extends Interval {
+  readonly reason: string;
+}
+
 export function containsInterval(span: Interval, t: number): boolean {
   return span.startMs <= t && t < span.endMs;
+}
+
+export function protectedWindows(
+  events: readonly EvidenceEvent[],
+  takeDurationMs?: number,
+): ProtectedWindow[] {
+  const windows: ProtectedWindow[] = [];
+  let open: { startMs: number; reason: string } | undefined;
+
+  for (const event of events) {
+    if (event.kind === 'protect-start') {
+      if (open && event.at > open.startMs) {
+        windows.push({ startMs: open.startMs, endMs: event.at, reason: open.reason });
+      }
+      open = { startMs: event.at, reason: event.reason };
+    } else if (event.kind === 'protect-end') {
+      if (open && event.at > open.startMs) {
+        windows.push({ startMs: open.startMs, endMs: event.at, reason: open.reason });
+      }
+      open = undefined;
+    }
+  }
+
+  if (open && takeDurationMs !== undefined && takeDurationMs > open.startMs) {
+    windows.push({ startMs: open.startMs, endMs: takeDurationMs, reason: open.reason });
+  }
+
+  return windows;
+}
+
+export function overriddenRealtimeReasons(
+  span: Interval,
+  windows: readonly ProtectedWindow[],
+): string[] {
+  const reasons: string[] = [];
+  const seen = new Set<string>();
+
+  for (const window of windows) {
+    if (span.startMs < window.endMs && window.startMs < span.endMs && !seen.has(window.reason)) {
+      seen.add(window.reason);
+      reasons.push(window.reason);
+    }
+  }
+
+  return reasons;
 }
 
 export function latencyWindows(events: readonly EvidenceEvent[]): Interval[] {
@@ -132,7 +181,7 @@ export function editableTrimLimits(
   let min = items[index - 1]?.endMs ?? 0;
   let max = items[index + 1]?.startMs ?? clipSourceDurationMs(clip, take);
 
-  if (track === 'compression') {
+  if (track === 'compression' && take.policy?.pacing === 'strict') {
     const eligible = latencyWindows(take.events).find(window =>
       window.startMs <= item.startMs && item.endMs <= window.endMs);
     expect(eligible, 'Missing latency window');

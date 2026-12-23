@@ -10,10 +10,13 @@ import {
   evaluateCutAt,
   formatTarget,
   hitTestCodeCursor,
+  initialClip,
   intervalAtPlayhead,
   parseTakeFiles,
   parseTarget,
   previewLabel,
+  protectedWindows,
+  renderOverlay,
   resolvePresentation,
   settledOpeningTime,
   takeFor,
@@ -122,7 +125,10 @@ describe('core composition and targets', () => {
     const clip = cut.clips[0];
     requireValue(clip, 'Missing sample clip');
 
-    expect(editableTrimLimits(clip, take, 'compression', 0)).toEqual({ min: 900, max: 2900 });
+    expect(editableTrimLimits(clip, take, 'compression', 0)).toEqual({ min: 0, max: 7000 });
+    expect(
+      editableTrimLimits(clip, { ...take, policy: { pacing: 'strict' } }, 'compression', 0),
+    ).toEqual({ min: 900, max: 2900 });
     expect(availableLatency([{ startMs: 900, endMs: 2900 }], [{ startMs: 1200, endMs: 2000 }])).toEqual([
       { startMs: 900, endMs: 1200 },
       { startMs: 2000, endMs: 2900 },
@@ -133,6 +139,53 @@ describe('core composition and targets', () => {
     expect(settledOpeningTime({ chapter: { title: 'Short', durationMs: 200 } })).toBe(100);
     expect(settledOpeningTime({})).toBe(0);
     expect(takeMarkers(take).map(m => m.label)).toEqual(['Prompt', 'Approval', 'Verified']);
+  });
+
+  it('seeds initialClip compression from latencyWindows, reports realtime overrides, and keeps 4x output badges unconditional', async () => {
+    const { project: { takes } } = await openProject(import.meta.dirname, 'pacing-defaults');
+    const take = structuredClone(takeFor(takes, 'studio@example'));
+    take.events = [
+      { kind: 'wait-start', at: 1000, reason: 'deploy' },
+      { kind: 'wait-end', at: 3000 },
+      { kind: 'protect-start', at: 3500, reason: 'approval' },
+      { kind: 'protect-start', at: 4500, reason: 'verification' },
+      { kind: 'protect-end', at: 5500 },
+      { kind: 'protect-start', at: 6000, reason: 'outro' },
+    ];
+
+    expect(protectedWindows(take.events, 7000)).toEqual([
+      { startMs: 3500, endMs: 4500, reason: 'approval' },
+      { startMs: 4500, endMs: 5500, reason: 'verification' },
+      { startMs: 6000, endMs: 7000, reason: 'outro' },
+    ]);
+
+    const seeded = initialClip('deploy@take1', take);
+    expect(seeded.compression).toEqual([{ startMs: 1000, endMs: 3000, rate: 4 }]);
+
+    // Compressing an unmarked lead-in (0..900ms) succeeds with zero diagnostics and renders a 4× badge.
+    seeded.compression = [
+      { startMs: 0, endMs: 900, rate: 4 },
+      { startMs: 1000, endMs: 3000, rate: 4 },
+    ];
+    const cleanComp = compose(CutManifestSchema.parse({ schemaVersion: 1, clips: [seeded] }), {
+      'deploy@take1': take,
+    });
+    expect(cleanComp.diagnostics).toEqual([]);
+    expect(renderOverlay(cleanComp.frameAt(100))).toContain('4×');
+
+    // Compressing across sequential realtime beats succeeds in advisory mode with a structured diagnostic.
+    seeded.compression = [{ startMs: 3400, endMs: 5000, rate: 4 }];
+    const overrideComp = compose(CutManifestSchema.parse({ schemaVersion: 1, clips: [seeded] }), {
+      'deploy@take1': take,
+    });
+    expect(overrideComp.diagnostics).toHaveLength(1);
+    expect(overrideComp.diagnostics[0]).toMatchObject({
+      code: 'realtime-override',
+      clipIndex: 0,
+      take: 'deploy@take1',
+      span: { startMs: 3400, endMs: 5000 },
+      reasons: ['approval', 'verification'],
+    });
   });
 
   it('translates legacy v1 takes read-only into Evidence v2 preserving policy, build scope, and protection', () => {

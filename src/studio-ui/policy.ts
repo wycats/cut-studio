@@ -2,6 +2,7 @@ import {
   resolvePresentation,
   textLimits,
   type Clip,
+  type CompositionDiagnostic,
   type ResolvedClip,
   type ResolvedPresentation,
   type Take,
@@ -11,7 +12,7 @@ export const trackNames = {
   captions: 'Caption',
   spotlights: 'Spotlight',
   punches: 'Punch in',
-  compression: '4× Latency',
+  compression: '4× Speed',
 } as const;
 
 export type Track = keyof typeof trackNames;
@@ -56,4 +57,29 @@ export function buildMismatchWarning(clips: readonly ResolvedClip[]): string {
   });
 
   return mixed ? 'This cut includes multiple builds.' : '';
+}
+
+export function compositionWarnings(diagnostics: readonly CompositionDiagnostic[]): string {
+  const parts: string[] = [];
+  if (diagnostics.some(diag => diag.code === 'mixed-build')) {
+    parts.push('This cut includes multiple builds.');
+  }
+
+  const realtimeReasons: string[] = [];
+  const seen = new Set<string>();
+  for (const diag of diagnostics) {
+    if (diag.code !== 'realtime-override') continue;
+    for (const reason of diag.reasons) {
+      if (!seen.has(reason)) {
+        seen.add(reason);
+        realtimeReasons.push(reason);
+      }
+    }
+  }
+
+  if (realtimeReasons.length) {
+    parts.push(`4× overrides realtime beat: ${realtimeReasons.join(', ')}.`);
+  }
+
+  return parts.join(' ');
 }

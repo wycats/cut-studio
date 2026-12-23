@@ -10,7 +10,7 @@ import {
   type Take,
   type TimelineFrameState,
 } from '../../core/index.ts';
-import { buildMismatchWarning, presentationFor, type StageField } from '../policy.ts';
+import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
 import type { Edge, Selection } from './history.ts';
 import { activeTool, type Mode } from './mode.ts';
 
@@ -146,7 +146,7 @@ export function derive(
     stageView,
     dirty,
     statusText,
-    buildWarning: buildMismatchWarning(timeline.clips),
+    buildWarning: compositionWarnings(composition.diagnostics),
     activeSelection: tool ? null : session.selection,
     canUndo: history.canUndo && !history.inTransaction,
     canRedo: history.canRedo && !history.inTransaction,

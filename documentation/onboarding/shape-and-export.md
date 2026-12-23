@@ -12,8 +12,8 @@ pnpm exec cut-studio studio
 
 Studio serves your `.demo-takes/` project locally and edits `.demo-takes/cuts/launch.json` non-destructively:
 
-- **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place.
-- **4× wait compression:** Unprotected `wait` windows compress 4× without dropping frames, while `protect` beats stay at 1× with tracked spotlights and press rings.
+- **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place, and toggle press rings, tint, inset, and boundary badges in the Canvas inspector.
+- **4× speed & honest pacing:** Recorded `idle()` waits start compressed at `4×` in new cuts, and you can trim, delete, or add `4× Speed` spans anywhere on a video take. Every accelerated frame carries an unconditional `4×` corner badge, and compressing across a recorded `realtime()` beat raises an explicit warning in Studio and the CLI.
 - **Tracked region & code spotlights:** Arm **Spotlight** or **Punch in**, click any recorded region or drag across Monaco lines, and hold `Shift` (or click **+ Target**) to highlight multiple targets at once.
 
 ![Cut Studio inspector showing multi-target spotlight chips for left and right code panes with line-range controls and timeline selection](../../docs/media/studio-inspector-edit.png)

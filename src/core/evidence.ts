@@ -133,11 +133,58 @@ export const DisclosurePolicySchema = z.strictObject({
   tint: PaletteIdSchema.optional(),
 });
 
+export const PacingPolicySchema = z.enum(['advisory', 'strict']);
+export type PacingPolicy = z.infer<typeof PacingPolicySchema>;
+
 export const PresentationPolicySchema = z.strictObject({
   disclosure: DisclosurePolicySchema.optional(),
+  pacing: PacingPolicySchema.optional(),
 });
 
 export type PresentationPolicy = z.infer<typeof PresentationPolicySchema>;
+
+/**
+ * Combine an optional stage-profile policy with an optional scene-level policy.
+ * Orthogonal fields merge cleanly (for example, a profile sets `disclosure`
+ * while a scene adds `pacing: 'strict'`), while attempting to override a field
+ * already defined by the profile is rejected.
+ */
+export function mergePresentationPolicy(
+  profilePolicy: PresentationPolicy | undefined,
+  scenePolicy: PresentationPolicy | undefined,
+  context?: { readonly sceneId: string; readonly profile: string },
+): PresentationPolicy | undefined {
+  if (!profilePolicy) return scenePolicy;
+  if (!scenePolicy) return profilePolicy;
+
+  const sceneLabel = context ? `Scene "${context.sceneId}"` : 'Scene';
+  const profileLabel = context ? `stage profile "${context.profile}"` : 'its stage profile';
+
+  if (profilePolicy.disclosure !== undefined && scenePolicy.disclosure !== undefined) {
+    throw new Error(
+      `${sceneLabel} cannot declare policy.disclosure because ${profileLabel} already defines a mandatory policy.`,
+    );
+  }
+
+  if (profilePolicy.pacing !== undefined && scenePolicy.pacing !== undefined) {
+    throw new Error(
+      `${sceneLabel} cannot declare policy.pacing because ${profileLabel} already defines a mandatory policy.`,
+    );
+  }
+
+  return {
+    ...(profilePolicy.disclosure !== undefined
+      ? { disclosure: profilePolicy.disclosure }
+      : scenePolicy.disclosure !== undefined
+        ? { disclosure: scenePolicy.disclosure }
+        : {}),
+    ...(profilePolicy.pacing !== undefined
+      ? { pacing: profilePolicy.pacing }
+      : scenePolicy.pacing !== undefined
+        ? { pacing: scenePolicy.pacing }
+        : {}),
+  };
+}
 
 export const EvidenceEventSchema = z.discriminatedUnion('kind', [
   z.strictObject({
