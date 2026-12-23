@@ -23,10 +23,12 @@ import {
   defineWebSnapshot,
   extractMonacoCodeMap,
   trustedClick,
+  web,
 } from '../src/capture/index.ts';
 import {
   defineConfig,
   exportCut,
+  initCut,
   loadTakeFromRoot,
   openExportHost,
   openProject,
@@ -1619,5 +1621,93 @@ test('Studio UI supports ad-hoc 4x speed on advisory video takes and clamps stri
   } finally {
     await browser.close();
     await server.close();
+  }
+});
+
+test('web.scene records headless 2x Retina MP4 by default, drives wrapped <select> labels, and exports cleanly', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'cut-studio-retina-scene-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const html = `<!doctype html>
+  <html><body style="margin:0;padding:32px;background:#0d1117;color:#e6edf3;font-family:sans-serif">
+    <main id="panel" style="width:420px;padding:20px;border:1px solid #30363d;border-radius:10px">
+      <label style="display:flex;flex-direction:column;gap:6px">
+        Target region
+        <select id="region">
+          <option value="iad1">US East (iad1)</option>
+          <option value="fra1">Frankfurt (fra1)</option>
+        </select>
+      </label>
+      <button id="go" style="margin-top:12px">Deploy</button>
+      <p id="result" style="margin-top:12px">Idle</p>
+    </main>
+    <script>
+      document.getElementById('go').addEventListener('click', () => {
+        const region = document.getElementById('region').value;
+        document.getElementById('result').textContent = 'Running...';
+        setTimeout(() => {
+          document.getElementById('result').textContent = 'Live in ' + region;
+        }, 300);
+      });
+    </script>
+  </body></html>`;
+
+  const config = defineConfig({
+    root,
+    defaultCut: 'retina',
+    scenes: {
+      'retina-web': web.scene({
+        viewport: { width: 1280, height: 720 },
+        regions: { panel: '#panel' },
+        async setup() {
+          const server = createServer((_req, res) => {
+            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+            res.end(html);
+          });
+          await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+          const address = server.address();
+          const port = typeof address === 'object' && address ? address.port : 0;
+          return {
+            url: `http://127.0.0.1:${port}`,
+            cleanup: () => new Promise<void>(resolve => server.close(() => resolve())),
+          };
+        },
+        async preflight({ label, button, waitFor }) {
+          await waitFor(label('Target region'), 'visible');
+          await waitFor(button('Deploy'), 'enabled');
+        },
+        async run({ label, button, text, select, click, idle, realtime, mark }) {
+          await realtime('choose-region').select(label('Target region'), 'fra1');
+          await realtime('trigger').click(button('Deploy'));
+          await idle('deploy-wait').waitFor(text('Live in fra1'), 'visible');
+          mark('live', 'Live');
+          await realtime('done').hold(150);
+        },
+      }),
+    },
+  });
+
+  const pin = await runScene(config, 'retina-web', { configDir: root });
+  const { take } = await loadTakeFromRoot(root, pin);
+  assert.equal(take.media.kind, 'video');
+  assert.equal(take.media.width, 2560);
+  assert.equal(take.media.height, 1440);
+  assert.equal(take.media.scale, 2);
+
+  const initialized = await initCut(root, 'retina', { sceneOrder: ['retina-web'] });
+  assert.deepEqual(initialized.pins, [pin]);
+
+  const store = await openProject(root, 'retina');
+  const host = await openExportHost(store);
+  try {
+    const out = join(root, 'retina.mp4');
+    await exportCut(host, store.project.cut, store.project.takes, out);
+    const { stdout } = await promisify(execFile)('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out,
+    ]);
+    assert.equal(stdout.trim(), '2560,1440');
+  } finally {
+    await host.close();
   }
 });

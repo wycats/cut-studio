@@ -8,6 +8,7 @@ import { NameSchema, compose } from './core/index.ts';
 import { expect } from './expect.ts';
 import {
   exportCut,
+  initCut,
   listTakesInRoot,
   loadProjectConfig,
   openExportHost,
@@ -22,6 +23,7 @@ import { createMacStage } from './vscode/index.ts';
 const usage = `Usage:
   cut-studio record <scene> [--cdp <url>] [--rehearse] [--fixture <name-or-path>] [--root <dir>] [--config <path>]
   cut-studio scenes [--config <path>]
+  cut-studio cut init [cut] [pins...] [--force] [--root <dir>] [--config <path>]
   cut-studio stage open <profile> <workspace> [--vsix <path>] [--port <port>] [--config <path>]
   cut-studio stage status [profile] [--config <path>]
   cut-studio stage close <profile> [--config <path>]
@@ -30,6 +32,36 @@ const usage = `Usage:
   cut-studio validate [cut] [--root <dir>] [--config <path>]
   cut-studio takes [--root <dir>] [--sample] [--config <path>]
   cut-studio vscode stage <open|status|close> ...   (zero-config fallback)`;
+
+function parseCutAndPins(positionals: string[]): { cut: string | undefined; pins: string[] } {
+  if (!positionals.length) return { cut: undefined, pins: [] };
+  if (positionals[0]!.includes('@')) {
+    return { cut: undefined, pins: positionals };
+  }
+  const [cut, ...pins] = positionals;
+  return { cut, pins };
+}
+
+async function assertSavedCutExists(root: string, name: string): Promise<void> {
+  const cutName = NameSchema.parse(name);
+  const cutPath = join(root, 'cuts', `${cutName}.json`);
+  try {
+    await access(cutPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const realTakes = await listTakesInRoot(root, false);
+    if (cutName === 'example' && realTakes.length === 0) {
+      return;
+    }
+
+    const initHint = cutName === 'default'
+      ? 'cut-studio cut init'
+      : `cut-studio cut init ${cutName}`;
+    throw new Error(
+      `Cut "${cutName}" not found at ${cutPath}. Initialize it with "${initHint}" or open "cut-studio studio" and save.`,
+    );
+  }
+}
 
 function requireConfig(loaded: LoadedProjectConfig, command: string) {
   if (!loaded.config) {
@@ -269,6 +301,37 @@ export async function runCli(argv: string[]) {
     return;
   }
 
+  if (command === 'cut') {
+    const [action, ...rest] = args;
+    if (action !== 'init') {
+      throw new Error('Expected: cut-studio cut init [cut] [pins...] [--force] [--root <dir>] [--config <path>]');
+    }
+
+    const { positionals, values } = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        force: { type: 'boolean' },
+        root: { type: 'string' },
+        config: { type: 'string' },
+      },
+    });
+    const { cut: positionalCut, pins } = parseCutAndPins(positionals);
+    const loaded = await loadProjectConfig({ config: values.config });
+    const { root, defaultCut: name } = resolveProjectPaths(loaded, {
+      root: values.root,
+      cut: positionalCut,
+    });
+    const sceneOrder = Object.keys(loaded.config?.scenes ?? {});
+    const result = await initCut(root, name, {
+      pins,
+      sceneOrder,
+      force: values.force,
+    });
+    console.log(`Initialized cut "${name}" (${result.cut.clips.length} clip(s)) at ${result.path}`);
+    return;
+  }
+
   if (command === 'validate') {
     const { positionals, values } = parseArgs({
       args,
@@ -278,17 +341,20 @@ export async function runCli(argv: string[]) {
         config: { type: 'string' },
       },
     });
+    if (positionals.length > 1 || positionals[0]?.includes('@')) {
+      throw new Error('Expected: cut-studio validate [cut] [--root <dir>] [--config <path>]');
+    }
+
     const [positionalCut] = positionals;
     const loaded = await loadProjectConfig({ config: values.config });
     const { root, defaultCut: name } = resolveProjectPaths(loaded, {
       root: values.root,
       cut: positionalCut,
     });
-    if (name !== 'example') {
-      await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
-    }
+    await assertSavedCutExists(root, name);
 
-    const store = await openProject(root, name);
+    const sceneOrder = Object.keys(loaded.config?.scenes ?? {});
+    const store = await openProject(root, name, [], { sceneOrder });
     const composition = compose(store.project.cut, store.project.takes);
     for (const diagnostic of composition.diagnostics) {
       console.warn(`Warning [${diagnostic.code}]: ${diagnostic.message}`);
@@ -308,13 +374,14 @@ export async function runCli(argv: string[]) {
         config: { type: 'string' },
       },
     });
-    const [positionalCut, ...pins] = positionals;
+    const { cut: positionalCut, pins } = parseCutAndPins(positionals);
     const loaded = await loadProjectConfig({ config: values.config });
     const { root, defaultCut: name } = resolveProjectPaths(loaded, {
       root: values.root,
       cut: positionalCut,
     });
-    const store = await openProject(root, name, pins);
+    const sceneOrder = Object.keys(loaded.config?.scenes ?? {});
+    const store = await openProject(root, name, pins, { sceneOrder });
 
     const parsedPort = Number(values.port ?? process.env.PORT);
     const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 4178;
@@ -333,17 +400,18 @@ export async function runCli(argv: string[]) {
         config: { type: 'string' },
       },
     });
-    const [positionalCut, ...pins] = positionals;
+    const { cut: positionalCut, pins } = parseCutAndPins(positionals);
     const loaded = await loadProjectConfig({ config: values.config });
     const { root, defaultCut: name } = resolveProjectPaths(loaded, {
       root: values.root,
       cut: positionalCut,
     });
-    if (name !== 'example' && !pins.length) {
-      await access(join(root, 'cuts', `${NameSchema.parse(name)}.json`));
+    if (!pins.length) {
+      await assertSavedCutExists(root, name);
     }
 
-    const store = await openProject(root, name, pins);
+    const sceneOrder = Object.keys(loaded.config?.scenes ?? {});
+    const store = await openProject(root, name, pins, { sceneOrder });
     const output = values.out ? resolve(values.out) : join(root, 'exports', `${name}.mp4`);
     await mkdir(dirname(output), { recursive: true });
 
@@ -375,5 +443,10 @@ function isCliEntrypoint(): boolean {
 }
 
 if (isCliEntrypoint()) {
-  await runCli(process.argv.slice(2));
+  try {
+    await runCli(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

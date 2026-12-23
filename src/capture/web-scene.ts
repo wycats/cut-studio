@@ -175,10 +175,13 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
         : undefined;
       const fixture = loadedFixture?.data as F;
 
+      const scale = config.deviceScaleFactor ?? 2;
       const attached = runtime.cdp !== undefined;
       const ownedBrowser = !overrides?.page;
       const browser = ownedBrowser
-        ? (attached ? await chromium.connectOverCDP(runtime.cdp!) : await chromium.launch())
+        ? (attached
+            ? await chromium.connectOverCDP(runtime.cdp!)
+            : await chromium.launch({ args: [`--force-device-scale-factor=${scale}`] }))
         : undefined;
 
       let page: Page | undefined = overrides?.page;
@@ -197,7 +200,7 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
         } else {
           page = await browser!.newPage({
             viewport: config.viewport ?? { width: 1280, height: 720 },
-            deviceScaleFactor: config.deviceScaleFactor ?? 2,
+            deviceScaleFactor: scale,
           });
           context = page.context();
           openedPage = true;
@@ -384,10 +387,13 @@ export function defineWebSnapshot<F = undefined>(
         });
       }
 
+      const scale = config.deviceScaleFactor ?? 2;
       const attached = runtime.cdp !== undefined;
       const ownedBrowser = !overrides?.page;
       const browser = ownedBrowser
-        ? (attached ? await chromium.connectOverCDP(runtime.cdp!) : await chromium.launch())
+        ? (attached
+            ? await chromium.connectOverCDP(runtime.cdp!)
+            : await chromium.launch({ args: [`--force-device-scale-factor=${scale}`] }))
         : undefined;
 
       let page: Page | undefined = overrides?.page;
@@ -406,7 +412,7 @@ export function defineWebSnapshot<F = undefined>(
         } else {
           page = await browser!.newPage({
             viewport: config.viewport ?? { width: 1280, height: 720 },
-            deviceScaleFactor: config.deviceScaleFactor ?? 2,
+            deviceScaleFactor: scale,
           });
           context = page.context();
           openedPage = true;

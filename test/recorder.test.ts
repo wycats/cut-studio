@@ -199,7 +199,24 @@ it('discards unfinished evidence on driver, geometry, encoder, scene-name and sc
     async perform() {
       await badResHost.emit(30, 'B', 400);
     },
-  })).rejects.toThrow(/resolution/);
+  })).rejects.toThrow(/got 400x100, expected 200x100/);
+
+  const halfScaleHost = new Compositor();
+  await expect(recordTake({
+    root,
+    scene: 'smoke',
+    host: halfScaleHost,
+    encoder,
+    selectors: { command: '.command' },
+    provenance,
+    async perform() {
+      const image = Buffer.alloc(24);
+      image.write('B');
+      image.writeUInt32BE(100, 16);
+      image.writeUInt32BE(50, 20);
+      await halfScaleHost.frame?.(image, 1030);
+    },
+  })).rejects.toThrow(/got 100x50, expected 200x100; ensure Chromium is launched with --force-device-scale-factor/);
 
   const broken: Encoder = {
     async encode() {

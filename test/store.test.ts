@@ -237,3 +237,29 @@ it('opens legacy v1 takes read-only with policy disclosures and prunes unreferen
     await server.close();
   }
 });
+
+it('auto-seeds openProject from latest take per scene in configured order when real takes exist', async () => {
+  const sample = join(sampleRoot, 'studio', 'example');
+  const takes = [
+    { scene: 'deploy', id: 'old', time: new Date('2090-01-01') },
+    { scene: 'deploy', id: 'new', time: new Date('2090-01-03') },
+    { scene: 'intro', id: 'only', time: new Date('2090-01-02') },
+    { scene: 'bonus', id: 'extra', time: new Date('2090-01-04') },
+  ];
+
+  for (const item of takes) {
+    const dir = join(root, 'takes', item.scene, item.id);
+    await cp(sample, dir, { recursive: true });
+    await utimes(join(dir, 'take.json'), item.time, item.time);
+  }
+
+  const store = await openProject(root, 'launch', [], { sceneOrder: ['intro', 'deploy'] });
+  expect(store.project.cut.clips.map(clip => clip.take)).toEqual([
+    'intro@only',
+    'deploy@new',
+    'bonus@extra',
+  ]);
+  expect(store.project.cut.clips[0]?.chapter).toBeUndefined();
+  expect(store.project.cut.clips[1]?.chapter?.title).toBe('Deploy');
+  expect((await store.listTakes()).some(take => take.pin === 'studio@example')).toBe(false);
+});

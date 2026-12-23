@@ -155,6 +155,104 @@ export async function listTakesInRoot(root: string, includeSample = false): Prom
   return results.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 }
 
+/**
+ * Pick the latest recorded take pin per scene under `<root>/takes/`.
+ * Scenes listed in `sceneOrder` come first in declared order, followed by
+ * any remaining recorded scenes ordered chronologically.
+ */
+export async function selectDefaultTakePins(
+  root: string,
+  sceneOrder: readonly string[] = [],
+): Promise<string[]> {
+  const takes = await listTakesInRoot(root, false);
+  const latestByScene = new Map<string, TakeSummary>();
+  for (const take of takes) {
+    if (!latestByScene.has(take.scene)) {
+      latestByScene.set(take.scene, take);
+    }
+  }
+
+  const ordered: string[] = [];
+  const included = new Set<string>();
+  for (const scene of sceneOrder) {
+    const match = latestByScene.get(scene);
+    if (match && !included.has(scene)) {
+      ordered.push(match.pin);
+      included.add(scene);
+    }
+  }
+
+  const remaining = [...latestByScene.values()]
+    .filter(take => !included.has(take.scene))
+    .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.scene.localeCompare(b.scene));
+
+  for (const take of remaining) {
+    ordered.push(take.pin);
+  }
+
+  return ordered;
+}
+
+export interface InitCutOptions {
+  readonly pins?: readonly string[] | undefined;
+  readonly sceneOrder?: readonly string[] | undefined;
+  readonly force?: boolean | undefined;
+}
+
+/**
+ * Create and persist `<root>/cuts/<name>.json` seeded from explicit take pins
+ * or the latest recorded take per scene.
+ */
+export async function initCut(
+  root: string,
+  name: string,
+  options: InitCutOptions = {},
+): Promise<{ path: string; cut: CutManifest; pins: string[] }> {
+  const cutName = NameSchema.parse(name);
+  const directory = join(root, 'cuts');
+  const path = join(directory, `${cutName}.json`);
+  const existing = await readCut(path);
+  if (existing && !options.force) {
+    throw new Error(
+      `Cut "${cutName}" already exists at ${path}. Pass --force to overwrite it.`,
+    );
+  }
+
+  const pins = options.pins?.length
+    ? [...options.pins]
+    : await selectDefaultTakePins(root, options.sceneOrder);
+  if (!pins.length) {
+    throw new Error(
+      `No recorded takes found under ${join(root, 'takes')}. Record a scene first with "cut-studio record <scene>" or pass explicit <scene>@<id> pins.`,
+    );
+  }
+
+  const takes: Record<string, Take> = {};
+  for (const pin of new Set(pins)) {
+    const source = pin === 'studio@example' ? sampleRoot : root;
+    const { take } = await loadTakeFromRoot(source, pin);
+    takes[pin] = take;
+  }
+
+  const cut = CutManifestSchema.parse({
+    schemaVersion: 1,
+    clips: pins.map((pin, index) =>
+      initialClip(pin, takeFor(takes, pin), index ? sceneTitle(pin) : undefined)),
+  });
+  validateCut(cut, takes);
+
+  await mkdir(directory, { recursive: true });
+  const temporary = join(directory, `${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify(cut, null, 2) + '\n', { flag: 'wx' });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+
+  return { path, cut, pins };
+}
+
 async function readCut(path: string) {
   try {
     return CutManifestSchema.parse(JSON.parse(await readFile(path, 'utf8')));
@@ -174,7 +272,16 @@ function activeTakesFor(cut: CutManifest, cache: Record<string, Take>): Record<s
   return active;
 }
 
-export async function openProject(root: string, name: string, pins: string[] = []): Promise<ProjectStore> {
+export interface OpenProjectOptions {
+  readonly sceneOrder?: readonly string[] | undefined;
+}
+
+export async function openProject(
+  root: string,
+  name: string,
+  pins: string[] = [],
+  options: OpenProjectOptions = {},
+): Promise<ProjectStore> {
   const directory = join(root, 'cuts');
   const path = join(directory, `${NameSchema.parse(name)}.json`);
   const saved = await readCut(path);
@@ -182,7 +289,15 @@ export async function openProject(root: string, name: string, pins: string[] = [
     throw new Error('Cut already exists. Omit pins to reopen it.');
   }
 
-  const selected = saved?.clips.map(clip => clip.take) ?? (pins.length ? pins : ['studio@example']);
+  let selected: string[];
+  if (saved) {
+    selected = saved.clips.map(clip => clip.take);
+  } else if (pins.length) {
+    selected = pins;
+  } else {
+    const discovered = await selectDefaultTakePins(root, options.sceneOrder);
+    selected = discovered.length ? discovered : ['studio@example'];
+  }
   const takeCache: Record<string, Take> = {};
   const media = new Map<string, TakeMedia>();
 

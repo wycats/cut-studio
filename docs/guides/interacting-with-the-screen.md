@@ -73,11 +73,11 @@ Every target helper on the scene context returns a standard Playwright `Locator`
 
 | Helper | Resolution | Best used for |
 | --- | --- | --- |
-| `button(name)` | `page.getByRole('button', { name, exact })` | Clicking or awaiting visible buttons (`string` matches exact text; `RegExp` matches patterns) |
-| `link(name)` | `page.getByRole('link', { name, exact })` | Navigation links |
-| `text(content)` | `page.getByText(content, { exact })` | Status text, headings, confirmations |
-| `label(content)` | `page.getByLabel(content, { exact })` | Form inputs and accessible fields |
-| `role(ariaRole, name?)` | `page.getByRole(ariaRole, ...)` | Tabs, dialogs, checkboxes, list items |
+| `button(name, options?)` | `page.getByRole('button', { name, exact })` | Clicking or awaiting visible buttons (`exact: true` by default for strings; pass `{ exact: false }` or a `RegExp` for badged buttons) |
+| `link(name, options?)` | `page.getByRole('link', { name, exact })` | Navigation links (`exact: true` by default for strings) |
+| `text(content, options?)` | `page.getByText(content, { exact })` | Status text, headings, confirmations (`exact: true` by default for strings) |
+| `label(content, options?)` | `page.getByLabel(content, { exact })` | Form inputs and `<select>` controls (`exact: false` by default so wrapped `<label>Name <select>...</select></label>` works with a plain string) |
+| `role(ariaRole, name?, options?)` | `page.getByRole(ariaRole, ...)` | Tabs, dialogs, checkboxes, list items (`exact: true` by default for string names) |
 | `testId(id)` | `page.getByTestId(id)` | Elements with explicit `data-testid` hooks |
 | `css(selector)` | `page.locator(selector)` | Explicit CSS selector escape hatch |
 | `region(id)` | Resolves a declared, host, capability, or `[data-cut-region]` region | Scoping clicks or waits inside a tracked region (e.g. `region('editor-right').getByRole('tab', { name: /test/ })`) |
@@ -92,6 +92,7 @@ All target methods are bound to the scene context so destructuring (`async run({
 | --- | --- |
 | `await click(target)` | Performs a trusted pointer click, records `{ kind: 'press', x, y }` for optional press rings, and verifies recorder health. |
 | `await fill(target, value)` | Fills an input or textarea while keeping recorder health checks active. |
+| `await select(target, value)` | Selects one or more `<option>` entries on a `<select>` control by value, `{ label }`, or `{ index }` (no press ring) while keeping recorder health checks active. |
 | `await key(combo, target?)` | Presses a keyboard shortcut (`'Enter'`, `'Escape'`, `'Meta+K'`) on `target` or the focused page. |
 | `await hold(ms)` | Deliberate authored screen time (pauses in bounded increments with recorder health checks). Plays at `1×` by default unless wrapped in `idle` or sped up later in Studio. |
 | `mark(name, label?)` | Records a named timeline anchor in `events.jsonl` that Studio can snap captions, spotlights, and punch-ins to. |
@@ -111,7 +112,7 @@ await waitFor(button('Approve'), 'detached');
 
 All six states accept an optional `{ timeoutMs }` third argument (default `10_000` ms).
 
-In `preflight` and snapshot `prepare`, the scene provides the same target helpers, `waitFor`, and uninstrumented `click`/`fill`/`key` without editorial pacing (`idle`, `realtime`, `hold`, `mark`), since snapshots capture a single state rather than a timed performance.
+In `preflight` and snapshot `prepare`, the scene provides the same target helpers, `waitFor`, and uninstrumented `click`/`fill`/`select`/`key` without editorial pacing (`idle`, `realtime`, `hold`, `mark`), since snapshots capture a single state rather than a timed performance.
 
 ## 3. Default pacing intent: `idle` vs. `realtime`
 
@@ -148,7 +149,7 @@ When consecutive operations run on a `realtime(reason)` handle with the same `re
   await idle('model').run(() => turn.waitForResponse({ expectText: /approval/i }));
   await realtime('command').run(() => workbench.command('View: Focus Second Editor Group'));
   ```
-- **Uninterrupted `idle` invariant:** `idle(reason)` intentionally exposes only `.waitFor(...)` and `.run(...)` (not `.click()`), and calling `click()`, `fill()`, `key()`, or `mark()` inside an active `idle(...)` throws immediately. Likewise, nesting `idle` and `realtime` throws rather than emitting ambiguous overlapping spans.
+- **Uninterrupted `idle` invariant:** `idle(reason)` intentionally exposes only `.waitFor(...)` and `.run(...)` (not `.click()`), and calling `click()`, `fill()`, `select()`, `key()`, or `mark()` inside an active `idle(...)` throws immediately. Likewise, nesting `idle` and `realtime` throws rather than emitting ambiguous overlapping spans.
 
 ## 4. Observations: `regions` and `code: monaco(...)`
 

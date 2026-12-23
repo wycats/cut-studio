@@ -244,7 +244,7 @@ export function resolveProjectPaths(
   const defaultCut = overrides.cut
     ?? (process.env.CUT_STUDIO_CUT || undefined)
     ?? config?.defaultCut
-    ?? 'example';
+    ?? (config ? 'default' : 'example');
 
   return {
     root,

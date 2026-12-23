@@ -48,8 +48,15 @@ export class Sequence {
   }
 
   async frame(png: Buffer, timestamp: number, width: number, height: number) {
-    if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
-      throw new Error('Capture resolution differs from native viewport');
+    const actualWidth = png.length >= 24 ? png.readUInt32BE(16) : 0;
+    const actualHeight = png.length >= 24 ? png.readUInt32BE(20) : 0;
+    if (actualWidth !== width || actualHeight !== height) {
+      const scaleHint = actualWidth > 0 && actualWidth * 2 === width && actualHeight * 2 === height
+        ? '; ensure Chromium is launched with --force-device-scale-factor matching deviceScaleFactor'
+        : '';
+      throw new Error(
+        `Capture resolution differs from native viewport (got ${actualWidth}x${actualHeight}, expected ${width}x${height}${scaleHint})`,
+      );
     }
 
     // CDP compositor wall-clock timestamps can jitter backwards slightly (e.g. NTP/display-vsync step).
