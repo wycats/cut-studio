@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   CodeMapSchema,
   CutManifestSchema,
@@ -44,6 +45,7 @@ import {
   planFrames,
   runScene,
 } from '../src/node/index.ts';
+import { initStudioWasmSync } from '../src/studio-ui/core.ts';
 import { StudioStore } from '../src/studio-ui/state/store.ts';
 import {
   defineVscodeSnapshot,
@@ -51,6 +53,10 @@ import {
   type StageHost,
   type StageSession,
 } from '../src/vscode/index.ts';
+
+beforeAll(() => {
+  initStudioWasmSync(readFileSync(new URL('../src/wasm/cut_studio_wasm_bg.wasm', import.meta.url)));
+});
 
 function fakePng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(24);

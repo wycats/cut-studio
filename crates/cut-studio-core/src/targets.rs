@@ -182,15 +182,13 @@ fn parse_line_col(part: &str) -> Option<(u32, Option<u32>)> {
 }
 
 pub fn parse_line_target(target: &str) -> Option<LineRangeTarget> {
-    let (pane, rest) = if let Some(after) = target.strip_prefix("lines:") {
-        (None, after)
-    } else if let Some((p, after)) = target.split_once(":lines:") {
+    let (pane, rest) = if let Some((p, after)) = target.split_once(":lines:") {
         if !is_valid_name(p) {
             return None;
         }
         (Some(p.to_string()), after)
     } else {
-        return None;
+        (None, target.strip_prefix("lines:")?)
     };
 
     let (start_line, start_col, end_line, end_col) =

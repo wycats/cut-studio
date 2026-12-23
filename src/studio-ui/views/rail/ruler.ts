@@ -1,4 +1,4 @@
-import { clipSourceDurationMs, takeMarkers, type Take } from '../../../core/index.ts';
+import { clipSourceDurationMs, takeMarkers, type Take } from '../../core.ts';
 import { button, element, input, time } from '../../dom.ts';
 import type { DerivedState } from '../../state/derive.ts';
 import type { StudioStore } from '../../state/store.ts';

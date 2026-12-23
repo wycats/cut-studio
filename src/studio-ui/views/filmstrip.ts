@@ -1,5 +1,5 @@
 import { expect } from '../../expect.ts';
-import { palettes, sceneTitle, type ResolvedClip } from '../../core/index.ts';
+import { palettes, sceneTitle, type ResolvedClip } from '../core.ts';
 import { activeElement, button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import type { StudioStore } from '../state/store.ts';

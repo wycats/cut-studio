@@ -1,4 +1,4 @@
-import { clipSourceDurationMs, takeMarkers } from '../../core/index.ts';
+import { clipSourceDurationMs, takeMarkers } from '../core.ts';
 import { element, time } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { idleMode, isPlaying } from '../state/mode.ts';

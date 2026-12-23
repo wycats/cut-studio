@@ -6,7 +6,7 @@ import {
   type ResolvedClip,
   type ResolvedPresentation,
   type Take,
-} from '../core/index.ts';
+} from './core.ts';
 
 export const trackNames = {
   captions: 'Caption',

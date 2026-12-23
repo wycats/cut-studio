@@ -1,4 +1,4 @@
-import type { CutManifest, Interval } from '../../core/index.ts';
+import type { CutManifest, Interval } from '../core.ts';
 import type { Track } from '../policy.ts';
 
 export type Edge = keyof Interval;

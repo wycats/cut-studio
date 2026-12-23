@@ -15,7 +15,7 @@ import {
   type Rect,
   type Take,
   type TimelineFrameState,
-} from '../../core/index.ts';
+} from '../core.ts';
 import { place } from '../dom.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import type { Selection } from '../state/history.ts';

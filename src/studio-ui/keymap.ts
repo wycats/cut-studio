@@ -1,4 +1,4 @@
-import { fps } from '../core/index.ts';
+import { fps } from './core.ts';
 import type { Mode } from './state/mode.ts';
 import type { StudioStore } from './state/store.ts';
 

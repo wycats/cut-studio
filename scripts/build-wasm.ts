@@ -1,14 +1,13 @@
 import { execFile } from 'node:child_process';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { readFile } from 'node:fs/promises';
 
 const run = promisify(execFile);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const outDir = join(root, 'dist', 'wasm');
+const outDir = join(root, 'src', 'wasm');
 
 await run(
   'cargo',
@@ -39,11 +38,16 @@ await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 
 await run('wasm-bindgen', [wasmInput, '--target', 'web', '--out-dir', outDir], { cwd: root });
+// Remove wasm-bindgen's generated .gitignore/package.json so src/wasm/ stays a clean workspace module.
+await Promise.all([
+  rm(join(outDir, '.gitignore'), { force: true }),
+  rm(join(outDir, 'package.json'), { force: true }),
+]);
 
 const wasmOut = join(outDir, 'cut_studio_wasm_bg.wasm');
 const [{ size: rawBytes }, bytes] = await Promise.all([stat(wasmOut), readFile(wasmOut)]);
 const gzBytes = gzipSync(bytes, { level: 9 }).length;
 
 console.log(
-  `Built cut-studio-wasm into dist/wasm/ (${(rawBytes / 1024).toFixed(1)} KB raw, ${(gzBytes / 1024).toFixed(1)} KB gzipped)`,
+  `Built cut-studio-wasm into src/wasm/ (${(rawBytes / 1024).toFixed(1)} KB raw, ${(gzBytes / 1024).toFixed(1)} KB gzipped)`,
 );

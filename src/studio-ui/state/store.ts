@@ -1,8 +1,8 @@
 import { expect } from '../../expect.ts';
 import {
-  CutManifestSchema,
   clipSourceDurationMs,
   intervalAtPlayhead,
+  parseCut,
   resizeStillClip,
   settledOpeningTime,
   sourceToOutput,
@@ -12,7 +12,7 @@ import {
   type Interval,
   type StudioProject,
   type Take,
-} from '../../core/index.ts';
+} from '../core.ts';
 import { fieldMaxLength, isStageFieldEditable, type StageField } from '../policy.ts';
 import {
   derive,
@@ -216,11 +216,10 @@ export class StudioStore {
     const draft = structuredClone(this.doc.cut);
     try {
       change(draft);
-      const parsed = CutManifestSchema.safeParse(draft);
-      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message);
+      const parsed = parseCut(draft);
 
-      validateCut(parsed.data, this.doc.takes);
-      this.doc.cut = parsed.data;
+      validateCut(parsed, this.doc.takes);
+      this.doc.cut = parsed;
       this.doc.conflict = null;
       this.session.errorStatus = '';
       this.session.selection = nextSelection;

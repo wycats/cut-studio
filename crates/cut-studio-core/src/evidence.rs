@@ -65,12 +65,12 @@ pub fn is_valid_target(s: &str) -> bool {
         return true;
     }
 
-    let rest = if let Some(after) = s.strip_prefix("lines:") {
-        after
-    } else if let Some((pane, after)) = s.split_once(":lines:") {
+    let rest = if let Some((pane, after)) = s.split_once(":lines:") {
         if !is_valid_name(pane) {
             return false;
         }
+        after
+    } else if let Some(after) = s.strip_prefix("lines:") {
         after
     } else {
         return false;

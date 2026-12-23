@@ -32,6 +32,7 @@ import {
   summarizeTakeManifest,
   takeFor,
   takeMarkers,
+  textLimits,
   validateCut,
   webVtt,
   type CodeMap,
@@ -41,6 +42,7 @@ import {
   type Takes,
   type TimelineFrameState,
 } from '../src/core/index.ts';
+import { textLimits as studioTextLimits } from '../src/studio-ui/core.ts';
 
 interface WasmCompositionInstance {
   free(): void;
@@ -112,7 +114,7 @@ interface CutStudioWasmModule {
 }
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const wasmDir = join(repoRoot, 'dist', 'wasm');
+const wasmDir = join(repoRoot, 'src', 'wasm');
 const wasmJsPath = join(wasmDir, 'cut_studio_wasm.js');
 const wasmBinPath = join(wasmDir, 'cut_studio_wasm_bg.wasm');
 
@@ -462,7 +464,22 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       ],
       symbols: [],
     };
-    const codeMap: CodeMap = { mode: 'multi', panes: { left: leftPane, right: rightPane } };
+    const linesPane: CodeSurface = {
+      file: 'src/lines.ts',
+      x: 0.52,
+      width: 0.42,
+      textX: 0.55,
+      charWidth: 0.01,
+      lines: [
+        { line: 1, y: 0.55, height: 0.05, text: 'export const ok = true;' },
+        { line: 2, y: 0.6, height: 0.05, text: 'export const done = true;' },
+      ],
+      symbols: [],
+    };
+    const codeMap: CodeMap = {
+      mode: 'multi',
+      panes: { left: leftPane, right: rightPane, lines: linesPane },
+    };
     take.code = codeMap;
 
     const sampleRegion = Object.keys(take.bounds[0]?.boxes ?? {})[0] ?? 'sidebar';
@@ -475,6 +492,8 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       'left:lines:10-12',
       'right:lines:1:8-2:12',
       'right:lines:3:3-4:8',
+      'lines:lines:1',
+      'lines:lines:1-2',
       'bad:target:syntax',
       '',
     ];
@@ -673,6 +692,15 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       const narrowGlyphs = wasm.measureGeistPx('iiiiiiiiii', 24, 430, 0);
       const wideGlyphs = wasm.measureGeistPx('WWWWWWWWWW', 24, 430, 0);
       expect(wideGlyphs).toBeGreaterThan(narrowGlyphs * 3.0);
+
+      // 4. Studio UI textLimits stay aligned with core/Rust validator limits
+      expect(studioTextLimits).toEqual(textLimits);
+
+      // 5. Cut validator accepts code targets for panes named "lines"
+      const linesPaneCut = structuredClone(cut);
+      linesPaneCut.clips[0]!.spotlights = [{ startMs: 0, endMs: 500, target: 'lines:lines:1' }];
+      const parsedLinesCut = JSON.parse(wasm.parseCutJson(JSON.stringify(linesPaneCut))) as CutManifest;
+      expect(parsedLinesCut.clips[0]?.spotlights[0]?.target).toBe('lines:lines:1');
     } finally {
       rustComp.free();
     }
