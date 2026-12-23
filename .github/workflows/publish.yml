@@ -36,6 +36,16 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.106
+
       - name: Install FFmpeg
         run: |
           sudo apt-get update
@@ -50,6 +60,7 @@ jobs:
       - name: Build, typecheck, and run unit tests
         run: |
           pnpm run build
+          pnpm run build:wasm
           pnpm run typecheck
           pnpm run test
 
