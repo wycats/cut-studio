@@ -7,9 +7,10 @@ import {
   type CutManifest,
   type ResolvedClip,
   type ResolvedPresentation,
+  type StudioComposition,
   type Take,
   type TimelineFrameState,
-} from '../../core/index.ts';
+} from '../core.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
 import type { Edge, Selection } from './history.ts';
 import { activeTool, type Mode } from './mode.ts';
@@ -67,7 +68,7 @@ export interface DerivedState {
 let cachedCut: CutManifest | undefined;
 let cachedTakes: Record<string, Take> | undefined;
 let cachedTakesCount = -1;
-let cachedComposition: Composition | undefined;
+let cachedComposition: StudioComposition | undefined;
 
 function getComposition(cut: CutManifest, takes: Record<string, Take>): Composition {
   const takesCount = Object.keys(takes).length;
@@ -80,10 +81,12 @@ function getComposition(cut: CutManifest, takes: Record<string, Take>): Composit
     return cachedComposition;
   }
 
+  const next = compose(cut, takes);
+  cachedComposition?.free();
   cachedCut = cut;
   cachedTakes = takes;
   cachedTakesCount = takesCount;
-  cachedComposition = compose(cut, takes);
+  cachedComposition = next;
   return cachedComposition;
 }
 

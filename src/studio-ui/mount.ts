@@ -1,5 +1,5 @@
-import './browser-validation.ts';
 import { httpStudioClient, type StudioClient } from './client.ts';
+import { initStudioWasm } from './core.ts';
 import { setStudioDomRoot, type StudioDomRoot } from './dom.ts';
 import { setupKeymap } from './keymap.ts';
 import { setupPersistence } from './state/persistence.ts';
@@ -21,6 +21,7 @@ export interface MountedStudio {
 export interface MountStudioOptions {
   readonly client: StudioClient;
   readonly root: StudioDomRoot;
+  readonly wasmUrl?: string | URL;
 }
 
 export interface MountShadowStudioOptions {
@@ -28,6 +29,7 @@ export interface MountShadowStudioOptions {
   readonly client: StudioClient;
   readonly html: string;
   readonly css: string;
+  readonly wasmUrl?: string | URL;
 }
 
 export function extractBodyMarkup(html: string): string {
@@ -35,7 +37,8 @@ export function extractBodyMarkup(html: string): string {
   return match?.[1] ?? html;
 }
 
-export async function mountStudio({ client, root }: MountStudioOptions): Promise<MountedStudio> {
+export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions): Promise<MountedStudio> {
+  await initStudioWasm(wasmUrl);
   setStudioDomRoot(root);
 
   const loaded = await client.loadProject();
@@ -92,6 +95,7 @@ export async function mountShadowStudio({
   client,
   html,
   css,
+  wasmUrl,
 }: MountShadowStudioOptions): Promise<MountedStudio> {
   const shadow = container.shadowRoot ?? container.attachShadow({ mode: 'open' });
   const sheet = new CSSStyleSheet();
@@ -99,7 +103,7 @@ export async function mountShadowStudio({
   shadow.adoptedStyleSheets = [sheet];
   shadow.innerHTML = extractBodyMarkup(html);
 
-  return mountStudio({ client, root: shadow });
+  return mountStudio({ client, root: shadow, ...(wasmUrl !== undefined ? { wasmUrl } : {}) });
 }
 
 export { httpStudioClient, type StudioClient };

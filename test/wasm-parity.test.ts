@@ -112,7 +112,7 @@ interface CutStudioWasmModule {
 }
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const wasmDir = join(repoRoot, 'dist', 'wasm');
+const wasmDir = join(repoRoot, 'src', 'wasm');
 const wasmJsPath = join(wasmDir, 'cut_studio_wasm.js');
 const wasmBinPath = join(wasmDir, 'cut_studio_wasm_bg.wasm');
 

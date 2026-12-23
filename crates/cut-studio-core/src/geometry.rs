@@ -13,7 +13,6 @@ pub type PixelRect = Rect;
 pub type CanvasRect = Rect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProjectionView {
     pub crop: PixelRect,
     pub viewport: CanvasRect,

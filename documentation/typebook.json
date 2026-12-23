@@ -16,6 +16,10 @@
     {
       "from": "docs/media",
       "to": "doc-media"
+    },
+    {
+      "from": "src/wasm",
+      "to": "_wasm"
     }
   ],
   "sections": [

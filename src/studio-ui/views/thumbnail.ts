@@ -1,4 +1,4 @@
-import type { TakeSummary } from '../../core/index.ts';
+import type { TakeSummary } from '../core.ts';
 
 export function createThumbnail(
   pin: string,

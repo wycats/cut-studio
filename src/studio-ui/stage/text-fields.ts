@@ -1,9 +1,9 @@
 import {
   canvas,
   clipSourceDurationMs,
-  overlayLayout,
   subtitleLeading,
-} from '../../core/index.ts';
+  type OverlayLayoutMetrics,
+} from '../core.ts';
 import { activeElement, element, focusStagePart } from '../dom.ts';
 import { fieldMaxLength, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
@@ -75,7 +75,7 @@ export function mountTextFields(store: StudioStore) {
     finish(event.key === 'Enter', true);
   };
 
-  function positionEditor(field: StageField, labels: ReturnType<typeof overlayLayout>) {
+  function positionEditor(field: StageField, labels: OverlayLayoutMetrics) {
     const { x, y, size, width, anchor, weight } = labels[field];
     const subtitle = field === 'subtitle';
     const leading = subtitle ? subtitleLeading : 1.2;
@@ -92,7 +92,7 @@ export function mountTextFields(store: StudioStore) {
 
     editor.maxLength = fieldMaxLength[field] + (second ? 1 : 0);
     editor.style.fontWeight = String(weight);
-    editor.style.letterSpacing = field === 'chapter' ? labels.chapter.tracking : '';
+    editor.style.letterSpacing = field === 'chapter' ? (labels.chapter.tracking ?? '') : '';
     editor.style.textAlign = anchor === 'start' ? 'left' : 'center';
     editor.style.transform = anchor === 'start' ? '' : 'translateX(-50%)';
     editor.style.left = `${x / canvas.width * 100}%`;
@@ -104,7 +104,7 @@ export function mountTextFields(store: StudioStore) {
     editor.style.width = subtitle ? editor.style.maxWidth : '';
   }
 
-  function update(derived: DerivedState, labels: ReturnType<typeof overlayLayout>) {
+  function update(derived: DerivedState, labels: OverlayLayoutMetrics) {
     const mode = store.session.mode;
     const tool = activeTool(mode);
     const playing = isPlaying(mode);

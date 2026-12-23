@@ -6,7 +6,7 @@ import {
   targetBoxAt,
   type Clip,
   type Take,
-} from '../../../core/index.ts';
+} from '../../core.ts';
 import { selectedItem } from '../../state/derive.ts';
 import type { Edge, Selection } from '../../state/history.ts';
 import type { StudioStore } from '../../state/store.ts';

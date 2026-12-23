@@ -59,8 +59,8 @@ jobs:
 
       - name: Build, typecheck, and run unit tests
         run: |
-          pnpm run build
           pnpm run build:wasm
+          pnpm run build
           pnpm run typecheck
           pnpm run test
 

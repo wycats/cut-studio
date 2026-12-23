@@ -19,7 +19,7 @@ import {
   textLimits,
   type Clip,
   type Take,
-} from '../../core/index.ts';
+} from '../core.ts';
 import { activeElement, button, element, input, seconds, time, toolHost } from '../dom.ts';
 import { trackNames } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
@@ -215,7 +215,7 @@ export function mountInspector(store: StudioStore) {
       chapterSubtitle: subtitleText,
       toc: chapterOutline(store.doc.cut, derived.frame.clipIndex, title),
       chapterOpacity: 1,
-    }, undefined, 'thumbnail-wash');
+    }, 'thumbnail-wash', 'thumbnail-product');
     if (svg !== lastThumbnailSvg) {
       lastThumbnailSvg = svg;
       showOpeningBtn.innerHTML = svg;

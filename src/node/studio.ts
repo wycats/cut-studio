@@ -70,7 +70,7 @@ export async function startStudio(store: ProjectStore, port = 0) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'");
     if (!allowedHost(req.headers.host) || !allowedOrigin(req.headers.origin, req.headers.host)) {
       res.writeHead(403).end();
       return;

@@ -1,13 +1,13 @@
 import {
-  CutManifestSchema,
-  StudioProjectSchema,
-  TakeSchema,
-  TakeSummarySchema,
+  parseCut,
+  parseProject,
+  parseTake,
+  parseTakeSummaries,
   type CutManifest,
   type StudioProject,
   type Take,
   type TakeSummary,
-} from '../core/index.ts';
+} from './core.ts';
 
 export interface ProjectSnapshot {
   project: StudioProject;
@@ -41,7 +41,7 @@ export const httpStudioClient: StudioClient = {
     if (!response.ok) throw new Error(await response.text());
 
     const revision = response.headers.get('etag')?.replace(/^"|"$/g, '') ?? '';
-    const project = StudioProjectSchema.parse(await response.json());
+    const project = parseProject(await response.json());
     return { project, revision };
   },
 
@@ -66,7 +66,7 @@ export const httpStudioClient: StudioClient = {
           cut?: unknown;
           revision?: string;
         };
-        if (payload.cut) diskCut = CutManifestSchema.parse(payload.cut);
+        if (payload.cut) diskCut = parseCut(payload.cut);
         if (payload.revision) diskRevision = payload.revision;
         if (payload.message) message = `${payload.message} — choose an action.`;
       } catch {
@@ -79,7 +79,7 @@ export const httpStudioClient: StudioClient = {
     if (!response.ok) throw new Error(await response.text());
 
     const nextRevision = response.headers.get('etag')?.replace(/^"|"$/g, '') ?? expectedRevision ?? '';
-    const savedCut = CutManifestSchema.parse(await response.json());
+    const savedCut = parseCut(await response.json());
     return { kind: 'saved', cut: savedCut, revision: nextRevision };
   },
 
@@ -87,14 +87,14 @@ export const httpStudioClient: StudioClient = {
     const response = await fetch('/api/takes', signal ? { signal } : undefined);
     if (!response.ok) throw new Error('Library unavailable');
 
-    return TakeSummarySchema.array().parse(await response.json());
+    return parseTakeSummaries(await response.json());
   },
 
   async loadTake(pin) {
     const response = await fetch(`/api/takes/${encodeURIComponent(pin)}`);
     if (!response.ok) throw new Error('Take unavailable');
 
-    return TakeSchema.parse(await response.json());
+    return parseTake(await response.json());
   },
 
   mediaUrl(pin) {

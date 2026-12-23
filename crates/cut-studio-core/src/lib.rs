@@ -52,9 +52,9 @@ pub use legacy_v1::{
     PREVIEW_LABEL, parse_take_files, summarize_take_manifest, translate_v1_take,
 };
 pub use overlay::{
-    BoundaryPill, CaptionOverlay, LabelMetrics, OpeningCard, OpeningMarker, OpeningRow,
-    OverlayLayoutMetrics, OverlayScene, PaletteColors, PressRingOverlay, RadialWash, RoundedRect,
-    SUBTITLE_LEADING, SpotlightOverlay, SvgProjectionOptions, TextAnchor, TextRun,
+    BoundaryPill, CaptionOverlay, LabelMetrics, LayoutRowMetrics, OpeningCard, OpeningMarker,
+    OpeningRow, OverlayLayoutMetrics, OverlayScene, PaletteColors, PressRingOverlay, RadialWash,
+    RoundedRect, SUBTITLE_LEADING, SpotlightOverlay, SvgProjectionOptions, TextAnchor, TextRun,
     build_overlay_scene, overlay_layout, palette_colors, project_overlay_svg, render_overlay,
 };
 pub use targets::{

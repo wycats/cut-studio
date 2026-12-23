@@ -3,13 +3,16 @@ use wasm_bindgen::prelude::*;
 
 use cut_studio_core::{
     BoundFrame, Clip, CodeMap, CodeSurface, Composition, CutManifest, EvidenceEvent, GeistMetrics,
-    Interval, OverlayScene, ProjectionView, SvgProjectionOptions, Take, Takes, Target, TargetValue,
-    TrackKey, available_latency, build_overlay_scene, compose, describe_target,
-    editable_trim_limits, evaluate_cut_at, format_target, hit_test_code_cursor,
-    hit_test_code_panes, initial_clip, latency_windows, layout, output_to_source, overlay_layout,
-    parse_take_files, parse_target, plan_frames, project_overlay_svg, protected_windows,
-    render_overlay, resize_still_clip, resolve_presentation, resolve_target, source_to_output,
-    still_duration_floor_ms, summarize_take_manifest, take_markers, validate_cut, webvtt,
+    Interval, LineRangeTarget, NormalizedRect, OverlayScene, ProjectionView, ProtectedWindow,
+    SingleCodeMap, StudioProject, SvgProjectionOptions, Take, TakeSummary, Takes, Target,
+    TargetValue, TrackKey, available_latency, box_at, build_overlay_scene, chapter_outline,
+    code_lines_box, code_range_boxes, compose, describe_target, editable_trim_limits,
+    evaluate_cut_at, format_line_target, format_target, hit_test_code_cursor, hit_test_code_panes,
+    initial_clip, latency_windows, layout, output_to_source, overlay_layout,
+    overridden_realtime_reasons, parse_line_target, parse_take_files, parse_target, plan_frames,
+    project, project_overlay_svg, protected_windows, render_overlay, resize_still_clip,
+    resolve_presentation, resolve_target, source_to_output, still_duration_floor_ms,
+    summarize_take_manifest, take_markers, target_box_at, validate_cut, webvtt,
 };
 
 fn to_js_err(err: impl std::fmt::Display) -> JsValue {
@@ -149,6 +152,19 @@ pub fn parse_take_json(raw: &str) -> Result<String, JsValue> {
     let mut take: Take = from_json(raw)?;
     take.normalize().map_err(to_js_err)?;
     to_json(&take)
+}
+
+#[wasm_bindgen(js_name = parseProjectJson)]
+pub fn parse_project_json(raw: &str) -> Result<String, JsValue> {
+    let mut project: StudioProject = from_json(raw)?;
+    project.normalize().map_err(to_js_err)?;
+    to_json(&project)
+}
+
+#[wasm_bindgen(js_name = parseTakeSummariesJson)]
+pub fn parse_take_summaries_json(raw: &str) -> Result<String, JsValue> {
+    let summaries: Vec<TakeSummary> = from_json(raw)?;
+    to_json(&summaries)
 }
 
 #[derive(Deserialize)]
@@ -388,6 +404,22 @@ pub fn resolve_target_json(take_json: &str, target_json: &str, t: f64) -> Result
     to_json(&resolve_target(&take, &target, t))
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SurfaceOrSingle {
+    Single(SingleCodeMap),
+    Surface(CodeSurface),
+}
+
+impl SurfaceOrSingle {
+    fn into_surface(self) -> CodeSurface {
+        match self {
+            SurfaceOrSingle::Single(single) => single.as_surface(),
+            SurfaceOrSingle::Surface(surface) => surface,
+        }
+    }
+}
+
 #[wasm_bindgen(js_name = hitTestCodeCursorJson)]
 pub fn hit_test_code_cursor_json(
     surface_json: &str,
@@ -396,7 +428,7 @@ pub fn hit_test_code_cursor_json(
     canvas_x: f64,
     canvas_y: f64,
 ) -> Result<String, JsValue> {
-    let surface: CodeSurface = from_json(surface_json)?;
+    let surface: CodeSurface = from_json::<SurfaceOrSingle>(surface_json)?.into_surface();
     let take: Take = from_json(take_json)?;
     let view: ProjectionView = from_json(view_json)?;
     to_json(&hit_test_code_cursor(
@@ -428,4 +460,82 @@ pub fn parse_bound_frame_json(raw: &str) -> Result<String, JsValue> {
 #[wasm_bindgen(js_name = measureGeistPx)]
 pub fn measure_geist_px(text: &str, font_size: f64, weight: f32, tracking_em: f32) -> f64 {
     GeistMetrics::measure_px(text, font_size, weight, tracking_em)
+}
+
+#[wasm_bindgen(js_name = overriddenRealtimeReasonsJson)]
+pub fn overridden_realtime_reasons_json(
+    span_json: &str,
+    windows_json: &str,
+) -> Result<String, JsValue> {
+    let span: Interval = from_json::<IntervalLike>(span_json)?.into();
+    let windows: Vec<ProtectedWindow> = from_json(windows_json)?;
+    to_json(&overridden_realtime_reasons(span, &windows))
+}
+
+#[wasm_bindgen(js_name = chapterOutlineJson)]
+pub fn chapter_outline_json(
+    cut_json: &str,
+    current: usize,
+    title: &str,
+) -> Result<String, JsValue> {
+    let cut: CutManifest = from_json(cut_json)?;
+    to_json(&chapter_outline(&cut, current, title))
+}
+
+#[wasm_bindgen(js_name = parseLineTargetJson)]
+pub fn parse_line_target_json(raw: &str) -> Result<String, JsValue> {
+    to_json(&parse_line_target(raw))
+}
+
+#[wasm_bindgen(js_name = formatLineTarget)]
+pub fn format_line_target_wasm(
+    start_line: u32,
+    end_line: u32,
+    start_col: Option<u32>,
+    end_col: Option<u32>,
+    pane: Option<String>,
+) -> String {
+    format_line_target(start_line, end_line, start_col, end_col, pane.as_deref())
+}
+
+#[wasm_bindgen(js_name = boxAtJson)]
+pub fn box_at_json(frames_json: &str, target: &str, t: f64) -> Result<String, JsValue> {
+    let frames: Vec<BoundFrame> = from_json(frames_json)?;
+    to_json(&box_at(&frames, target, t))
+}
+
+#[wasm_bindgen(js_name = targetBoxAtJson)]
+pub fn target_box_at_json(take_json: &str, target_json: &str, t: f64) -> Result<String, JsValue> {
+    let take: Take = from_json(take_json)?;
+    let target: TargetValue = from_json(target_json)?;
+    to_json(&target_box_at(&take, &target, t))
+}
+
+#[wasm_bindgen(js_name = codeLinesBoxJson)]
+pub fn code_lines_box_json(
+    surface_json: &str,
+    start_line: u32,
+    end_line: u32,
+) -> Result<String, JsValue> {
+    let surface: CodeSurface = from_json::<SurfaceOrSingle>(surface_json)?.into_surface();
+    to_json(&code_lines_box(&surface, start_line, end_line))
+}
+
+#[wasm_bindgen(js_name = codeRangeBoxesJson)]
+pub fn code_range_boxes_json(surface_json: &str, range_json: &str) -> Result<String, JsValue> {
+    let surface: CodeSurface = from_json::<SurfaceOrSingle>(surface_json)?.into_surface();
+    let range: LineRangeTarget = from_json(range_json)?;
+    to_json(&code_range_boxes(&surface, &range))
+}
+
+#[wasm_bindgen(js_name = projectRectJson)]
+pub fn project_rect_json(
+    rect_json: &str,
+    take_json: &str,
+    view_json: &str,
+) -> Result<String, JsValue> {
+    let rect: NormalizedRect = from_json(rect_json)?;
+    let take: Take = from_json(take_json)?;
+    let view: ProjectionView = from_json(view_json)?;
+    to_json(&project(rect, &take, view))
 }
