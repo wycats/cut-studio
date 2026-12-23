@@ -114,10 +114,10 @@ export const fps = 30 as const;
 export const canvas = { width: 1280, height: 720 } as const;
 export const subtitleLeading = 1.32;
 export const textLimits = {
-  caption: 140,
+  caption: 86,
   chapterTitle: 60,
-  chapterSubtitle: 160,
-  boundary: 60,
+  chapterSubtitle: 120,
+  boundary: 48,
 } as const;
 
 export const palettes = {
@@ -293,10 +293,42 @@ export function renderOverlay(
   });
 }
 
+interface CachedPresentation {
+  readonly boundary: Clip['boundary'];
+  readonly tint: Clip['tint'];
+  readonly result: ResolvedPresentation;
+}
+
+const presentationCache = new WeakMap<Clip, WeakMap<Take, CachedPresentation>>();
+const takeMarkersCache = new WeakMap<Take, TakeMarker[]>();
+
+function takeWithoutBounds(take: Take): Take {
+  return { ...take, bounds: [], code: undefined };
+}
+
+function takeMetadataOnly(take: Take): Take {
+  return { ...take, bounds: [], events: [], code: undefined };
+}
+
 export function resolvePresentation(clip: Clip, take: Take): ResolvedPresentation {
-  return JSON.parse(
-    callWasm(() => resolvePresentationJson(JSON.stringify(clip), JSON.stringify(take))),
+  let byTake = presentationCache.get(clip);
+  const cached = byTake?.get(take);
+  if (cached && cached.boundary === clip.boundary && cached.tint === clip.tint) {
+    return cached.result;
+  }
+
+  const result = JSON.parse(
+    callWasm(() =>
+      resolvePresentationJson(JSON.stringify(clip), JSON.stringify(takeMetadataOnly(take))),
+    ),
   ) as ResolvedPresentation;
+
+  if (!byTake) {
+    byTake = new WeakMap();
+    presentationCache.set(clip, byTake);
+  }
+  byTake.set(take, { boundary: clip.boundary, tint: clip.tint, result });
+  return result;
 }
 
 export function chapterOutline(
@@ -352,7 +384,14 @@ export function overriddenRealtimeReasons(
 }
 
 export function takeMarkers(take: Take): TakeMarker[] {
-  return JSON.parse(callWasm(() => takeMarkersJson(JSON.stringify(take)))) as TakeMarker[];
+  const cached = takeMarkersCache.get(take);
+  if (cached) return cached;
+
+  const markers = JSON.parse(
+    callWasm(() => takeMarkersJson(JSON.stringify(takeWithoutBounds(take)))),
+  ) as TakeMarker[];
+  takeMarkersCache.set(take, markers);
+  return markers;
 }
 
 export function initialClip(pin: string, take: Take, title?: string): Clip {
@@ -471,7 +510,13 @@ export function codeRangeBoxes(surface: CodeSurface, range: LineRangeTarget): Re
 
 export function project(rect: Rect, take: Take, view: ProjectionView): Rect {
   return JSON.parse(
-    callWasm(() => projectRectJson(JSON.stringify(rect), JSON.stringify(take), JSON.stringify(view))),
+    callWasm(() =>
+      projectRectJson(
+        JSON.stringify(rect),
+        JSON.stringify(takeMetadataOnly(take)),
+        JSON.stringify(view),
+      ),
+    ),
   ) as Rect;
 }
 
@@ -487,7 +532,7 @@ export function hitTestCodeCursor(
       callWasm(() =>
         hitTestCodeCursorJson(
           JSON.stringify(surface),
-          JSON.stringify(take),
+          JSON.stringify(takeMetadataOnly(take)),
           JSON.stringify(view),
           canvasX,
           canvasY,
@@ -509,7 +554,7 @@ export function hitTestCodePanes(
       callWasm(() =>
         hitTestCodePanesJson(
           JSON.stringify(code),
-          JSON.stringify(take),
+          JSON.stringify(takeMetadataOnly(take)),
           JSON.stringify(view),
           canvasX,
           canvasY,
@@ -584,8 +629,11 @@ export function codePanes(code: CodeMap): readonly CodePaneEntry[] {
 export function codeSurfaceFor(code: CodeMap | undefined, pane?: string): CodeSurface | undefined {
   if (!code) return undefined;
   if (code.mode === 'multi') {
-    if (pane) return code.panes[pane];
-    return Object.values(code.panes)[0];
+    if (pane !== undefined) {
+      return Object.hasOwn(code.panes, pane) ? code.panes[pane] : undefined;
+    }
+    const entries = Object.values(code.panes);
+    return entries.length === 1 ? entries[0] : undefined;
   }
-  return pane ? undefined : code;
+  return pane === undefined ? code : undefined;
 }

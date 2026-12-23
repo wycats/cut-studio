@@ -64,6 +64,17 @@ impl GeistMetrics {
         Self::measure_em(text, weight, tracking_em) * font_size
     }
 
+    /// Cross-platform rasterizer headroom (4%) applied when shrinking text to fit a container,
+    /// leaving tolerance for FreeType/DirectWrite glyph hinting and `<textarea>` caret width.
+    pub const FIT_HEADROOM: f64 = 0.96;
+
+    /// Compute the largest font size `<= max_size` that fits an already-measured `width_em`
+    /// within `max_width` px, preserving `FIT_HEADROOM` when shrinking is required.
+    pub fn fit_font_size_em(width_em: f64, max_size: f64, max_width: f64) -> f64 {
+        let clamped_em = width_em.max(1.0);
+        max_size.min((max_width * Self::FIT_HEADROOM) / clamped_em)
+    }
+
     /// Compute the largest font size `<= max_size` that fits `text` within `max_width` px.
     pub fn fit_font_size(
         text: &str,
@@ -72,7 +83,7 @@ impl GeistMetrics {
         weight: f32,
         tracking_em: f32,
     ) -> f64 {
-        let width_em = Self::measure_em(text, weight, tracking_em).max(1.0);
-        max_size.min(max_width / width_em)
+        let width_em = Self::measure_em(text, weight, tracking_em);
+        Self::fit_font_size_em(width_em, max_size, max_width)
     }
 }

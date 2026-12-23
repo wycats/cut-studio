@@ -305,7 +305,7 @@ impl LabelMetrics {
 }
 
 fn subtitle_lines(text: &str, max_width: f64) -> (String, String) {
-    if GeistMetrics::measure_px(text, 24.0, 430.0, 0.0) <= max_width {
+    if GeistMetrics::measure_px(text, 24.0, 430.0, 0.0) <= max_width * GeistMetrics::FIT_HEADROOM {
         return (text.to_string(), String::new());
     }
 
@@ -499,9 +499,10 @@ pub fn build_overlay_scene(frame: &TimelineFrameState) -> OverlayScene {
         )
     });
 
-    let first_em = GeistMetrics::measure_em(&first_sub, 430.0, 0.0).max(1.0);
-    let second_em = GeistMetrics::measure_em(&second_sub, 430.0, 0.0).max(1.0);
-    let subtitle_size = (24.0 * scale).min(opening_width / first_em.max(second_em));
+    let first_em = GeistMetrics::measure_em(&first_sub, 430.0, 0.0);
+    let second_em = GeistMetrics::measure_em(&second_sub, 430.0, 0.0);
+    let subtitle_size =
+        GeistMetrics::fit_font_size_em(first_em.max(second_em), 24.0 * scale, opening_width);
     let subtitle_metrics = LabelMetrics {
         text: first_sub.clone(),
         x: chapter_metrics.x,
