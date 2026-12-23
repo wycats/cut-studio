@@ -1,0 +1,36 @@
+[package]
+name = "cut-studio-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Built-in Cut Studio media engine: H.264 encode/decode, fast-start BT.709 MP4 mux/demux, Lanczos3 scaling, and native OverlayScene rasterization."
+
+[dependencies]
+cut-studio-core = { path = "../cut-studio-core" }
+fast_image_resize = "6.2"
+muxide = "0.5"
+openh264 = "0.9"
+parley = { version = "0.14", default-features = false, features = ["std"] }
+png = "0.18"
+re_mp4 = "0.6"
+resvg = { version = "0.50", default-features = false, features = ["text", "raster-images"] }
+swash = "0.2"
+thiserror.workspace = true
+tiny-skia = "0.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = { version = "0.3", features = ["CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime"] }
+objc2-core-video = { version = "0.3", features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", features = ["VTCompressionProperties", "VTCompressionSession", "VTDecompressionProperties", "VTDecompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+] }
+
+[dev-dependencies]
+serde_json.workspace = true
