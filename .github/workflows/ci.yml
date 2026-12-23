@@ -28,10 +28,23 @@ jobs:
           node-version: "24.21.0"
           cache: pnpm
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.106
+
       - name: Install FFmpeg
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends ffmpeg
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -39,9 +52,15 @@ jobs:
       - name: Install Playwright Chromium shell
         run: pnpm exec playwright-core install chromium --only-shell --with-deps
 
+      - name: Lint and test Rust core workspace
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
       - name: Build, typecheck, and run unit tests
         run: |
           pnpm run build
+          pnpm run build:wasm
           pnpm run typecheck
           pnpm run test
 
