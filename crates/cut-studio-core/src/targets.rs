@@ -441,8 +441,9 @@ pub fn code_range_boxes(surface: &CodeSurface, range: &LineRangeTarget) -> Optio
 
     for entry in matched {
         let text = entry.text.as_deref().unwrap_or("");
-        let line_len = text.chars().count().max(1) as u32;
-        let leading_spaces = (text.chars().count() - text.trim_start().chars().count()) as u32;
+        let utf16_len = text.encode_utf16().count();
+        let line_len = utf16_len.max(1) as u32;
+        let leading_spaces = (utf16_len - text.trim_start().encode_utf16().count()) as u32;
         let is_start = entry.line == range.start_line;
         let is_end = entry.line == range.end_line;
 
@@ -600,7 +601,13 @@ pub fn hit_test_code_cursor(
         view,
     );
     let cell_width = origin_projected.width;
-    let max_col = best.text.as_deref().unwrap_or("").chars().count().max(1) as i64;
+    let max_col = best
+        .text
+        .as_deref()
+        .unwrap_or("")
+        .encode_utf16()
+        .count()
+        .max(1) as i64;
 
     let offset = (canvas_x - origin_projected.x) / cell_width.max(0.5);
     if offset < -0.5 {

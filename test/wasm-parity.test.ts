@@ -457,6 +457,8 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       lines: [
         { line: 1, y: 0.2, height: 0.05, text: 'import { alpha } from "./left";' },
         { line: 2, y: 0.25, height: 0.05, text: 'console.log(alpha());' },
+        { line: 3, y: 0.3, height: 0.05, text: '  const badge = "a😀b";' },
+        { line: 4, y: 0.35, height: 0.05, text: '  return badge;' },
       ],
       symbols: [],
     };
@@ -472,6 +474,7 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       'lines:10:8-10:15',
       'left:lines:10-12',
       'right:lines:1:8-2:12',
+      'right:lines:3:3-4:8',
       'bad:target:syntax',
       '',
     ];
@@ -518,6 +521,7 @@ describe('differential parity: TypeScript src/core vs Rust cut-studio-wasm', () 
       [0.06 * 1280, 0.22 * 720],
       [0.12 * 1280, 0.22 * 720],
       [0.6 * 1280, 0.27 * 720],
+      [0.92 * 1280, 0.32 * 720],
       [0.5 * 1280, 0.9 * 720],
     ] as const) {
       expectDeepClose(
