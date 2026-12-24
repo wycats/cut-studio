@@ -18,6 +18,7 @@ import type { RecordSnapshotOptions, RecordTakeOptions } from './record.ts';
 
 export const PROTOCOL_VERSION = 1;
 const MAX_IPC_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_EVIDENCE_BATCH_BYTES = 4 * 1024 * 1024;
 const MAX_IN_FLIGHT_FRAMES = 2;
 
 export const FrameKind = {
@@ -327,8 +328,73 @@ export class IpcClient {
     await this.writeEnvelope(FrameKind.Snapshot, Buffer.concat([lenBuf, headerJson, bytes]));
   }
 
-  async sendEvidence(msg: EvidenceMessage): Promise<void> {
-    await this.writeJson(FrameKind.Evidence, msg);
+  async sendEvidence(msg: EvidenceMessage, maxBatchBytes = MAX_EVIDENCE_BATCH_BYTES): Promise<void> {
+    const events = msg.events ?? [];
+    const bounds = msg.bounds ?? [];
+    const hasExtras = msg.code !== undefined || msg.metadata !== undefined || msg.build !== undefined;
+
+    // Fast path for ordinary small evidence payloads.
+    if (events.length <= 64 && bounds.length <= 64) {
+      const encoded = Buffer.from(JSON.stringify(msg), 'utf8');
+      if (encoded.length <= maxBatchBytes) {
+        await this.writeEnvelope(FrameKind.Evidence, encoded);
+        return;
+      }
+    }
+
+    if (hasExtras) {
+      await this.writeJson(FrameKind.Evidence, {
+        ...(msg.code !== undefined ? { code: msg.code } : {}),
+        ...(msg.metadata !== undefined ? { metadata: msg.metadata } : {}),
+        ...(msg.build !== undefined ? { build: msg.build } : {}),
+      });
+    }
+
+    await this.sendEvidenceArray('events', events, maxBatchBytes);
+    await this.sendEvidenceArray('bounds', bounds, maxBatchBytes);
+  }
+
+  private async sendEvidenceArray<K extends 'events' | 'bounds'>(
+    key: K,
+    items: NonNullable<EvidenceMessage[K]>,
+    maxBatchBytes: number,
+  ): Promise<void> {
+    if (items.length === 0) return;
+
+    const prefix = Buffer.from(`{"${key}":[`, 'utf8');
+    const suffix = Buffer.from(']}', 'utf8');
+    const comma = Buffer.from(',', 'utf8');
+    const overhead = prefix.length + suffix.length;
+
+    let chunks: Buffer[] = [prefix];
+    let byteLen = overhead;
+    let count = 0;
+
+    const flush = async () => {
+      if (count === 0) return;
+      chunks.push(suffix);
+      await this.writeEnvelope(FrameKind.Evidence, Buffer.concat(chunks));
+      chunks = [prefix];
+      byteLen = overhead;
+      count = 0;
+    };
+
+    for (const item of items) {
+      const serialized = Buffer.from(JSON.stringify(item), 'utf8');
+      const added = serialized.length + (count > 0 ? 1 : 0);
+      if (count > 0 && byteLen + added > maxBatchBytes) {
+        await flush();
+      }
+      if (count > 0) {
+        chunks.push(comma);
+        byteLen += 1;
+      }
+      chunks.push(serialized);
+      byteLen += serialized.length;
+      count += 1;
+    }
+
+    await flush();
   }
 
   async sendCommit(msg: CommitMessage): Promise<void> {

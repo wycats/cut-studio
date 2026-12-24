@@ -586,6 +586,62 @@ async fn studio_http_server_security_etag_conflict_and_range_support() {
     .await;
     assert_eq!(status, 416);
 
+    // 6. Streamed disk-backed media spanning multiple 64 KiB chunks (full GET + partial Range).
+    let big_dir = tmp.path().join("takes/big/take-1");
+    fs::create_dir_all(&big_dir).unwrap();
+    let big_svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"360\"><!-- {} --></svg>",
+        "0123456789abcdef".repeat(13_000)
+    );
+    assert!(big_svg.len() > 192 * 1024);
+    fs::write(big_dir.join("capture.svg"), &big_svg).unwrap();
+    fs::write(
+        big_dir.join("take.json"),
+        serde_json::to_string_pretty(&json!({
+            "schemaVersion": 2,
+            "media": {
+                "kind": "still",
+                "file": "capture.svg",
+                "width": 640,
+                "height": 360,
+                "scale": 1,
+                "durationMs": 2000
+            },
+            "provenance": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(big_dir.join("events.jsonl"), "").unwrap();
+    fs::write(big_dir.join("bounds.jsonl"), "{\"tMs\":0,\"boxes\":{}}\n").unwrap();
+
+    let (status, headers, body) = send_http_request(
+        port,
+        &format!("GET /media/big%40take-1 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers.get("content-length").map(String::as_str),
+        Some(big_svg.len().to_string().as_str())
+    );
+    assert_eq!(body, big_svg.as_bytes());
+
+    let (status, headers, body) = send_http_request(
+        port,
+        &format!(
+            "GET /media/big%40take-1 HTTP/1.1\r\nHost: {host}\r\nRange: bytes=1000-150999\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(status, 206);
+    assert_eq!(body.len(), 150_000);
+    assert_eq!(
+        headers.get("content-range").map(String::as_str),
+        Some(format!("bytes 1000-150999/{}", big_svg.len()).as_str())
+    );
+    assert_eq!(body, &big_svg.as_bytes()[1000..=150_999]);
+
     server.close().await;
 }
 
@@ -1248,14 +1304,19 @@ async fn real_node_worker_records_snapshot_scene_over_unix_ipc() {
 
     let tmp = TempDir::new().unwrap();
     let record_js = repo_root.join("dist/capture/record.js");
+    let fixtures_js = repo_root.join("dist/capture/fixtures.js");
     let scene_file = tmp.path().join("snap-scene.mjs");
     fs::write(
         &scene_file,
         format!(
-            r##"import {{ recordSnapshot }} from {record_js:?};
+            r##"import {{ readFileSync }} from 'node:fs';
+import {{ resolveFixturePath }} from {fixtures_js:?};
+import {{ recordSnapshot }} from {record_js:?};
 export default {{
   kind: 'web:snapshot',
   async execute(runtime) {{
+    const fixturePath = resolveFixturePath(runtime.fixturesDir, runtime.fixtureOverride);
+    const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
     return recordSnapshot({{
       root: runtime.root,
       scene: runtime.sceneId,
@@ -1268,7 +1329,7 @@ export default {{
         scale: 2,
         boxes: {{ hero: {{ x: 0.1, y: 0.1, width: 0.8, height: 0.8 }} }},
       }}),
-      provenance: {{ metadata: {{ source: 'node-ipc-test' }} }},
+      provenance: {{ metadata: {{ source: 'node-ipc-test', fixtureTag: fixture.tag }} }},
     }});
   }},
 }};
@@ -1292,12 +1353,18 @@ file = "./snap-scene.mjs"
     )
     .unwrap();
 
+    // Create a fixture override in a nested subdirectory and invoke `record` from that subdirectory
+    // so relative `--fixture ./alt.json` must resolve against `options.cwd` rather than `config_dir`.
+    let sub_dir = tmp.path().join("nested/caller");
+    fs::create_dir_all(&sub_dir).unwrap();
+    fs::write(sub_dir.join("alt.json"), r#"{"tag":"from-subdir"}"#).unwrap();
+
     // Symlink node_modules/cut-studio to the repo root so resolve_worker_script finds dist/capture/ipc-worker.js naturally.
     fs::create_dir_all(tmp.path().join("node_modules")).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&repo_root, tmp.path().join("node_modules/cut-studio")).unwrap();
 
-    let loaded = load_project_config_with_env(None, tmp.path(), &EnvOverrides::default()).unwrap();
+    let loaded = load_project_config_with_env(None, &sub_dir, &EnvOverrides::default()).unwrap();
     let cfg = loaded.config.clone().unwrap();
 
     let pin = run_record_command(
@@ -1307,9 +1374,9 @@ file = "./snap-scene.mjs"
             scene_id: "node-snap".into(),
             cdp: None,
             rehearse: false,
-            fixture: None,
+            fixture: Some("./alt.json".into()),
             root_override: None,
-            cwd: tmp.path().to_path_buf(),
+            cwd: sub_dir,
             stage_host: None,
         },
     )
@@ -1322,6 +1389,10 @@ file = "./snap-scene.mjs"
     assert_eq!(
         take.provenance.metadata.as_ref().unwrap().get("source"),
         Some(&json!("node-ipc-test"))
+    );
+    assert_eq!(
+        take.provenance.metadata.as_ref().unwrap().get("fixtureTag"),
+        Some(&json!("from-subdir"))
     );
     assert!(take.bounds[0].boxes.contains_key("hero"));
 }

@@ -2,7 +2,7 @@ use std::io::SeekFrom;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
@@ -10,6 +10,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::stream;
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -295,20 +296,33 @@ async fn serve_media(range_header: Option<&str>, media: TakeMedia) -> Response {
                         attach_security_headers(&mut res, false);
                         return res;
                     }
-                    let mut buf = vec![0u8; len as usize];
-                    if len > 0 && file.read_exact(&mut buf).await.is_err() {
-                        let mut res =
-                            (StatusCode::INTERNAL_SERVER_ERROR, "Studio I/O error").into_response();
-                        attach_security_headers(&mut res, false);
-                        return res;
-                    }
+
+                    let body = if len == 0 {
+                        Body::empty()
+                    } else {
+                        const CHUNK_SIZE: usize = 64 * 1024;
+                        let reader = file.take(len);
+                        let chunk_stream = stream::try_unfold(
+                            (reader, vec![0u8; CHUNK_SIZE]),
+                            |(mut reader, mut buf)| async move {
+                                let n = reader.read(&mut buf).await?;
+                                if n == 0 {
+                                    Ok::<_, std::io::Error>(None)
+                                } else {
+                                    let chunk = Bytes::copy_from_slice(&buf[..n]);
+                                    Ok(Some((chunk, (reader, buf))))
+                                }
+                            },
+                        );
+                        Body::from_stream(chunk_stream)
+                    };
 
                     let status = if is_partial {
                         StatusCode::PARTIAL_CONTENT
                     } else {
                         StatusCode::OK
                     };
-                    let mut res = (status, buf).into_response();
+                    let mut res = (status, body).into_response();
                     let h = res.headers_mut();
                     h.insert(
                         CACHE_CONTROL,

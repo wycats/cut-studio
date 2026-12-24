@@ -19,7 +19,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::config::{
-    CutStudioConfig, LoadedProjectConfig, resolve_config_path, resolve_project_paths,
+    CutStudioConfig, LoadedProjectConfig, resolve_cli_path, resolve_config_path,
+    resolve_project_paths,
 };
 use crate::error::{CliError, Result};
 use crate::ipc::{
@@ -629,6 +630,16 @@ pub async fn run_record_command(
         )
     })?;
 
+    let fixture_override = options.fixture.map(|value| {
+        if value.contains('/') || value.contains('\\') || value.ends_with(".json") {
+            resolve_cli_path(&value, &options.cwd)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            value
+        }
+    });
+
     let ctx = RecordSupervisionContext {
         scene_id: options.scene_id.clone(),
         module_path,
@@ -636,7 +647,7 @@ pub async fn run_record_command(
         root: paths.root,
         fixtures_dir: paths.fixtures_dir,
         fixture_default: scene.fixture.clone(),
-        fixture_override: options.fixture,
+        fixture_override,
         rehearse: options.rehearse,
         cdp: options.cdp,
         producer: config.producer.clone(),
