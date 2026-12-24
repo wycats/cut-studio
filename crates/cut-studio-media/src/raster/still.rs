@@ -98,6 +98,9 @@ pub fn rasterize_svg_rgba(svg_bytes: &[u8], width: u32, height: u32) -> Result<R
             height,
             reason: "failed to allocate tiny-skia pixmap for SVG".to_string(),
         })?;
+    // Match Chromium's default opaque white page background (`prepareSource` screenshot) so
+    // transparent or semi-transparent SVG stills blend over white instead of turning black.
+    pixmap.fill(tiny_skia::Color::WHITE);
 
     let tree_size = tree.size();
     let sx = (width as f32) / tree_size.width().max(1.0);
@@ -106,23 +109,7 @@ pub fn rasterize_svg_rgba(svg_bytes: &[u8], width: u32, height: u32) -> Result<R
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
-    // Convert premultiplied RGBA from tiny-skia back to straight opaque RGBA over white
-    // (or unpremultiply translucent pixels cleanly).
-    let mut out = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for px in pixmap.data().as_chunks::<4>().0 {
-        let a = px[3];
-        if a == 255 {
-            out.extend_from_slice(px);
-        } else if a == 0 {
-            out.extend_from_slice(&[0, 0, 0, 0]);
-        } else {
-            let af = f32::from(a) / 255.0;
-            let r = (f32::from(px[0]) / af).round().clamp(0.0, 255.0) as u8;
-            let g = (f32::from(px[1]) / af).round().clamp(0.0, 255.0) as u8;
-            let b = (f32::from(px[2]) / af).round().clamp(0.0, 255.0) as u8;
-            out.extend_from_slice(&[r, g, b, a]);
-        }
-    }
-
-    RgbaImage::new(width, height, out)
+    // Every pixel is now composited over opaque white (alpha = 255), so premultiplied RGBA
+    // equals straight-alpha opaque RGBA.
+    RgbaImage::new(width, height, pixmap.data().to_vec())
 }

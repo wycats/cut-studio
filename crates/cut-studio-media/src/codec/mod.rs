@@ -224,6 +224,199 @@ impl AvccConfig {
         }
         out
     }
+
+    /// Inspect the first H.264 SPS NAL unit's VUI `matrix_coefficients` (if present and tagged).
+    pub fn sps_vui_colorimetry(&self) -> Option<Colorimetry> {
+        let sps = self.sps.first()?;
+        parse_sps_vui_colorimetry(sps)
+    }
+}
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    bit_pos: usize,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, bit_pos: 0 }
+    }
+
+    fn read_bit(&mut self) -> Option<u32> {
+        let byte_idx = self.bit_pos / 8;
+        let bit_idx = 7 - (self.bit_pos % 8);
+        let byte = *self.data.get(byte_idx)?;
+        self.bit_pos += 1;
+        Some(u32::from((byte >> bit_idx) & 1))
+    }
+
+    fn read_bits(&mut self, n: usize) -> Option<u32> {
+        let mut val = 0u32;
+        for _ in 0..n {
+            val = (val << 1) | self.read_bit()?;
+        }
+        Some(val)
+    }
+
+    fn read_ue(&mut self) -> Option<u32> {
+        let mut leading_zeros = 0usize;
+        while self.read_bit()? == 0 {
+            leading_zeros += 1;
+            if leading_zeros > 31 {
+                return None;
+            }
+        }
+        if leading_zeros == 0 {
+            return Some(0);
+        }
+        let suffix = self.read_bits(leading_zeros)?;
+        ((1u32).checked_shl(leading_zeros as u32))?
+            .checked_sub(1)?
+            .checked_add(suffix)
+    }
+
+    fn read_se(&mut self) -> Option<i32> {
+        let code_num = self.read_ue()?;
+        let magnitude = (code_num as i64 + 1) / 2;
+        let signed = if code_num % 2 == 1 {
+            magnitude
+        } else {
+            -magnitude
+        };
+        i32::try_from(signed).ok()
+    }
+
+    fn skip_scaling_list(&mut self, size: usize) -> Option<()> {
+        let mut last_scale = 8i32;
+        let mut next_scale = 8i32;
+        for _ in 0..size {
+            if next_scale != 0 {
+                let delta = self.read_se()?;
+                next_scale = (last_scale + delta + 256) % 256;
+            }
+            if next_scale != 0 {
+                last_scale = next_scale;
+            }
+        }
+        Some(())
+    }
+}
+
+/// Remove H.264 emulation prevention `0x03` bytes from a NAL payload (after the 1-byte NAL header).
+fn nal_to_rbsp(nal_body: &[u8]) -> Vec<u8> {
+    let mut rbsp = Vec::with_capacity(nal_body.len());
+    let mut zeros = 0u32;
+    for &b in nal_body {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        rbsp.push(b);
+        if b == 0 {
+            zeros += 1;
+        } else {
+            zeros = 0;
+        }
+    }
+    rbsp
+}
+
+fn parse_sps_vui_colorimetry(sps_nal: &[u8]) -> Option<Colorimetry> {
+    if sps_nal.len() < 4 || (sps_nal[0] & 0x1f) != 7 {
+        return None;
+    }
+
+    let rbsp = nal_to_rbsp(&sps_nal[1..]);
+    let mut br = BitReader::new(&rbsp);
+
+    let profile_idc = br.read_bits(8)?;
+    let _constraint_flags = br.read_bits(8)?;
+    let _level_idc = br.read_bits(8)?;
+    let _sps_id = br.read_ue()?;
+
+    if matches!(
+        profile_idc,
+        100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+    ) {
+        let chroma_format_idc = br.read_ue()?;
+        if chroma_format_idc == 3 {
+            let _separate_colour_plane_flag = br.read_bit()?;
+        }
+        let _bit_depth_luma_minus8 = br.read_ue()?;
+        let _bit_depth_chroma_minus8 = br.read_ue()?;
+        let _qpprime_y_zero_transform_bypass = br.read_bit()?;
+        let seq_scaling_matrix_present = br.read_bit()?;
+        if seq_scaling_matrix_present != 0 {
+            let count = if chroma_format_idc != 3 { 8 } else { 12 };
+            for i in 0..count {
+                if br.read_bit()? != 0 {
+                    br.skip_scaling_list(if i < 6 { 16 } else { 64 })?;
+                }
+            }
+        }
+    }
+
+    let _log2_max_frame_num_minus4 = br.read_ue()?;
+    let pic_order_cnt_type = br.read_ue()?;
+    if pic_order_cnt_type == 0 {
+        let _log2_max_pic_order_cnt_lsb_minus4 = br.read_ue()?;
+    } else if pic_order_cnt_type == 1 {
+        let _delta_pic_order_always_zero = br.read_bit()?;
+        let _offset_for_non_ref_pic = br.read_se()?;
+        let _offset_for_top_to_bottom_field = br.read_se()?;
+        let num_ref_frames_in_cycle = br.read_ue()?;
+        for _ in 0..num_ref_frames_in_cycle {
+            let _offset = br.read_se()?;
+        }
+    }
+
+    let _max_num_ref_frames = br.read_ue()?;
+    let _gaps_in_frame_num_allowed = br.read_bit()?;
+    let _pic_width_in_mbs_minus1 = br.read_ue()?;
+    let _pic_height_in_map_units_minus1 = br.read_ue()?;
+    let frame_mbs_only_flag = br.read_bit()?;
+    if frame_mbs_only_flag == 0 {
+        let _mb_adaptive_frame_field_flag = br.read_bit()?;
+    }
+    let _direct_8x8_inference_flag = br.read_bit()?;
+    let frame_cropping_flag = br.read_bit()?;
+    if frame_cropping_flag != 0 {
+        for _ in 0..4 {
+            let _crop = br.read_ue()?;
+        }
+    }
+
+    let vui_parameters_present_flag = br.read_bit()?;
+    if vui_parameters_present_flag == 0 {
+        return None;
+    }
+
+    let aspect_ratio_info_present = br.read_bit()?;
+    if aspect_ratio_info_present != 0 {
+        let aspect_ratio_idc = br.read_bits(8)?;
+        if aspect_ratio_idc == 255 {
+            let _sar_width = br.read_bits(16)?;
+            let _sar_height = br.read_bits(16)?;
+        }
+    }
+    let overscan_info_present = br.read_bit()?;
+    if overscan_info_present != 0 {
+        let _overscan_appropriate = br.read_bit()?;
+    }
+    let video_signal_type_present = br.read_bit()?;
+    if video_signal_type_present == 0 {
+        return None;
+    }
+    let _video_format = br.read_bits(3)?;
+    let _video_full_range_flag = br.read_bit()?;
+    let colour_description_present = br.read_bit()?;
+    if colour_description_present == 0 {
+        return None;
+    }
+    let _colour_primaries = br.read_bits(8)?;
+    let _transfer_characteristics = br.read_bits(8)?;
+    let matrix_coefficients = br.read_bits(8)? as u16;
+    Colorimetry::from_matrix_coefficients(matrix_coefficients)
 }
 
 /// Convert an AVCC length-prefixed sample payload into Annex-B (`00 00 00 01`) NAL units.
@@ -383,19 +576,27 @@ pub fn create_encoder(config: EncoderConfig) -> Result<Box<dyn H264Encoder>> {
     }
 }
 
-/// Construct an H.264 decoder for an MP4 track's `avcC` configuration.
+/// Construct an H.264 decoder for an MP4 track's `avcC` configuration and source colorimetry.
 ///
 /// On macOS, uses VideoToolbox hardware decoding first so High-profile B-frame `0.2.0`
 /// takes decode identically and at hardware speed, falling back to OpenH264 if unavailable.
-pub fn create_decoder(avcc: &AvccConfig, width: u32, height: u32) -> Result<Box<dyn H264Decoder>> {
+pub fn create_decoder(
+    avcc: &AvccConfig,
+    width: u32,
+    height: u32,
+    colorimetry: Colorimetry,
+) -> Result<Box<dyn H264Decoder>> {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(dec) = videotoolbox::VideoToolboxDecoder::new(avcc, width, height) {
+        if let Ok(dec) = videotoolbox::VideoToolboxDecoder::new(avcc, width, height, colorimetry) {
             return Ok(Box::new(dec));
         }
     }
 
     Ok(Box::new(openh264_codec::OpenH264Decoder::new(
-        avcc, width, height,
+        avcc,
+        width,
+        height,
+        colorimetry,
     )?))
 }

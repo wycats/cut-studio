@@ -14,13 +14,15 @@ use objc2_core_media::{
 };
 use objc2_core_video::{
     CVAttachmentMode, CVBuffer, CVImageBuffer, CVPixelBuffer, CVPixelBufferCreate,
-    CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
-    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
-    CVPixelBufferUnlockBaseAddress, kCVImageBufferColorPrimaries_ITU_R_709_2,
-    kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunction_ITU_R_709_2,
-    kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-    kCVImageBufferYCbCrMatrixKey, kCVPixelBufferBytesPerRowAlignmentKey, kCVPixelBufferHeightKey,
+    CVPixelBufferGetBaseAddress, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVImageBufferColorPrimaries_ITU_R_709_2, kCVImageBufferColorPrimariesKey,
+    kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferTransferFunctionKey,
+    kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVImageBufferYCbCrMatrixKey,
+    kCVPixelBufferBytesPerRowAlignmentKey, kCVPixelBufferHeightKey,
     kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_video_toolbox::{
     VTCompressionSession, VTDecodeFrameFlags, VTDecodeInfoFlags,
@@ -38,7 +40,7 @@ use crate::codec::{
     AvccConfig, DecodedFrame, EncodeMode, EncodedPacket, EncoderConfig, H264Decoder, H264Encoder,
     avcc_sample_to_annex_b,
 };
-use crate::color::bgra_to_rgba;
+use crate::color::{Colorimetry, nv12_to_rgba};
 use crate::error::{MediaError, Result};
 
 struct EncoderCallbackState {
@@ -495,12 +497,13 @@ fn extract_annex_b_from_sample_buffer(
 // ---------------------------------------------------------------------------
 
 struct DecoderCallbackState {
+    colorimetry: Colorimetry,
     frames: Vec<DecodedFrame>,
     last_error: Option<String>,
 }
 
 /// Pure-Rust Apple VideoToolbox hardware H.264 decoder supporting Baseline, Main, and
-/// High-profile B-frame streams (including `0.2.0` `libx264` takes).
+/// High-profile B-frame streams (including `0.2.0` `libx264` takes) with explicit source colorimetry.
 pub struct VideoToolboxDecoder {
     session: CFRetained<VTDecompressionSession>,
     format_desc: CFRetained<CMFormatDescription>,
@@ -508,7 +511,12 @@ pub struct VideoToolboxDecoder {
 }
 
 impl VideoToolboxDecoder {
-    pub fn new(avcc: &AvccConfig, width: u32, height: u32) -> Result<Self> {
+    pub fn new(
+        avcc: &AvccConfig,
+        width: u32,
+        height: u32,
+        colorimetry: Colorimetry,
+    ) -> Result<Self> {
         let mut param_ptrs: Vec<NonNull<u8>> = Vec::new();
         let mut param_sizes: Vec<usize> = Vec::new();
         for nal in avcc.sps.iter().chain(avcc.pps.iter()) {
@@ -537,10 +545,12 @@ impl VideoToolboxDecoder {
         let format_desc =
             unsafe { CFRetained::from_raw(NonNull::new_unchecked(raw_fmt.cast_mut())) };
 
-        // Request 32BGRA output buffers so VideoToolbox handles BT.709 YUV->RGB conversion directly.
-        let dst_attrs = build_bgra_dest_attributes(width, height)?;
+        // Request hardware-native limited-range NV12 (`420v`) buffers so we apply the exact
+        // detected source colorimetry (BT.709 vs legacy BT.601) identically across platforms.
+        let dst_attrs = build_nv12_dest_attributes(width, height)?;
 
         let state = Box::into_raw(Box::new(Mutex::new(DecoderCallbackState {
+            colorimetry,
             frames: Vec::new(),
             last_error: None,
         })));
@@ -699,7 +709,7 @@ impl H264Decoder for VideoToolboxDecoder {
     }
 }
 
-fn build_bgra_dest_attributes(width: u32, height: u32) -> Result<CFRetained<CFMutableDictionary>> {
+fn build_nv12_dest_attributes(width: u32, height: u32) -> Result<CFRetained<CFMutableDictionary>> {
     let dict = unsafe {
         CFMutableDictionary::new(
             kCFAllocatorDefault,
@@ -710,7 +720,7 @@ fn build_bgra_dest_attributes(width: u32, height: u32) -> Result<CFRetained<CFMu
     }
     .ok_or_else(|| MediaError::Codec("failed to allocate CFMutableDictionary".to_string()))?;
 
-    let fmt = CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32);
+    let fmt = CFNumber::new_i32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange as i32);
     let w = CFNumber::new_i32(width as i32);
     let h = CFNumber::new_i32(height as i32);
     let align = CFNumber::new_i32(16);
@@ -778,18 +788,36 @@ unsafe extern "C-unwind" fn decompression_output_callback(
         return;
     }
 
-    let base_ptr = CVPixelBufferGetBaseAddress(pb).cast::<u8>();
-    let bytes_per_row = CVPixelBufferGetBytesPerRow(pb);
+    let y_ptr = CVPixelBufferGetBaseAddressOfPlane(pb, 0).cast::<u8>();
+    let uv_ptr = CVPixelBufferGetBaseAddressOfPlane(pb, 1).cast::<u8>();
+    let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+    let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
     let w = CVPixelBufferGetWidth(pb) as u32;
     let h = CVPixelBufferGetHeight(pb) as u32;
 
-    let decoded = if base_ptr.is_null() || w == 0 || h == 0 || bytes_per_row < (w as usize) * 4 {
+    let decoded = if y_ptr.is_null()
+        || uv_ptr.is_null()
+        || w == 0
+        || h == 0
+        || y_stride < (w as usize)
+        || uv_stride < (w as usize).div_ceil(2) * 2
+    {
         Err(MediaError::Codec(
-            "decoded CVPixelBuffer has invalid dimensions or base address".to_string(),
+            "decoded NV12 CVPixelBuffer has invalid dimensions or plane pointers".to_string(),
         ))
     } else {
-        let slice = unsafe { std::slice::from_raw_parts(base_ptr, bytes_per_row * (h as usize)) };
-        bgra_to_rgba(slice, bytes_per_row, w, h)
+        let y_slice = unsafe { std::slice::from_raw_parts(y_ptr, y_stride * (h as usize)) };
+        let uv_rows = (h as usize).div_ceil(2);
+        let uv_slice = unsafe { std::slice::from_raw_parts(uv_ptr, uv_stride * uv_rows) };
+        nv12_to_rgba(
+            guard.colorimetry,
+            y_slice,
+            uv_slice,
+            y_stride,
+            uv_stride,
+            w,
+            h,
+        )
     };
 
     unsafe { CVPixelBufferUnlockBaseAddress(pb, CVPixelBufferLockFlags::ReadOnly) };

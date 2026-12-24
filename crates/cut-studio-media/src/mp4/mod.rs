@@ -22,6 +22,7 @@ pub struct VideoTrackInfo {
     pub duration: u64,
     pub frame_count: u64,
     pub avg_fps: f64,
+    pub colorimetry: Colorimetry,
 }
 
 /// Demuxed MP4 video source backed by `re_mp4`.
@@ -63,6 +64,13 @@ impl Mp4Source {
             0.0
         };
 
+        // Detect source colorimetry from the MP4 `colr` (`nclx`) box first, then the H.264 SPS
+        // VUI `matrix_coefficients`, falling back to BT.601 for untagged legacy 0.2.0 takes
+        // recorded by FFmpeg's default libswscale matrix.
+        let colorimetry = read_mp4_colr_colorimetry(&bytes)
+            .or_else(|| avcc.sps_vui_colorimetry())
+            .unwrap_or(Colorimetry::Bt601);
+
         let info = VideoTrackInfo {
             width: u32::from(track.width),
             height: u32::from(track.height),
@@ -70,6 +78,7 @@ impl Mp4Source {
             duration: track.duration,
             frame_count,
             avg_fps,
+            colorimetry,
         };
 
         let track_id = *track_id;
@@ -113,13 +122,32 @@ impl Mp4Source {
             });
         }
 
-        let target_fps = f64::from(FPS);
-        if (self.info.avg_fps - target_fps).abs() > 0.1 {
+        if self.info.timescale == 0 || self.info.duration == 0 || self.info.frame_count == 0 {
+            return Err(MediaError::SourceVerification {
+                path: path.to_path_buf(),
+                reason: format!("expected {FPS} fps CFR video, found empty timing metadata"),
+            });
+        }
+
+        // Match exact 30 fps CFR (`duration / timescale == frame_count / 30`), rejecting drift
+        // rates like `30000/1001` (29.97 fps) while still tolerating integer duration rounding
+        // (< 1 track tick) when a container uses a timescale not divisible by 30 (e.g. 1000 Hz).
+        let lhs = u128::from(self.info.duration) * u128::from(FPS);
+        let rhs = u128::from(self.info.frame_count) * u128::from(self.info.timescale);
+        let timing_matches = if self.info.timescale.is_multiple_of(u64::from(FPS)) {
+            lhs == rhs
+        } else {
+            lhs.abs_diff(rhs) < u128::from(FPS)
+        };
+        if !timing_matches {
             return Err(MediaError::SourceVerification {
                 path: path.to_path_buf(),
                 reason: format!(
-                    "expected {FPS} fps CFR video, found {:.3} fps",
-                    self.info.avg_fps
+                    "expected exact {FPS} fps CFR video, found {:.5} fps (duration={}, timescale={}, frames={})",
+                    self.info.avg_fps,
+                    self.info.duration,
+                    self.info.timescale,
+                    self.info.frame_count
                 ),
             });
         }
@@ -132,7 +160,12 @@ impl Mp4Source {
     /// Samples are fed in MP4 decode order (including B-frame streams such as `0.2.0`
     /// `libx264` takes) and ordered by `composition_timestamp` after flushing.
     pub fn decode_all_frames(&self) -> Result<Vec<RgbaImage>> {
-        let mut decoder = create_decoder(&self.avcc, self.info.width, self.info.height)?;
+        let mut decoder = create_decoder(
+            &self.avcc,
+            self.info.width,
+            self.info.height,
+            self.info.colorimetry,
+        )?;
         self.decode_all_with_decoder(&mut *decoder)
     }
 
@@ -172,7 +205,12 @@ impl Mp4Source {
     /// Create an O(1)-memory streaming reader that yields decoded frames in exact display order
     /// on demand (holding only the active B-frame reorder window and the current frame in memory).
     pub fn stream(&self) -> Result<Mp4FrameStream<'_>> {
-        let decoder = create_decoder(&self.avcc, self.info.width, self.info.height)?;
+        let decoder = create_decoder(
+            &self.avcc,
+            self.info.width,
+            self.info.height,
+            self.info.colorimetry,
+        )?;
         self.stream_with_decoder(decoder)
     }
 
@@ -261,6 +299,7 @@ impl<'a> Mp4FrameStream<'a> {
             &self.source.avcc,
             self.source.info.width,
             self.source.info.height,
+            self.source.info.colorimetry,
         )?;
         self.sample_cursor = 0;
         self.flushed = false;
@@ -575,6 +614,73 @@ fn read_u32_be(data: &[u8], offset: usize) -> u32 {
         data[offset + 2],
         data[offset + 3],
     ])
+}
+
+/// Read an MP4 video track's `colr` (`nclx`) box inside `moov -> trak -> mdia -> minf -> stbl -> stsd -> avc1`
+/// and return the declared YCbCr matrix colorimetry if specified.
+pub fn read_mp4_colr_colorimetry(mp4: &[u8]) -> Option<Colorimetry> {
+    let moov = find_child_boxes(mp4, 0, mp4.len())
+        .into_iter()
+        .find(|b| &b.kind == b"moov")?;
+
+    for trak in find_child_boxes(mp4, moov.start + moov.header_len, moov.end) {
+        if &trak.kind != b"trak" {
+            continue;
+        }
+        let Some(mdia) = find_child_boxes(mp4, trak.start + trak.header_len, trak.end)
+            .into_iter()
+            .find(|b| &b.kind == b"mdia")
+        else {
+            continue;
+        };
+        let Some(minf) = find_child_boxes(mp4, mdia.start + mdia.header_len, mdia.end)
+            .into_iter()
+            .find(|b| &b.kind == b"minf")
+        else {
+            continue;
+        };
+        let Some(stbl) = find_child_boxes(mp4, minf.start + minf.header_len, minf.end)
+            .into_iter()
+            .find(|b| &b.kind == b"stbl")
+        else {
+            continue;
+        };
+        let Some(stsd) = find_child_boxes(mp4, stbl.start + stbl.header_len, stbl.end)
+            .into_iter()
+            .find(|b| &b.kind == b"stsd")
+        else {
+            continue;
+        };
+
+        let stsd_entries_start = stsd.start + stsd.header_len + 8;
+        if stsd_entries_start >= stsd.end {
+            continue;
+        }
+        let Some(avc1) = find_child_boxes(mp4, stsd_entries_start, stsd.end)
+            .into_iter()
+            .find(|b| &b.kind == b"avc1" || &b.kind == b"avc3")
+        else {
+            continue;
+        };
+
+        let avc1_children_start = avc1.start + avc1.header_len + 78;
+        if avc1_children_start > avc1.end {
+            continue;
+        }
+        for child in find_child_boxes(mp4, avc1_children_start, avc1.end) {
+            if &child.kind != b"colr" {
+                continue;
+            }
+            let body_start = child.start + child.header_len;
+            // `nclx` payload: 4-byte type + u16 primaries + u16 transfer + u16 matrix (+ u8 full_range).
+            if body_start + 10 <= child.end && &mp4[body_start..body_start + 4] == b"nclx" {
+                let matrix = u16::from_be_bytes([mp4[body_start + 8], mp4[body_start + 9]]);
+                return Colorimetry::from_matrix_coefficients(matrix);
+            }
+        }
+    }
+
+    None
 }
 
 /// Inject an explicit 19-byte `colr` (`nclx`) box inside `moov -> trak -> mdia -> minf -> stbl -> stsd -> avc1`,

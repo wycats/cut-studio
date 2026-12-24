@@ -522,13 +522,13 @@ impl OverlayRasterizer {
                     .build();
 
                 let mut run_x = origin_x + glyph_run.offset();
-                for glyph in glyph_run.positioned_glyphs() {
+                for glyph in glyph_run.glyphs() {
                     let gx = run_x + glyph.x;
-                    let gy = baseline_y - glyph.y;
+                    let gy = baseline_y + glyph.y;
                     run_x += glyph.advance;
 
-                    let sub_x = gx.fract();
-                    let sub_y = gy.fract();
+                    let sub_x = gx - gx.floor();
+                    let sub_y = gy - gy.floor();
                     let Some(image) = Render::new(&[Source::Outline])
                         .format(Format::Alpha)
                         .offset(Vector::new(sub_x, sub_y))

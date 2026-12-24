@@ -5,14 +5,14 @@ use std::process::Command;
 
 use cut_studio_core::{
     AnchorSpan, CaptionSpan, ChapterCard, Clip, CompressionSpan, CutManifest, FPS, Media,
-    MediaScale, PaletteId, Rect, Take, Takes, TargetValue, build_overlay_scene, compose,
-    initial_clip, parse_take_files,
+    MediaScale, PaletteId, Rect, Take, Takes, TargetValue, VideoMedia, build_overlay_scene,
+    compose, initial_clip, parse_take_files,
 };
 use cut_studio_media::codec::openh264_codec::OpenH264Decoder;
 use cut_studio_media::{
-    EncoderBackend, ExportOptions, IngestConfig, IngestSession, Mp4Source, OverlayRasterizer,
-    RgbaImage, decode_png_rgba, export_composition, pad_even_rgba, rasterize_svg_rgba,
-    rgba_to_yuv420p_bt709, yuv420p_bt709_to_rgba,
+    Colorimetry, EncoderBackend, ExportOptions, IngestConfig, IngestSession, Mp4Source,
+    OverlayRasterizer, RgbaImage, decode_png_rgba, export_composition, pad_even_rgba,
+    rasterize_svg_rgba, rgba_to_yuv420p_bt709, yuv420p_bt709_to_rgba,
 };
 
 fn repo_root() -> PathBuf {
@@ -684,6 +684,7 @@ fn export_composition_across_backends_with_psnr_and_ffprobe() {
 
         let demuxed = Mp4Source::open(&out_mp4).unwrap();
         assert_eq!(demuxed.info().frame_count, res.frame_count);
+        assert_eq!(demuxed.info().colorimetry, Colorimetry::Bt709);
         let decoded = demuxed.decode_all_frames().unwrap();
         assert_eq!(decoded.len() as u64, res.frame_count);
 
@@ -730,19 +731,27 @@ fn decode_legacy_0_2_0_libx264_high_profile_b_frame_take() {
     let w = 320u32;
     let h = 180u32;
 
-    // Synthesize 18 frames whose red channel ramps monotonically with frame index so any
-    // B-frame reordering bug is caught immediately.
-    let mut expected_reds = Vec::with_capacity(frame_count);
+    // Synthesize 18 frames whose red & green channels vary strongly across frames (including
+    // pure saturated green on frame 0 where BT.601 vs BT.709 differs by ~31 levels) so both
+    // B-frame display-order decoding and legacy BT.601 colorimetry are verified together.
+    let mut expected_rgb = Vec::with_capacity(frame_count);
     for i in 0..frame_count {
-        let r = (20 + i * 12) as u8;
-        let g = (220 - i * 8) as u8;
-        let b = (60 + ((i * 17) % 140)) as u8;
-        expected_reds.push(r);
-        let img = make_test_frame(w, h, [r, g, b], [240, 240, 240], (i as u32) * 14);
+        let rgb = if i == 0 {
+            [0u8, 200u8, 0u8]
+        } else {
+            let r = (20 + i * 12) as u8;
+            let g = (220 - i * 8) as u8;
+            let b = (60 + ((i * 17) % 140)) as u8;
+            [r, g, b]
+        };
+        expected_rgb.push(rgb);
+        let img = make_test_frame(w, h, rgb, [240, 240, 240], (i as u32) * 14);
         let png = encode_rgba_to_png(&img);
         fs::write(dir.join(format!("{i}.png")), png).unwrap();
     }
 
+    // Match `src/capture/sequence.ts` verbatim: no `-colorspace bt709`, so FFmpeg's libswscale
+    // encodes with its default BT.601 matrix and leaves container/VUI colorimetry untagged.
     let legacy_mp4 = dir.join("legacy-0.2.0.mp4");
     let status = Command::new("ffmpeg")
         .args([
@@ -769,12 +778,6 @@ fn decode_legacy_0_2_0_libx264_high_profile_b_frame_take() {
             "3",
             "-pix_fmt",
             "yuv420p",
-            "-colorspace",
-            "bt709",
-            "-color_primaries",
-            "bt709",
-            "-color_trc",
-            "bt709",
             "-movflags",
             "+faststart",
         ])
@@ -813,47 +816,230 @@ fn decode_legacy_0_2_0_libx264_high_profile_b_frame_take() {
 
     let source = Mp4Source::open(&legacy_mp4).unwrap();
     assert_eq!(source.info().frame_count, frame_count as u64);
+    assert_eq!(source.info().colorimetry, Colorimetry::Bt601);
+
+    let assert_rgb_close = |label: &str, idx: usize, frame: &RgbaImage| {
+        // Sample top-left background region (x=10, y=10) outside the UI panel & bar.
+        let p = (10 * (w as usize) + 10) * 4;
+        let got = [frame.data[p], frame.data[p + 1], frame.data[p + 2]];
+        let exp = expected_rgb[idx];
+        for c in 0..3 {
+            assert!(
+                got[c].abs_diff(exp[c]) <= 10,
+                "{label} mismatch at frame {idx} channel {c}: expected {:?}, got {:?}",
+                exp,
+                got
+            );
+        }
+    };
 
     // 1. Default platform decoder (VideoToolbox on macOS, OpenH264 on Linux).
     let frames_default = source.decode_all_frames().unwrap();
     assert_eq!(frames_default.len(), frame_count);
     for (i, frame) in frames_default.iter().enumerate() {
-        // Sample top-left background region (x=10, y=10) outside the UI panel & bar.
-        let p = (10 * (w as usize) + 10) * 4;
-        let got_r = frame.data[p];
-        assert!(
-            got_r.abs_diff(expected_reds[i]) <= 10,
-            "default decoder display-order mismatch at frame {i}: expected R~{}, got R={got_r}",
-            expected_reds[i]
-        );
+        assert_rgb_close("default decoder", i, frame);
     }
 
     // 2. Explicit OpenH264 software decoder check (same path used on Linux CI).
-    let mut sw = OpenH264Decoder::new(source.avcc(), w, h).unwrap();
+    let mut sw = OpenH264Decoder::new(source.avcc(), w, h, source.info().colorimetry).unwrap();
     let frames_sw = source.decode_all_with_decoder(&mut sw).unwrap();
     assert_eq!(frames_sw.len(), frame_count);
     for (i, frame) in frames_sw.iter().enumerate() {
-        let p = (10 * (w as usize) + 10) * 4;
-        let got_r = frame.data[p];
-        assert!(
-            got_r.abs_diff(expected_reds[i]) <= 10,
-            "OpenH264 decoder display-order mismatch at frame {i}: expected R~{}, got R={got_r}",
-            expected_reds[i]
-        );
+        assert_rgb_close("OpenH264 decoder", i, frame);
     }
 
     // 3. Streaming reader with stride skips (4x compression) and rewind across B-frames.
     let mut stream = source.stream().unwrap();
     for idx in [0usize, 4, 8, 12, 16, 17, 5, 11] {
         let frame = stream.frame_at(idx).unwrap();
-        let p = (10 * (w as usize) + 10) * 4;
-        let got_r = frame.data[p];
-        assert!(
-            got_r.abs_diff(expected_reds[idx]) <= 10,
-            "streaming decoder mismatch at frame {idx}: expected R~{}, got R={got_r}",
-            expected_reds[idx]
-        );
+        assert_rgb_close("streaming decoder", idx, frame);
     }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlay_rasterizer_positions_multi_word_text_without_doubling_advances() {
+    let (sample_take, _) = load_sample_take();
+    let mut clip = initial_clip("studio@example", &sample_take, None).unwrap();
+    clip.captions = vec![CaptionSpan {
+        start_ms: 0,
+        end_ms: 2000,
+        text: "Hello Cut Studio".to_string(),
+    }];
+    let mut takes = Takes::new();
+    takes.insert("studio@example".to_string(), sample_take);
+    let mut cut = CutManifest {
+        schema_version: 1,
+        inset: 0.88,
+        clips: vec![clip],
+    };
+    cut.normalize().unwrap();
+
+    let comp = compose(&cut, &takes).unwrap();
+    let state = comp.frame_at(1000.0).unwrap();
+    let mut scene = build_overlay_scene(&state);
+    // Isolate the caption alone on dark paper so we can measure its exact ink bounding box.
+    scene.frame_cutout = None;
+    scene.radial_wash = None;
+    scene.boundary_pill = None;
+    scene.speed_badge = None;
+    scene.opening_card = None;
+    scene.spotlight = None;
+    scene.press_ring = None;
+    scene.viewport_border = None;
+
+    let label = scene
+        .caption
+        .as_ref()
+        .expect("expected caption")
+        .label
+        .clone();
+
+    let mut rasterizer = OverlayRasterizer::new();
+    let pm = rasterizer.rasterize(&scene, 1).unwrap();
+
+    // Locate the bright ink pixels belonging to the caption on #101114 paper.
+    let mut min_x = u32::MAX;
+    let mut max_x = 0u32;
+    let mut min_y = u32::MAX;
+    let mut max_y = 0u32;
+    for y in 0..pm.height() {
+        let row = &pm.data()[(y as usize) * (pm.width() as usize) * 4
+            ..((y + 1) as usize) * (pm.width() as usize) * 4];
+        for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+            if px[0] > 0x40 && px[1] > 0x40 && px[2] > 0x40 {
+                let x = x as u32;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+
+    assert!(min_x < max_x && min_y < max_y, "caption rendered no pixels");
+
+    let rendered_width = f64::from(max_x - min_x);
+    let rendered_mid_x = f64::from(min_x + max_x) * 0.5;
+    let rendered_mid_y = f64::from(min_y + max_y) * 0.5;
+    let expected_width = cut_studio_core::font_metrics::GeistMetrics::measure_px(
+        &label.text,
+        label.size,
+        f32::from(label.weight),
+        0.0,
+    );
+
+    // Rendered span must track Geist's measured width (~1x, not ~2x from double-added advances).
+    assert!(
+        (rendered_width - expected_width).abs() <= 16.0,
+        "caption width {rendered_width:.1}px drifted from expected {expected_width:.1}px (min_x={min_x}, max_x={max_x})"
+    );
+    assert!(
+        (rendered_mid_x - label.x).abs() <= 6.0,
+        "caption horizontal center {rendered_mid_x:.1} drifted from {:.1} (min_x={min_x}, max_x={max_x})",
+        label.x
+    );
+    assert!(
+        (rendered_mid_y - label.y).abs() <= 6.0,
+        "caption vertical center {rendered_mid_y:.1} drifted from {:.1} (min_y={min_y}, max_y={max_y})",
+        label.y
+    );
+}
+
+#[test]
+fn still_rasterizer_flattens_transparent_svg_over_white() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+        <rect x="16" y="16" width="32" height="32" fill="rgb(255, 0, 0)" fill-opacity="0.5"/>
+    </svg>"#;
+
+    let rgba = rasterize_svg_rgba(svg, 64, 64).unwrap();
+    assert_eq!(rgba.width, 64);
+    assert_eq!(rgba.height, 64);
+
+    // Transparent corner must flatten to opaque white (matching Chromium prepareSource).
+    let corner = &rgba.data[0..4];
+    assert_eq!(
+        corner,
+        &[255, 255, 255, 255],
+        "transparent SVG background should flatten over white"
+    );
+
+    // Center pixel (32, 32) is 50% red over white => ~[255, 128, 128, 255].
+    let p = (32 * 64 + 32) * 4;
+    let center = &rgba.data[p..p + 4];
+    assert_eq!(center[0], 255);
+    assert!(
+        center[1].abs_diff(128) <= 2 && center[2].abs_diff(128) <= 2,
+        "50% red over white should blend to ~[255,128,128,255], got {:?}",
+        center
+    );
+    assert_eq!(center[3], 255);
+}
+
+#[test]
+fn mp4_source_rejects_non_30fps_drop_frame_rate() {
+    if !has_tool("ffmpeg") {
+        println!("skipping 29.97 fps rejection test: ffmpeg not on PATH");
+        return;
+    }
+
+    let dir = temp_dir("dropframe");
+    let frame_count = 15u64;
+    let w = 160u32;
+    let h = 90u32;
+    let img = RgbaImage::solid(w, h, [30, 40, 50, 255]).unwrap();
+    let png = encode_rgba_to_png(&img);
+    for i in 0..frame_count {
+        fs::write(dir.join(format!("{i}.png")), &png).unwrap();
+    }
+
+    let mp4_path = dir.join("ntsc-2997.mp4");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-framerate",
+            "30000/1001",
+            "-i",
+        ])
+        .arg(dir.join("%d.png"))
+        .args([
+            "-frames:v",
+            &frame_count.to_string(),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&mp4_path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg failed to generate 30000/1001 MP4");
+
+    let source = Mp4Source::open(&mp4_path).unwrap();
+    let expected = VideoMedia {
+        file: "capture.mp4".to_string(),
+        width: w,
+        height: h,
+        scale: MediaScale::One,
+        fps: FPS,
+        frame_count,
+    };
+    let err = source
+        .verify_against(&mp4_path, &expected)
+        .expect_err("30000/1001 fps MP4 must fail strict 30 fps verification");
+    assert!(
+        err.to_string().contains("30 fps"),
+        "unexpected error message: {err}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

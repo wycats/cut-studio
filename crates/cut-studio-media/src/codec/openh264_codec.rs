@@ -10,7 +10,7 @@ use crate::codec::{
     AvccConfig, DecodedFrame, EncodeMode, EncodedPacket, EncoderConfig, H264Decoder, H264Encoder,
     avcc_sample_to_annex_b,
 };
-use crate::color::{rgba_to_yuv420p_bt709, yuv420p_bt709_to_rgba};
+use crate::color::{Colorimetry, rgba_to_yuv420p_bt709, yuv420p_to_rgba};
 use crate::error::{MediaError, Result};
 
 /// Portable software H.264 encoder backed by Cisco OpenH264 (`UsageType::ScreenContentRealTime`
@@ -107,12 +107,18 @@ impl H264Encoder for OpenH264Encoder {
 pub struct OpenH264Decoder {
     decoder: Decoder,
     avcc: AvccConfig,
+    colorimetry: Colorimetry,
     sent_parameter_sets: bool,
     emitted_count: i64,
 }
 
 impl OpenH264Decoder {
-    pub fn new(avcc: &AvccConfig, _width: u32, _height: u32) -> Result<Self> {
+    pub fn new(
+        avcc: &AvccConfig,
+        _width: u32,
+        _height: u32,
+        colorimetry: Colorimetry,
+    ) -> Result<Self> {
         let api = OpenH264API::from_source();
         // `Flush::NoFlush` is essential for B-frame streams (e.g. legacy 0.2.0 libx264 takes):
         // openh264-rust's default `Flush::Flush` prematurely drains reference frames mid-stream.
@@ -124,15 +130,21 @@ impl OpenH264Decoder {
         Ok(Self {
             decoder,
             avcc: avcc.clone(),
+            colorimetry,
             sent_parameter_sets: false,
             emitted_count: 0,
         })
     }
 
-    fn yuv_to_frame(yuv: &DecodedYUV<'_>, pts: i64) -> Result<DecodedFrame> {
+    fn yuv_to_frame(
+        colorimetry: Colorimetry,
+        yuv: &DecodedYUV<'_>,
+        pts: i64,
+    ) -> Result<DecodedFrame> {
         let (w, h) = yuv.dimensions();
         let (y_stride, u_stride, v_stride) = yuv.strides();
-        let rgba = yuv420p_bt709_to_rgba(
+        let rgba = yuv420p_to_rgba(
+            colorimetry,
             yuv.y(),
             yuv.u(),
             yuv.v(),
@@ -166,6 +178,7 @@ impl H264Decoder for OpenH264Decoder {
 
         // OpenH264 reorders B-frames internally by POC and emits decoded pictures strictly in
         // display order, so monotonic emission indices preserve exact presentation order.
+        let colorimetry = self.colorimetry;
         let mut frames = Vec::new();
         if let Some(yuv) = self
             .decoder
@@ -174,13 +187,14 @@ impl H264Decoder for OpenH264Decoder {
         {
             let order = self.emitted_count;
             self.emitted_count += 1;
-            frames.push(Self::yuv_to_frame(&yuv, order)?);
+            frames.push(Self::yuv_to_frame(colorimetry, &yuv, order)?);
         }
 
         Ok(frames)
     }
 
     fn flush(&mut self) -> Result<Vec<DecodedFrame>> {
+        let colorimetry = self.colorimetry;
         let remaining = self
             .decoder
             .flush_remaining()
@@ -190,7 +204,7 @@ impl H264Decoder for OpenH264Decoder {
         for yuv in remaining {
             let order = self.emitted_count;
             self.emitted_count += 1;
-            frames.push(Self::yuv_to_frame(&yuv, order)?);
+            frames.push(Self::yuv_to_frame(colorimetry, &yuv, order)?);
         }
         Ok(frames)
     }

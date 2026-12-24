@@ -1,38 +1,55 @@
 use crate::error::{MediaError, Result};
 
-/// Explicit ITU-R BT.709 colorimetry used across Cut Studio ingest and export.
+/// Limited-range YCbCr colorimetry supported by Cut Studio ingest, decode, and export.
+///
+/// New ingest and export outputs always use explicit ITU-R BT.709; decoding also supports
+/// ITU-R BT.601 so legacy `0.2.0` takes recorded by FFmpeg without `-colorspace bt709`
+/// preserve their original colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Colorimetry {
     #[default]
     Bt709,
+    Bt601,
 }
 
 impl Colorimetry {
-    /// ISO/IEC 23091-4 colour_primaries (1 = BT.709).
+    /// Map an ISO/IEC 23091-4 / H.264 VUI `matrix_coefficients` code to a supported matrix.
+    pub const fn from_matrix_coefficients(code: u16) -> Option<Self> {
+        match code {
+            1 => Some(Colorimetry::Bt709),
+            5 | 6 => Some(Colorimetry::Bt601),
+            _ => None,
+        }
+    }
+
+    /// ISO/IEC 23091-4 colour_primaries (1 = BT.709, 6 = SMPTE 170M / BT.601).
     pub const fn color_primaries(self) -> u16 {
         match self {
             Colorimetry::Bt709 => 1,
+            Colorimetry::Bt601 => 6,
         }
     }
 
-    /// ISO/IEC 23091-4 transfer_characteristics (1 = BT.709).
+    /// ISO/IEC 23091-4 transfer_characteristics (1 = BT.709, 6 = SMPTE 170M / BT.601).
     pub const fn transfer_characteristics(self) -> u16 {
         match self {
             Colorimetry::Bt709 => 1,
+            Colorimetry::Bt601 => 6,
         }
     }
 
-    /// ISO/IEC 23091-4 matrix_coefficients (1 = BT.709).
+    /// ISO/IEC 23091-4 matrix_coefficients (1 = BT.709, 6 = SMPTE 170M / BT.601).
     pub const fn matrix_coefficients(self) -> u16 {
         match self {
             Colorimetry::Bt709 => 1,
+            Colorimetry::Bt601 => 6,
         }
     }
 
     /// Limited (TV) range (`video_full_range_flag = 0`).
     pub const fn full_range(self) -> bool {
         match self {
-            Colorimetry::Bt709 => false,
+            Colorimetry::Bt709 | Colorimetry::Bt601 => false,
         }
     }
 }
@@ -247,9 +264,44 @@ pub fn rgba_to_yuv420p_bt709(rgba: &[u8], width: u32, height: u32) -> Result<Yuv
     })
 }
 
-/// Convert strided planar ITU-R BT.709 limited-range YUV 4:2:0 to opaque RGBA.
+#[inline]
+fn yuv_limited_to_rgb(y_val: u8, u_val: u8, v_val: u8, colorimetry: Colorimetry) -> [u8; 3] {
+    let c = (i32::from(y_val) - 16).max(0);
+    let d = i32::from(u_val) - 128;
+    let e = i32::from(v_val) - 128;
+
+    let (r, g, b) = match colorimetry {
+        // BT.709 limited-range inverse (scaled by 256):
+        //   R = (298 * C + 459 * E + 128) >> 8
+        //   G = (298 * C -  55 * D - 136 * E + 128) >> 8
+        //   B = (298 * C + 541 * D + 128) >> 8
+        Colorimetry::Bt709 => (
+            (298 * c + 459 * e + 128) >> 8,
+            (298 * c - 55 * d - 136 * e + 128) >> 8,
+            (298 * c + 541 * d + 128) >> 8,
+        ),
+        // BT.601 limited-range inverse (scaled by 256):
+        //   R = (298 * C + 409 * E + 128) >> 8
+        //   G = (298 * C - 100 * D - 208 * E + 128) >> 8
+        //   B = (298 * C + 516 * D + 128) >> 8
+        Colorimetry::Bt601 => (
+            (298 * c + 409 * e + 128) >> 8,
+            (298 * c - 100 * d - 208 * e + 128) >> 8,
+            (298 * c + 516 * d + 128) >> 8,
+        ),
+    };
+
+    [
+        r.clamp(0, 255) as u8,
+        g.clamp(0, 255) as u8,
+        b.clamp(0, 255) as u8,
+    ]
+}
+
+/// Convert strided planar limited-range YUV 4:2:0 to opaque RGBA using the given color matrix.
 #[allow(clippy::too_many_arguments)]
-pub fn yuv420p_bt709_to_rgba(
+pub fn yuv420p_to_rgba(
+    colorimetry: Colorimetry,
     y_plane: &[u8],
     u_plane: &[u8],
     v_plane: &[u8],
@@ -271,11 +323,6 @@ pub fn yuv420p_bt709_to_rgba(
     let h = height as usize;
     let mut out = vec![255u8; w * h * 4];
 
-    // BT.709 limited-range inverse (scaled by 256):
-    //   C = Y - 16, D = U - 128, E = V - 128
-    //   R = (298 * C + 459 * E + 128) >> 8
-    //   G = (298 * C -  55 * D - 136 * E + 128) >> 8
-    //   B = (298 * C + 541 * D + 128) >> 8
     for row in 0..h {
         let y_row = row * y_stride;
         let u_row = (row / 2) * u_stride;
@@ -283,18 +330,12 @@ pub fn yuv420p_bt709_to_rgba(
         let dst_row = row * w * 4;
 
         for col in 0..w {
-            let y_val = i32::from(y_plane[y_row + col]);
-            let u_val = i32::from(u_plane[u_row + col / 2]);
-            let v_val = i32::from(v_plane[v_row + col / 2]);
-
-            let c = (y_val - 16).max(0);
-            let d = u_val - 128;
-            let e = v_val - 128;
-
-            let r = ((298 * c + 459 * e + 128) >> 8).clamp(0, 255) as u8;
-            let g = ((298 * c - 55 * d - 136 * e + 128) >> 8).clamp(0, 255) as u8;
-            let b = ((298 * c + 541 * d + 128) >> 8).clamp(0, 255) as u8;
-
+            let [r, g, b] = yuv_limited_to_rgb(
+                y_plane[y_row + col],
+                u_plane[u_row + col / 2],
+                v_plane[v_row + col / 2],
+                colorimetry,
+            );
             let p = dst_row + col * 4;
             out[p] = r;
             out[p + 1] = g;
@@ -304,6 +345,78 @@ pub fn yuv420p_bt709_to_rgba(
     }
 
     RgbaImage::new(width, height, out)
+}
+
+/// Convert strided semi-planar NV12 (interleaved UV) limited-range YUV 4:2:0 to opaque RGBA.
+#[allow(clippy::too_many_arguments)]
+pub fn nv12_to_rgba(
+    colorimetry: Colorimetry,
+    y_plane: &[u8],
+    uv_plane: &[u8],
+    y_stride: usize,
+    uv_stride: usize,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage> {
+    if width == 0 || height == 0 {
+        return Err(MediaError::InvalidDimensions {
+            width,
+            height,
+            reason: "dimensions must be non-zero".to_string(),
+        });
+    }
+
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![255u8; w * h * 4];
+
+    for row in 0..h {
+        let y_row = row * y_stride;
+        let uv_row = (row / 2) * uv_stride;
+        let dst_row = row * w * 4;
+
+        for col in 0..w {
+            let uv_idx = uv_row + (col / 2) * 2;
+            let [r, g, b] = yuv_limited_to_rgb(
+                y_plane[y_row + col],
+                uv_plane[uv_idx],
+                uv_plane[uv_idx + 1],
+                colorimetry,
+            );
+            let p = dst_row + col * 4;
+            out[p] = r;
+            out[p + 1] = g;
+            out[p + 2] = b;
+            out[p + 3] = 255;
+        }
+    }
+
+    RgbaImage::new(width, height, out)
+}
+
+/// Convert strided planar ITU-R BT.709 limited-range YUV 4:2:0 to opaque RGBA.
+#[allow(clippy::too_many_arguments)]
+pub fn yuv420p_bt709_to_rgba(
+    y_plane: &[u8],
+    u_plane: &[u8],
+    v_plane: &[u8],
+    y_stride: usize,
+    u_stride: usize,
+    v_stride: usize,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage> {
+    yuv420p_to_rgba(
+        Colorimetry::Bt709,
+        y_plane,
+        u_plane,
+        v_plane,
+        y_stride,
+        u_stride,
+        v_stride,
+        width,
+        height,
+    )
 }
 
 /// Convert strided BGRA (e.g. from macOS `kCVPixelFormatType_32BGRA`) to opaque RGBA.
