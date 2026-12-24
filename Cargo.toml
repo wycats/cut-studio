@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/cut-studio-core",
   "crates/cut-studio-wasm",
+  "crates/cut-studio-media",
 ]
 
 [workspace.package]
