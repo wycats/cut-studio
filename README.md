@@ -2,27 +2,46 @@
 
 Reproducible demo recording, non-destructive cut editing, and deterministic 1×/2× Retina video export.
 
-Cut Studio separates **immutable recorded evidence** (video or still capture, timestamped semantic events, tracked DOM bounds, and optional static code maps) from **non-destructive editorial cuts** (captions, tracked spotlights, eased punch-ins, code-range highlights, chapter cards, optional press rings, and honest 4× speed adjustments). Both the live browser preview and the offline FFmpeg renderer evaluate the exact same pure `Composition` model and SVG overlay renderer.
+Cut Studio separates **immutable recorded evidence** (video or still capture, timestamped semantic events, tracked DOM bounds, and optional static code maps) from **non-destructive editorial cuts** (captions, tracked spotlights, eased punch-ins, code-range highlights, chapter cards, optional press rings, and honest 4× speed adjustments). One shared Rust core (`cut-studio-core`, compiled natively for the CLI/exporter and to WebAssembly for the Studio browser UI) drives both live preview and built-in H.264/MP4 export — with **no external `ffmpeg`, `ffprobe`, or headless Chromium required for Studio or export**.
 
-## Requirements
+## Installation
 
-- Node.js `>= 22.18.0`
-- For recording and offline MP4 export: `ffmpeg` (with `libx264`) and `ffprobe` on `PATH`, plus Playwright Chromium (`npx playwright-core install chromium --only-shell`)
+### Native `cut-studio` CLI (Studio, validation, stage management, export)
+
+```sh
+# Homebrew (macOS / Linux)
+brew install wycats/tap/cut-studio
+
+# Shell installer (macOS / Linux)
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.sh | sh
+
+# PowerShell installer (Windows)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.ps1 | iex"
+```
+
+### Project-local Capture SDK (required only in repos that `record` scenes)
+
+```sh
+pnpm add -D cut-studio playwright-core
+pnpm exec playwright-core install chromium --only-shell
+```
+
+Recording scenes requires Node.js `>= 22.18.0` and Playwright Chromium in the consumer repository. Opening Studio, validating cuts, managing VS Code stages, and exporting Retina MP4 videos run natively in the `cut-studio` binary with zero Node or FFmpeg dependencies.
 
 ## Quick start
 
 ```sh
 # Open the bundled synthetic example in the local Studio UI (http://127.0.0.1:4178)
-npx cut-studio studio
+cut-studio studio
 
 # Validate a cut and print its output dimensions and frame count
-npx cut-studio validate example
+cut-studio validate example
 
 # Export an MP4 and synchronized WebVTT sidecar
-npx cut-studio export example --out ./example.mp4
+cut-studio export example --out ./example.mp4
 ```
 
-Place a `cut-studio.config.ts` (or `.mts`, `.mjs`, `.js`) at your package or repository root so the CLI automatically discovers your project `root`, `defaultCut`, optional VS Code `stage` profiles, and named `scenes` (see [RFC 0001](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0001-project-and-scene-config.md)). You can override `--root <dir>` (`CUT_STUDIO_ROOT`), default cut (`CUT_STUDIO_CUT`), or `--config <path>` (`CUT_STUDIO_CONFIG`) at any time.
+Place a `cut-studio.toml` at your package or repository root so the CLI automatically discovers your project `root`, `default_cut`, optional VS Code `stage` profiles, and named `scenes` (see [RFC 0004](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0004-native-cli-wasm-core-and-media-engine.md) and the [0.2 → 0.3 migration guide](https://github.com/wycats/cut-studio/blob/main/docs/guides/migrating-to-0.3.md)). You can override `--root <dir>` (`CUT_STUDIO_ROOT`), default cut (`CUT_STUDIO_CUT`), or `--config <path>` (`CUT_STUDIO_CONFIG`) at any time.
 
 ### CLI commands
 
@@ -40,96 +59,105 @@ cut-studio takes [--root <dir>] [--sample] [--config <path>]
 cut-studio vscode stage <open|status|close> ...   # zero-config fallback
 ```
 
-## Package architecture
+## Architecture
 
-`cut-studio` ships four focused entry points with strict acyclic layering:
-
-| Entry point | Environment | Purpose |
+| Component | Runtime | Purpose |
 | --- | --- | --- |
-| `cut-studio` | Pure (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec (`region`, `[<pane>:]lines:<start>[:<col>]-<end>[:<col>]`, single or simultaneous multi-target arrays), multi-pane `CodeMap`, still clip duration overrides, SVG overlay renderer, WebVTT formatter, read-only v1 take bridge. Zero Node/Playwright/FFmpeg deps. |
-| `cut-studio/node` | Node.js | Project config & scene runner (`defineConfig`, `loadProjectConfig`, `runScene`), filesystem `openProject` store (ETag/409 optimistic concurrency, lazy media loading), local Studio HTTP server (`startStudio`), deterministic FFmpeg + Playwright exporter (`exportCut`, `openExportHost`). |
-| `cut-studio/capture` | Node.js + Playwright | Ergonomic web video & snapshot scenes (`web.scene`, `web.snapshot`, `monaco`, `regions.only`, `defineCapability`), lower-level primitives (`defineWebScene`, `defineWebSnapshot`), `[data-cut-region]` bounds sampling (`dataRegionBounds`), shared fixture schemas (`baseFixtureSchema`, `domProbeSchema`, `loadFixture`), single- and multi-pane Monaco code-map extraction (`extractMonacoCodeMap`, `monacoCodeObserver`), CDP screencast capture (`cdpCapture`), constant-frame-rate PNG resampler (`Sequence`), `trustedClick`, and atomic v2 take writers (`recordTake`, `recordSnapshot`). |
-| `cut-studio/vscode` | macOS + VS Code + Playwright | Ergonomic VS Code scenes & snapshots with built-in workbench regions (`vscode.scene`, `vscode.snapshot`, `vscodeWorkbenchRegions`), composable Copilot Chat capability (`copilotChat`), declarative stages (`defineVscodeStage`, `defineVscodeScene`, `defineVscodeSnapshot`, `workbenchSmokeScene`), Chat workbench helpers (`createChatWorkbench`, `chatSelectors`, `readCopilotVersion`), Command Palette helper (`runWorkbenchCommand`), low-level `createMacStage`, `workbenchCapture`, and VSIX inspection. |
+| `cut-studio` CLI binary | Native Rust (macOS, Linux, Windows) | `cut-studio.toml` loader, `ProjectStore` (ETag/409 optimistic concurrency), embedded Studio UI HTTP server, macOS VS Code stage manager (native `.vsix` inspection, `.busy` lock, loopback CDP Do Not Disturb warming), built-in H.264/MP4 + `tiny-skia`/`parley` Geist media engine (`VideoToolbox` / `Media Foundation` / `openh264`), and `record` IPC supervisor. |
+| `cut-studio` (npm `.`) | Pure JS/TS (browser & Node) | Evidence v2 & Cut schemas, exact integer-tick `Composition` engine, target codec, multi-pane `CodeMap`, still duration overrides, WebVTT formatter, read-only v1 take bridge. Also ships precompiled WASM under `cut-studio/wasm`. |
+| `cut-studio/capture` (npm) | Node.js + Playwright | Declarative web video & snapshot scene authoring (`web.scene`, `web.snapshot`, `monaco`, `regions.only`, `defineCapability`), lower-level `defineWebScene` / `defineWebSnapshot`, `[data-cut-region]` bounds sampling, fixture schemas, single/multi-pane Monaco code-map extraction, `cdpCapture`, `trustedClick`, and the `cut-studio record` IPC worker. |
+| `cut-studio/vscode` (npm) | Node.js + Playwright + VS Code | Declarative VS Code scenes & snapshots with 21 built-in workbench regions (`vscode.scene`, `vscode.snapshot`, `workbenchSmokeScene`), composable `copilotChat` capability, Chat workbench helpers, and `runWorkbenchCommand`. |
 
 ## Project configuration
 
-### Web application (`cut-studio.config.ts`)
+### Web application (`cut-studio.toml` + scene module)
+
+```toml
+# cut-studio.toml
+root = "./.demo-takes"
+default_cut = "launch"
+
+[producer]
+name = "acme-web"
+version = "1.0.0"
+
+[scenes.deploy-preview]
+file = "./scenes/deploy-preview.ts"
+```
 
 ```ts
+// scenes/deploy-preview.ts
 import { monaco, web } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
 
-export default defineConfig({
-  root: './.demo-takes',
-  defaultCut: 'launch',
-  producer: { name: 'acme-web', version: '1.0.0' },
-  scenes: {
-    'deploy-preview': web.scene({
-      url: 'http://localhost:3000/deploys',
-      // Or use setup() to start an ephemeral dev server on port 0 and return { url, cleanup }.
-      regions: { controls: '#controls', confirm: '#confirm-card' },
-      code: monaco({ file: 'deploy.ts' }),
-      async preflight({ button, waitFor }) {
-        await waitFor(button('Run build'), 'enabled');
-      },
-      async run({ button, label, region, click, fill, select, idle, realtime, hold, mark }) {
-        await hold(150);
-        await fill(label('Branch'), 'feat/preview');
-        await select(label('Region'), 'iad1');
-        await click(button('Run build'));
-        await idle('preview-check').waitFor(region('confirm'), 'visible');
+export default web.scene({
+  url: 'http://localhost:3000/deploys',
+  // Or use setup() to start an ephemeral dev server on port 0 and return { url, cleanup }.
+  regions: { controls: '#controls', confirm: '#confirm-card' },
+  code: monaco({ file: 'deploy.ts' }),
+  async preflight({ button, waitFor }) {
+    await waitFor(button('Run build'), 'enabled');
+  },
+  async run({ button, label, region, click, fill, select, idle, realtime, hold, mark }) {
+    await hold(150);
+    await fill(label('Branch'), 'feat/preview');
+    await select(label('Region'), 'iad1');
+    await click(button('Run build'));
+    await idle('preview-check').waitFor(region('confirm'), 'visible');
 
-        const approval = realtime('approval');
-        mark('approval-visible', 'Approve');
-        await approval.click(button('Approve'));
-        await approval.hold(300);
+    const approval = realtime('approval');
+    mark('approval-visible', 'Approve');
+    await approval.click(button('Approve'));
+    await approval.hold(300);
 
-        mark('verified', 'Published');
-      },
-    }),
+    mark('verified', 'Published');
   },
 });
 ```
 
 `web.scene` captures `1280×720` at `2×` Retina by default (`deviceScaleFactor: 2`), skips hidden `regions` until they become visible, and exposes `button`, `link`, `text`, `label`, `role`, `testId`, `region`, and `css` target helpers (`label` matches non-exact by default for wrapped `<label><select>` controls; pass `{ exact: false }` on others as needed) alongside `click`, `fill`, `select`, `key`, `waitFor` (`'visible' | 'hidden' | 'enabled' | 'disabled' | 'attached' | 'detached'`), `hold`, `mark`, `idle`, and `realtime`. After recording, run `cut-studio studio` to open the latest takes immediately in the editor, or `cut-studio cut init && cut-studio validate` for headless workflows.
 
-See [examples/web/record.ts](https://github.com/wycats/cut-studio/blob/main/examples/web/record.ts) for the lower-level `recordTake` API, [RFC 0002](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative diagram/editor snapshots, `[data-cut-region]` bounds sampling, multi-pane code maps, still clip duration overrides, and simultaneous multi-target spotlights/punches, and [RFC 0003](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0003-honest-pacing-defaults.md) for honest pacing defaults and post-recording speed adjustments.
+See [examples/web/](https://github.com/wycats/cut-studio/tree/main/examples/web) for a complete runnable web example, [RFC 0002](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0002-snapshots-multipane-and-multitarget.md) for declarative snapshots and multi-target spotlights/punches, [RFC 0003](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0003-honest-pacing-defaults.md) for honest pacing defaults, and [RFC 0004](https://github.com/wycats/cut-studio/blob/main/docs/rfcs/0004-native-cli-wasm-core-and-media-engine.md) for the native CLI & media engine design.
 
-### Multi-profile VS Code extension (`cut-studio.config.ts`)
+### Multi-profile VS Code extension (`cut-studio.toml` + scene module)
 
-```ts
-import { defineConfig } from 'cut-studio/node';
-import { defineVscodeStage, workbenchSmokeScene } from 'cut-studio/vscode';
+```toml
+# cut-studio.toml
+root = "./.demo-takes"
+default_cut = "release"
 
-export default defineConfig({
-  root: './.demo-takes',
-  defaultCut: 'release',
-  producer: { name: 'acme-vscode' },
-  stage: defineVscodeStage({
-    storageRoot: '~/Library/Application Support/acme-vscode-demo',
-    profiles: {
-      marketplace: {
-        defaultPort: 9322,
-        vsix: { name: 'acme-vscode', publisher: 'acme' },
-      },
-      internal: {
-        defaultPort: 9323,
-        buildScope: 'internal-preview',
-        proposedApiExtensions: ['acme.acme-vscode'],
-        vsix: { name: 'acme-vscode', publisher: 'acme-internal' },
-        policy: {
-          disclosure: { text: 'Internal preview · Not in Marketplace', tint: 'preview' },
-        },
-      },
-    },
-  }),
-  scenes: {
-    'workbench-smoke': workbenchSmokeScene({ profile: 'marketplace' }),
-  },
-});
+[producer]
+name = "acme-vscode"
+
+[stage.vscode]
+storage_root = "~/.cache/acme-vscode-demo"
+
+[stage.vscode.profiles.marketplace]
+default_port = 9322
+vsix = { name = "acme-vscode", publisher = "acme" }
+
+[stage.vscode.profiles.internal]
+default_port = 9323
+build_scope = "internal-preview"
+proposed_api_extensions = ["acme.acme-vscode"]
+vsix = { name = "acme-vscode", publisher = "acme-internal" }
+
+[stage.vscode.profiles.internal.policy.disclosure]
+text = "Internal preview · Not in Marketplace"
+tint = "preview"
+
+[scenes.workbench-smoke]
+file = "./scenes/workbench-smoke.ts"
+profile = "marketplace"
 ```
 
-See [examples/vscode/smoke.ts](https://github.com/wycats/cut-studio/blob/main/examples/vscode/smoke.ts) for the lower-level `createMacStage` API.
+```ts
+// scenes/workbench-smoke.ts
+import { workbenchSmokeScene } from 'cut-studio/vscode';
+
+export default workbenchSmokeScene();
+```
+
+See [examples/vscode/](https://github.com/wycats/cut-studio/tree/main/examples/vscode) for a complete runnable VS Code example.
 
 ## Evidence v2 directory format
 
@@ -153,7 +181,9 @@ Existing v1 takes using `provenance.json` remain readable transparently through 
 
 ```sh
 pnpm install
+pnpm run build:wasm
 pnpm run build
+cargo test --workspace
 pnpm run typecheck
 pnpm run test
 pnpm run test:render

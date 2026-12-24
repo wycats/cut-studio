@@ -432,7 +432,13 @@ export interface IpcRecordSink {
   recordSnapshot(options: RecordSnapshotOptions): Promise<string>;
 }
 
-const ipcRecordStorage = new AsyncLocalStorage<IpcRecordSink>();
+const IPC_RECORD_STORAGE_KEY = Symbol.for('cut-studio.ipcRecordSink');
+const globalRecordStorage = globalThis as {
+  [IPC_RECORD_STORAGE_KEY]?: AsyncLocalStorage<IpcRecordSink>;
+};
+const ipcRecordStorage = (
+  globalRecordStorage[IPC_RECORD_STORAGE_KEY] ??= new AsyncLocalStorage<IpcRecordSink>()
+);
 
 export function currentIpcRecordSink(): IpcRecordSink | undefined {
   return ipcRecordStorage.getStore();

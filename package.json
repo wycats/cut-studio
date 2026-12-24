@@ -1,7 +1,7 @@
 {
   "name": "cut-studio",
-  "version": "0.2.0",
-  "description": "Reproducible demo recording, non-destructive cut editing, and deterministic Retina video export.",
+  "version": "0.3.0",
+  "description": "Reproducible demo recording Capture SDK and core timeline/schema library for the native cut-studio CLI.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,17 +12,10 @@
     "node": ">=22.18.0"
   },
   "packageManager": "pnpm@12.21.0",
-  "bin": {
-    "cut-studio": "./dist/cli.js"
-  },
   "exports": {
     ".": {
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js"
-    },
-    "./node": {
-      "types": "./dist/node/index.d.ts",
-      "import": "./dist/node/index.js"
     },
     "./capture": {
       "types": "./dist/capture/index.d.ts",
@@ -31,11 +24,20 @@
     "./vscode": {
       "types": "./dist/vscode/index.d.ts",
       "import": "./dist/vscode/index.js"
-    }
+    },
+    "./wasm": {
+      "types": "./dist/wasm/cut_studio_wasm.d.ts",
+      "import": "./dist/wasm/cut_studio_wasm.js"
+    },
+    "./wasm/cut_studio_wasm_bg.wasm": "./dist/wasm/cut_studio_wasm_bg.wasm"
   },
   "files": [
-    "dist",
-    "sample",
+    "dist/index.*",
+    "dist/expect.*",
+    "dist/core",
+    "dist/capture",
+    "dist/vscode",
+    "dist/wasm",
     "skills",
     "README.md",
     "LICENSE"
@@ -44,10 +46,10 @@
     "build": "node scripts/build.ts",
     "build:wasm": "node scripts/build-wasm.ts",
     "prepack": "pnpm run build",
-    "studio": "node src/cli.ts studio",
-    "export": "node src/cli.ts export",
-    "validate": "node src/cli.ts validate",
-    "takes": "node src/cli.ts takes",
+    "studio": "cargo run -p cut-studio-cli -- studio",
+    "export": "cargo run -p cut-studio-cli -- export",
+    "validate": "cargo run -p cut-studio-cli -- validate",
+    "takes": "cargo run -p cut-studio-cli -- takes",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir test",
     "test:render": "node --test test/render.smoke.ts",
@@ -58,8 +60,6 @@
     "site:vercel": "typebook vercel-output .site-dist/site --out .vercel/output"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "5.3.0",
-    "jsonc-parser": "3.3.1",
     "playwright-core": "1.66.0",
     "zod": "4.6.7"
   },

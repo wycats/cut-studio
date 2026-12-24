@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -10,33 +9,39 @@ import { chromium, type Page } from 'playwright-core';
 import { expect } from '../src/expect.ts';
 import {
   ClipSchema,
+  CutManifestSchema,
   canvas,
   compose,
   previewLabel,
-  renderOverlay,
-  takeFor,
+  type CutManifest,
   type Rect,
 } from '../src/core/index.ts';
+import { extractMonacoCodeMap } from '../src/capture/index.ts';
 import {
-  baseFixtureSchema,
-  defineWebScene,
-  defineWebSnapshot,
-  extractMonacoCodeMap,
-  trustedClick,
-  web,
-} from '../src/capture/index.ts';
-import {
-  defineConfig,
-  exportCut,
-  initCut,
   loadTakeFromRoot,
-  openExportHost,
-  openProject,
-  runScene,
+  repoRoot,
+  runCutStudio,
   sampleRoot,
-  startStudio,
-} from '../src/node/index.ts';
-import { recordWebExample } from '../examples/web/record.ts';
+  startNativeStudio,
+} from './helpers.ts';
+
+async function readSavedCut(root: string, name: string): Promise<CutManifest> {
+  return CutManifestSchema.parse(JSON.parse(await readFile(join(root, 'cuts', `${name}.json`), 'utf8')));
+}
+
+async function writeSavedCut(root: string, name: string, cut: CutManifest): Promise<void> {
+  await mkdir(join(root, 'cuts'), { recursive: true });
+  await writeFile(join(root, 'cuts', `${name}.json`), JSON.stringify(cut, null, 2) + '\n');
+}
+
+function parseRecordedPin(stdout: string): string {
+  const line = stdout.trim().split(/\r?\n/).at(-1)?.trim() ?? '';
+  const pin = line.replace(/^Recorded\s+/, '');
+  if (!pin || !pin.includes('@')) {
+    throw new Error(`Expected recorded pin in stdout, got: ${stdout}`);
+  }
+  return pin;
+}
 
 async function inStudio(
   t: TestContext,
@@ -50,17 +55,32 @@ async function inStudio(
   const root = await mkdtemp(join(tmpdir(), 'studio-smoke-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const store = await openProject(root, 'smoke', pins);
+  let effectivePins = [...pins];
   if (preview) {
-    const { takes, cut } = store.project;
-    const clip = cut.clips[0];
-    expect(clip, 'Missing sample clip');
-    takeFor(takes, clip.take).policy = { disclosure: { text: previewLabel, tint: 'preview' } };
-    clip.tint = 'preview';
-    clip.boundary = previewLabel;
+    const previewDir = join(root, 'takes', 'studio', 'preview');
+    await cp(join(sampleRoot, 'studio', 'example'), previewDir, { recursive: true });
+    const manifestPath = join(previewDir, 'take.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    await writeFile(manifestPath, JSON.stringify({
+      ...manifest,
+      policy: { disclosure: { text: previewLabel, tint: 'preview' } },
+    }, null, 2));
+    await writeSavedCut(root, 'smoke', {
+      schemaVersion: 1,
+      inset: 0.9,
+      clips: [
+        ClipSchema.parse({
+          take: 'studio@preview',
+          tint: 'preview',
+          boundary: previewLabel,
+          captions: [{ startMs: 0, endMs: 2500, text: 'Choose a tracked region to spotlight.' }],
+        }),
+      ],
+    });
+    effectivePins = [];
   }
 
-  const server = await startStudio(store);
+  const server = await startNativeStudio(root, 'smoke', effectivePins);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -139,9 +159,9 @@ test('add a new preview recording from the library and reopen the saved sequence
     await page.getByText('Saved', { exact: true }).waitFor();
   });
 
-  const { project } = await openProject(root, 'smoke');
-  assert.equal(project.cut.clips[1]?.tint, 'preview');
-  assert.equal(project.cut.clips[1]?.take, 'blob-connect@abc12345-6789');
+  const savedCut = await readSavedCut(root, 'smoke');
+  assert.equal(savedCut.clips[1]?.tint, 'preview');
+  assert.equal(savedCut.clips[1]?.take, 'blob-connect@abc12345-6789');
 });
 
 test('skim an unused video, drop before the intro and append again by double-click', async t => {
@@ -729,35 +749,40 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     assert.equal(regions.length, 4);
   }, { pins: Array(3).fill('studio@example') });
 
-  const store = await openProject(root, 'smoke');
-  const { cut, takes } = store.project;
+  const cut = await readSavedCut(root, 'smoke');
   assert.equal(cut.clips[1]?.chapter?.subtitle, revised);
-  const sampleTake = takeFor(takes, 'studio@example');
-  sampleTake.media = { ...sampleTake.media, kind: 'still', file: 'capture.svg', durationMs: 100 };
-  cut.clips = cut.clips.map(({ take, chapter }) => ClipSchema.parse({
-    take, chapter: { ...chapter, durationMs: 200 },
+
+  const shortDir = join(root, 'takes', 'studio', 'short');
+  await cp(join(sampleRoot, 'studio', 'example'), shortDir, { recursive: true });
+  const shortManifestPath = join(shortDir, 'take.json');
+  const shortManifest = JSON.parse(await readFile(shortManifestPath, 'utf8'));
+  await writeFile(shortManifestPath, JSON.stringify({
+    ...shortManifest,
+    media: { ...shortManifest.media, kind: 'still', file: 'capture.svg', durationMs: 100 },
+  }, null, 2));
+  await writeFile(join(shortDir, 'events.jsonl'), '');
+
+  cut.clips = cut.clips.map(({ chapter }) => ClipSchema.parse({
+    take: 'studio@short',
+    chapter: { ...chapter, durationMs: 200 },
   }));
+  await writeSavedCut(root, 'smoke', cut);
 
-  const host = await openExportHost(store);
-  try {
-    const movie = join(root, 'outline.mp4');
-    await exportCut(host, cut, takes, movie);
-    // Sample the settled middle card, checking the same text regions as the interactive SVG.
-    const { stdout } = await promisify(execFile)('ffmpeg', [
-      '-v', 'error', '-ss', '0.4', '-i', movie, '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
-    ], { encoding: 'buffer' });
-    for (const { x, y, width, height } of regions) {
-      assert.ok(x >= 0 && y >= 48 && x + width <= canvas.width && y + height <= canvas.height);
+  const movie = join(root, 'outline.mp4');
+  await runCutStudio(['export', 'smoke', '--root', root, '--out', movie]);
+  // Sample the settled middle card, checking the same text regions as the interactive SVG.
+  const { stdout } = await promisify(execFile)('ffmpeg', [
+    '-v', 'error', '-ss', '0.4', '-i', movie, '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
+  ], { encoding: 'buffer' });
+  for (const { x, y, width, height } of regions) {
+    assert.ok(x >= 0 && y >= 48 && x + width <= canvas.width && y + height <= canvas.height);
 
-      let ink = 0;
-      for (let row = Math.floor(y); row < y + height; row++) {
-        const start = row * canvas.width + Math.floor(x);
-        ink += stdout.subarray(start, start + width).filter(pixel => pixel > 80).length;
-      }
-      assert.ok(ink > 100, `Missing outline text near ${x}, ${y}`);
+    let ink = 0;
+    for (let row = Math.floor(y); row < y + height; row++) {
+      const start = row * canvas.width + Math.floor(x);
+      ink += stdout.subarray(start, start + width).filter(pixel => pixel > 80).length;
     }
-  } finally {
-    await host.close();
+    assert.ok(ink > 100, `Missing outline text near ${x}, ${y}`);
   }
 });
 
@@ -876,8 +901,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     assert.equal(await page.locator('#status').innerText(), 'Saved');
   });
 
-  const reopened = await openProject(root, 'smoke');
-  const { cut, takes } = reopened.project;
+  const cut = await readSavedCut(root, 'smoke');
   const clip = cut.clips[0];
   expect(clip, 'No clip saved');
   assert.equal(clip.chapter?.title, 'Opening');
@@ -886,41 +910,34 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
   assert.equal(clip.punches[0]?.target, 'confirm');
   assert.equal(clip.punches[0]?.startMs, 3000);
 
-  const take = takeFor(takes, clip.take);
-  take.media = { ...take.media, kind: 'still', file: 'capture.svg', durationMs: 900 };
-  take.events = [];
+  const shortDir = join(root, 'takes', 'studio', 'short');
+  await cp(join(sampleRoot, 'studio', 'example'), shortDir, { recursive: true });
+  const shortManifestPath = join(shortDir, 'take.json');
+  const shortManifest = JSON.parse(await readFile(shortManifestPath, 'utf8'));
+  await writeFile(shortManifestPath, JSON.stringify({
+    ...shortManifest,
+    media: { ...shortManifest.media, kind: 'still', file: 'capture.svg', durationMs: 900 },
+  }, null, 2));
+  await writeFile(join(shortDir, 'events.jsonl'), '');
+
+  clip.take = 'studio@short';
   clip.chapter.durationMs = 100;
   clip.compression = [];
   clip.spotlights = [{ startMs: 100, endMs: 800, target: 'review' }];
   clip.punches = [{ startMs: 100, endMs: 800, target: 'confirm' }];
   clip.captions = [{ startMs: 0, endMs: 900, text: 'Preview' }];
+  await writeSavedCut(root, 'smoke', cut);
 
-  const host = await openExportHost(reopened);
-  try {
-    const composition = compose(cut, takes);
-    const card = await host.rasterize(renderOverlay(composition.frameAt(0)));
-    const overlay = await host.rasterize(renderOverlay(composition.frameAt(100)));
-    // PNG IHDR color type must remain RGBA across the transition.
-    assert.equal(card[25], 6);
-    assert.equal(overlay[25], 6);
+  const movie = join(root, 'test.mp4');
+  await runCutStudio(['export', 'smoke', '--root', root, '--out', movie]);
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0', '-count_frames',
+    '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', movie,
+  ]);
+  assert.equal(Number(stdout), 30);
 
-    // Consecutive identical SVG strings return the cached PNG buffer.
-    const cached = await host.rasterize(renderOverlay(composition.frameAt(100)));
-    assert.equal(cached, overlay);
-
-    const movie = join(root, 'test.mp4');
-    await exportCut(host, cut, takes, movie);
-    const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0', '-count_frames',
-      '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', movie,
-    ]);
-    assert.equal(Number(stdout), 30);
-
-    const captions = await readFile(join(root, 'test.vtt'), 'utf8');
-    assert.match(captions, /00:00:00.100 --> 00:00:01.000/);
-  } finally {
-    await host.close();
-  }
+  const captions = await readFile(join(root, 'test.vtt'), 'utf8');
+  assert.match(captions, /00:00:00.100 --> 00:00:01.000/);
 });
 
 test('supports code-range spotlighting via tool drag, symbol picker, inline drag, and undo/redo', async t => {
@@ -945,8 +962,7 @@ test('supports code-range spotlighting via tool drag, symbol picker, inline drag
     symbols: [{ name: 'compute', kind: 'function', startLine: 10, endLine: 13 }],
   }));
 
-  const store = await openProject(root, 'code-smoke', ['code@one']);
-  const server = await startStudio(store);
+  const server = await startNativeStudio(root, 'code-smoke', ['code@one']);
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -1125,20 +1141,13 @@ test('encodes full 2x Retina dimensions (2560x1440) when deviceScaleFactor is 2'
   }, null, 2));
   await writeFile(join(takeDir, 'events.jsonl'), '');
 
-  const store = await openProject(root, 'retina-smoke', ['retina@one']);
-  const { cut, takes } = store.project;
-  const host = await openExportHost(store);
-  try {
-    const movie = join(root, 'retina.mp4');
-    await exportCut(host, cut, takes, movie);
-    const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
-    ]);
-    assert.equal(stdout.trim(), '2560,1440,6');
-  } finally {
-    await host.close();
-  }
+  const movie = join(root, 'retina.mp4');
+  await runCutStudio(['export', 'retina-smoke', 'retina@one', '--root', root, '--out', movie]);
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+  ]);
+  assert.equal(stdout.trim(), '2560,1440,6');
 });
 
 test('extractMonacoCodeMap reads Monaco geometry, NBSP text, symbols, and geometry-only mode', async () => {
@@ -1202,12 +1211,18 @@ test('generic web recording example records valid v2 evidence with code map and 
   const root = await mkdtemp(join(tmpdir(), 'studio-web-example-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const pin = await recordWebExample(root);
+  const recorded = await runCutStudio([
+    'record',
+    'web-deploy',
+    '--config',
+    join(repoRoot, 'examples', 'web', 'cut-studio.toml'),
+    '--root',
+    root,
+  ]);
+  const pin = parseRecordedPin(recorded.stdout);
   assert.match(pin, /^web-deploy@/);
 
-  const store = await openProject(root, 'web-demo', [pin]);
-  const { cut, takes } = store.project;
-  const take = takeFor(takes, pin);
+  const { take } = await loadTakeFromRoot(root, pin);
   assert.equal(take.media.kind, 'video');
   assert.ok(take.media.frameCount > 0);
   assert.ok(take.events.some(event => event.kind === 'press'));
@@ -1219,40 +1234,37 @@ test('generic web recording example records valid v2 evidence with code map and 
   assert.equal(take.code.file, 'deploy.ts');
   assert.deepEqual(take.code.symbols, [{ name: 'deploy', kind: 'function', startLine: 1, endLine: 4 }]);
 
+  await runCutStudio(['cut', 'init', 'web-demo', pin, '--root', root]);
+  const cut = await readSavedCut(root, 'web-demo');
   const clip = cut.clips[0];
   expect(clip, 'Missing recorded web clip');
   assert.ok(clip.compression.length > 0, 'Expected recorded idle wait to seed default 4× compression');
   clip.captions = [{ startMs: 0, endMs: 500, text: 'Triggering preview check.' }];
   clip.spotlights = [{ startMs: 0, endMs: 500, target: 'lines:2' }];
+  await writeSavedCut(root, 'web-demo', cut);
 
-  const expectedFrames = compose(cut, takes).output.frameCount;
+  const expectedFrames = compose(cut, { [pin]: take }).output.frameCount;
   assert.ok(expectedFrames < take.media.frameCount, 'Expected default 4× compression to shorten output');
 
-  const host = await openExportHost(store);
-  try {
-    const movie = join(root, 'web-demo.mp4');
-    await exportCut(host, cut, takes, movie);
-    const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
-    ]);
-    const [w, h, frames] = stdout.trim().split(',').map(Number);
-    assert.equal(w, 1280);
-    assert.equal(h, 720);
-    assert.equal(frames, expectedFrames);
+  const movie = join(root, 'web-demo.mp4');
+  await runCutStudio(['export', 'web-demo', '--root', root, '--out', movie]);
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+  ]);
+  const [w, h, frames] = stdout.trim().split(',').map(Number);
+  assert.equal(w, 1280);
+  assert.equal(h, 720);
+  assert.equal(frames, expectedFrames);
 
-    const vtt = await readFile(join(root, 'web-demo.vtt'), 'utf8');
-    assert.match(vtt, /Triggering preview check\./);
-  } finally {
-    await host.close();
-  }
+  const vtt = await readFile(join(root, 'web-demo.vtt'), 'utf8');
+  assert.match(vtt, /Triggering preview check\./);
 });
 
 test('defineWebScene runs setup before navigation, checks fixture DOM probes, extracts Monaco from capture, and tags rehearse', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-web-scene-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const html = await readFile(new URL('../examples/web/fixture.html', import.meta.url), 'utf8');
   await mkdir(join(root, 'fixtures'), { recursive: true });
   await writeFile(join(root, 'fixtures', 'preview.json'), JSON.stringify({
     checks: {
@@ -1260,51 +1272,67 @@ test('defineWebScene runs setup before navigation, checks fixture DOM probes, ex
     },
   }));
 
-  let cleanedUp = false;
-  const config = defineConfig({
-    root,
-    producer: { name: 'web-scene-smoke', version: '0.1.0' },
-    scenes: {
-      'web-preview': defineWebScene({
-        supportsRehearse: true,
-        deviceScaleFactor: 1,
-        fixture: {
-          name: 'preview',
-          schema: baseFixtureSchema,
-          requires: ['idle'],
-        },
-        selectors: {
-          controls: '#controls',
-          confirm: '#confirm-card',
-        },
-        codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
-        async setup() {
-          const server = createServer((_req, res) => {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end(html);
-          });
-          await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
-          const address = server.address();
-          if (!address || typeof address === 'string') throw new Error('Missing local server port');
-          return {
-            url: `http://127.0.0.1:${address.port}/`,
-            async cleanup() {
-              cleanedUp = true;
-              await new Promise<void>(resolveClose => server.close(() => resolveClose()));
-            },
-          };
-        },
-        async run({ page, recorder }) {
-          await trustedClick(page.locator('#run-build'), recorder);
-          await page.locator('#confirm-card').waitFor({ state: 'visible' });
-          recorder.mark('ready', 'Ready');
-        },
-      }),
-    },
-  });
+  const cleanupMarker = join(root, 'cleaned-up.txt');
+  const scenePath = join(root, 'web-preview.ts');
+  await writeFile(scenePath, `
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { baseFixtureSchema, defineWebScene, extractMonacoCodeMap, trustedClick } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
 
-  const pin = await runScene(config, 'web-preview', { rehearse: true });
-  assert.equal(cleanedUp, true);
+export default defineWebScene({
+  deviceScaleFactor: 1,
+  fixture: {
+    schema: baseFixtureSchema,
+    requires: ['idle'],
+  },
+  selectors: {
+    controls: '#controls',
+    confirm: '#confirm-card',
+  },
+  codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
+  async setup() {
+    const html = await readFile(${JSON.stringify(join(repoRoot, 'examples', 'web', 'fixture.html'))}, 'utf8');
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing local server port');
+    return {
+      url: 'http://127.0.0.1:' + address.port + '/',
+      async cleanup() {
+        await writeFile(${JSON.stringify(cleanupMarker)}, 'ok');
+        await new Promise(resolveClose => server.close(() => resolveClose()));
+      },
+    };
+  },
+  async run({ page, recorder }) {
+    await trustedClick(page.locator('#run-build'), recorder);
+    await page.locator('#confirm-card').waitFor({ state: 'visible' });
+    recorder.mark('ready', 'Ready');
+  },
+});
+`);
+
+  const configPath = join(root, 'cut-studio.toml');
+  await writeFile(configPath, [
+    'root = "."',
+    '',
+    '[producer]',
+    'name = "web-scene-smoke"',
+    'version = "0.3.0"',
+    '',
+    '[scenes.web-preview]',
+    'file = "./web-preview.ts"',
+    'fixture = "preview"',
+    'rehearse = true',
+    '',
+  ].join('\n'));
+
+  const recorded = await runCutStudio(['record', 'web-preview', '--rehearse', '--config', configPath]);
+  const pin = parseRecordedPin(recorded.stdout);
+  assert.equal(await readFile(cleanupMarker, 'utf8'), 'ok');
   assert.match(pin, /^web-preview@/);
 
   const { take } = await loadTakeFromRoot(root, pin);
@@ -1319,30 +1347,43 @@ test('defineWebSnapshot captures 2x Retina PNG with HTML and SVG [data-cut-regio
   const root = await mkdtemp(join(tmpdir(), 'studio-web-snapshot-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const config = defineConfig({
-    root,
-    producer: { name: 'snapshot-smoke', version: '0.2.0' },
-    scenes: {
-      diagram: defineWebSnapshot({
-        durationMs: 4000,
-        async setup({ page }) {
-          await page.setContent(`
-            <style>
-              body { margin: 0; width: 1280px; height: 720px; background: #101418; color: #fff; font: 16px sans-serif; }
-              #card { position: absolute; left: 64px; top: 80px; width: 320px; height: 180px; background: #223; }
-              svg { position: absolute; left: 500px; top: 80px; width: 400px; height: 220px; }
-            </style>
-            <div id="card" data-cut-region="html-box">HTML Card</div>
-            <svg viewBox="0 0 400 220">
-              <rect data-cut-region="svg-node" x="20" y="20" width="240" height="120" rx="8" fill="#345" />
-            </svg>
-          `);
-        },
-      }),
-    },
-  });
+  const scenePath = join(root, 'diagram.ts');
+  await writeFile(scenePath, `
+import { defineWebSnapshot } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
 
-  const pin = await runScene(config, 'diagram');
+export default defineWebSnapshot({
+  durationMs: 4000,
+  async setup({ page }) {
+    await page.setContent(\`
+      <style>
+        body { margin: 0; width: 1280px; height: 720px; background: #101418; color: #fff; font: 16px sans-serif; }
+        #card { position: absolute; left: 64px; top: 80px; width: 320px; height: 180px; background: #223; }
+        svg { position: absolute; left: 500px; top: 80px; width: 400px; height: 220px; }
+      </style>
+      <div id="card" data-cut-region="html-box">HTML Card</div>
+      <svg viewBox="0 0 400 220">
+        <rect data-cut-region="svg-node" x="20" y="20" width="240" height="120" rx="8" fill="#345" />
+      </svg>
+    \`);
+  },
+});
+`);
+
+  const configPath = join(root, 'cut-studio.toml');
+  await writeFile(configPath, [
+    'root = "."',
+    '',
+    '[producer]',
+    'name = "snapshot-smoke"',
+    'version = "0.3.0"',
+    '',
+    '[scenes.diagram]',
+    'file = "./diagram.ts"',
+    '',
+  ].join('\n'));
+
+  const recorded = await runCutStudio(['record', 'diagram', '--config', configPath]);
+  const pin = parseRecordedPin(recorded.stdout);
   assert.match(pin, /^diagram@/);
 
   const { take } = await loadTakeFromRoot(root, pin);
@@ -1356,25 +1397,21 @@ test('defineWebSnapshot captures 2x Retina PNG with HTML and SVG [data-cut-regio
   assert.ok(take.bounds[0]?.boxes['svg-node']);
 
   // Override clip durationMs to 500ms (15 frames at 30fps) with a simultaneous multi-target spotlight and export MP4.
-  const store = await openProject(root, 'snap-cut', [pin]);
-  const { cut, takes } = store.project;
+  await runCutStudio(['cut', 'init', 'snap-cut', pin, '--root', root]);
+  const cut = await readSavedCut(root, 'snap-cut');
   const clip = cut.clips[0];
   expect(clip, 'Missing snapshot clip');
   clip.durationMs = 500;
   clip.spotlights = [{ startMs: 0, endMs: 500, target: ['html-box', 'svg-node'] }];
+  await writeSavedCut(root, 'snap-cut', cut);
 
-  const host = await openExportHost(store);
-  try {
-    const movie = join(root, 'snap.mp4');
-    await exportCut(host, cut, takes, movie);
-    const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
-    ]);
-    assert.equal(stdout.trim(), '2560,1440,15');
-  } finally {
-    await host.close();
-  }
+  const movie = join(root, 'snap.mp4');
+  await runCutStudio(['export', 'snap-cut', '--root', root, '--out', movie]);
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,nb_frames', '-of', 'csv=p=0', movie,
+  ]);
+  assert.equal(stdout.trim(), '2560,1440,15');
 });
 
 test('extractMonacoCodeMap captures split-pane multi-pane editors with left/right and custom paneNames', async () => {
@@ -1481,12 +1518,14 @@ test('Studio UI edits still duration with overhang trim/floor and multi-pane mul
     },
   }));
 
-  const store = await openProject(root, 'v02-ui', ['split@one']);
-  store.project.cut.clips[0]!.spotlights = [{ startMs: 1000, endMs: 5000, target: 'left:lines:10-12' }];
-  store.project.cut.clips[0]!.captions = [{ startMs: 500, endMs: 5500, text: 'Compare both types' }];
-  store.project.cut.clips[0]!.compression = [];
+  await runCutStudio(['cut', 'init', 'v02-ui', 'split@one', '--root', root]);
+  const initialCut = await readSavedCut(root, 'v02-ui');
+  initialCut.clips[0]!.spotlights = [{ startMs: 1000, endMs: 5000, target: 'left:lines:10-12' }];
+  initialCut.clips[0]!.captions = [{ startMs: 500, endMs: 5500, text: 'Compare both types' }];
+  initialCut.clips[0]!.compression = [];
+  await writeSavedCut(root, 'v02-ui', initialCut);
 
-  const server = await startStudio(store);
+  const server = await startNativeStudio(root, 'v02-ui');
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -1582,11 +1621,12 @@ test('Studio UI supports ad-hoc 4x speed on advisory video takes and clamps stri
     policy: { pacing: 'strict' },
   }));
 
-  const store = await openProject(root, 'pacing-ui', ['video@advisory', 'video@strict']);
-  store.project.cut.clips[0]!.compression = [];
-  await store.save(store.project.cut, store.revision);
+  await runCutStudio(['cut', 'init', 'pacing-ui', 'video@advisory', 'video@strict', '--root', root]);
+  const pacingCut = await readSavedCut(root, 'pacing-ui');
+  pacingCut.clips[0]!.compression = [];
+  await writeSavedCut(root, 'pacing-ui', pacingCut);
 
-  const server = await startStudio(store, 0);
+  const server = await startNativeStudio(root, 'pacing-ui');
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -1652,62 +1692,70 @@ test('web.scene records headless 2x Retina MP4 by default, drives wrapped <selec
     </script>
   </body></html>`;
 
-  const config = defineConfig({
-    root,
-    defaultCut: 'retina',
-    scenes: {
-      'retina-web': web.scene({
-        viewport: { width: 1280, height: 720 },
-        regions: { panel: '#panel' },
-        async setup() {
-          const server = createServer((_req, res) => {
-            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-            res.end(html);
-          });
-          await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-          const address = server.address();
-          const port = typeof address === 'object' && address ? address.port : 0;
-          return {
-            url: `http://127.0.0.1:${port}`,
-            cleanup: () => new Promise<void>(resolve => server.close(() => resolve())),
-          };
-        },
-        async preflight({ label, button, waitFor }) {
-          await waitFor(label('Target region'), 'visible');
-          await waitFor(button('Deploy'), 'enabled');
-        },
-        async run({ label, button, text, select, click, idle, realtime, mark }) {
-          await realtime('choose-region').select(label('Target region'), 'fra1');
-          await realtime('trigger').click(button('Deploy'));
-          await idle('deploy-wait').waitFor(text('Live in fra1'), 'visible');
-          mark('live', 'Live');
-          await realtime('done').hold(150);
-        },
-      }),
-    },
-  });
+  const scenePath = join(root, 'retina-web.ts');
+  await writeFile(scenePath, `
+import { createServer } from 'node:http';
+import { web } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
 
-  const pin = await runScene(config, 'retina-web', { configDir: root });
+const html = ${JSON.stringify(html)};
+
+export default web.scene({
+  viewport: { width: 1280, height: 720 },
+  regions: { panel: '#panel' },
+  async setup() {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(html);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    return {
+      url: 'http://127.0.0.1:' + port,
+      cleanup: () => new Promise(resolve => server.close(() => resolve())),
+    };
+  },
+  async preflight({ label, button, waitFor }) {
+    await waitFor(label('Target region'), 'visible');
+    await waitFor(button('Deploy'), 'enabled');
+  },
+  async run({ label, button, text, select, click, idle, realtime, mark }) {
+    await realtime('choose-region').select(label('Target region'), 'fra1');
+    await realtime('trigger').click(button('Deploy'));
+    await idle('deploy-wait').waitFor(text('Live in fra1'), 'visible');
+    mark('live', 'Live');
+    await realtime('done').hold(150);
+  },
+});
+`);
+
+  const configPath = join(root, 'cut-studio.toml');
+  await writeFile(configPath, [
+    'root = "."',
+    'default_cut = "retina"',
+    '',
+    '[scenes.retina-web]',
+    'file = "./retina-web.ts"',
+    '',
+  ].join('\n'));
+
+  const recorded = await runCutStudio(['record', 'retina-web', '--config', configPath]);
+  const pin = parseRecordedPin(recorded.stdout);
   const { take } = await loadTakeFromRoot(root, pin);
   assert.equal(take.media.kind, 'video');
   assert.equal(take.media.width, 2560);
   assert.equal(take.media.height, 1440);
   assert.equal(take.media.scale, 2);
 
-  const initialized = await initCut(root, 'retina', { sceneOrder: ['retina-web'] });
-  assert.deepEqual(initialized.pins, [pin]);
+  await runCutStudio(['cut', 'init', 'retina', '--config', configPath]);
+  const retinaCut = await readSavedCut(root, 'retina');
+  assert.deepEqual(retinaCut.clips.map(clip => clip.take), [pin]);
 
-  const store = await openProject(root, 'retina');
-  const host = await openExportHost(store);
-  try {
-    const out = join(root, 'retina.mp4');
-    await exportCut(host, store.project.cut, store.project.takes, out);
-    const { stdout } = await promisify(execFile)('ffprobe', [
-      '-v', 'error', '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out,
-    ]);
-    assert.equal(stdout.trim(), '2560,1440');
-  } finally {
-    await host.close();
-  }
+  const out = join(root, 'retina.mp4');
+  await runCutStudio(['export', 'retina', '--config', configPath, '--out', out]);
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out,
+  ]);
+  assert.equal(stdout.trim(), '2560,1440');
 });

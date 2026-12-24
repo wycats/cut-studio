@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expect as requireValue } from '../src/expect.ts';
-import { openProject, planFrames } from '../src/node/index.ts';
+import { loadSampleProject } from './helpers.ts';
 import {
   CutManifestSchema,
   availableLatency,
@@ -26,7 +26,7 @@ import {
 
 describe('core composition and targets', () => {
   it('parses, formats, describes, and hit-tests targets through one canonical codec', async () => {
-    const { project: { takes } } = await openProject(import.meta.dirname, 'target-test');
+    const { takes } = await loadSampleProject('target-test');
     const take = takeFor(takes, 'studio@example');
     const code = {
       mode: 'static' as const,
@@ -72,7 +72,7 @@ describe('core composition and targets', () => {
   });
 
   it('builds one validated Composition with OutputSpec, captions, source/output mapping, and diagnostics', async () => {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, 'compose-test');
+    const { cut, takes } = await loadSampleProject('compose-test');
     const takeA = takeFor(takes, 'studio@example');
     takeA.provenance.build = { scope: 'marketplace', fingerprint: 'a'.repeat(64) };
     const takeB = structuredClone(takeA);
@@ -99,7 +99,7 @@ describe('core composition and targets', () => {
   });
 
   it('enforces mandatory disclosure structurally even if evaluateCutAt is called directly', async () => {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, 'policy-test');
+    const { cut, takes } = await loadSampleProject('policy-test');
     const take = takeFor(takes, 'studio@example');
     const clip = cut.clips[0];
     requireValue(clip, 'Missing sample clip');
@@ -120,7 +120,7 @@ describe('core composition and targets', () => {
   });
 
   it('exports editorial constraint helpers for trim limits, latency gaps, playhead intervals, and markers', async () => {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, 'helpers-test');
+    const { cut, takes } = await loadSampleProject('helpers-test');
     const take = takeFor(takes, 'studio@example');
     const clip = cut.clips[0];
     requireValue(clip, 'Missing sample clip');
@@ -142,7 +142,7 @@ describe('core composition and targets', () => {
   });
 
   it('seeds initialClip compression from latencyWindows, reports realtime overrides, and keeps 4x output badges unconditional', async () => {
-    const { project: { takes } } = await openProject(import.meta.dirname, 'pacing-defaults');
+    const { takes } = await loadSampleProject('pacing-defaults');
     const take = structuredClone(takeFor(takes, 'studio@example'));
     take.events = [
       { kind: 'wait-start', at: 1000, reason: 'deploy' },
@@ -236,7 +236,7 @@ describe('core composition and targets', () => {
   });
 
   it('plans exact frame counts with zero drift across 101 repeated 10-frame 30fps videos', async () => {
-    const { project: { takes } } = await openProject(import.meta.dirname, 'exact-ticks');
+    const { takes } = await loadSampleProject('exact-ticks');
     const take = structuredClone(takeFor(takes, 'studio@example'));
     take.media = {
       kind: 'video',
@@ -253,7 +253,7 @@ describe('core composition and targets', () => {
       schemaVersion: 1,
       clips: Array.from({ length: 101 }, () => ({ take: 'short@one' })),
     });
-    const { count } = planFrames(cut, { 'short@one': take });
-    expect(count).toBe(1010);
+    const comp = compose(cut, { 'short@one': take });
+    expect(comp.output.frameCount).toBe(1010);
   });
 });

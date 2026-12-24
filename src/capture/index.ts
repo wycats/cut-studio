@@ -1,17 +1,22 @@
 /**
- * Playwright web and snapshot capture: 30 fps CDP screencast recording,
- * `[data-cut-region]` bounds sampling, and single/multi-pane Monaco code maps.
+ * Playwright web and snapshot scene authoring SDK: declarative `web.scene` and
+ * `web.snapshot` factories, `[data-cut-region]` bounds sampling, trusted clicks,
+ * fixture schemas, and single/multi-pane Monaco code maps.
  *
  * @packageDocumentation
  * @category Packages
  */
-export * from './sequence.ts';
+export * from './scene-types.ts';
 export * from './cdp.ts';
 export * from './dom.ts';
 export * from './code.ts';
 export * from './monaco.ts';
-export * from './record.ts';
+export type {
+  EvidenceRecorder,
+  RecordSnapshotOptions,
+  RecordTakeOptions,
+  SnapshotCaptureResult,
+} from './record.ts';
 export * from './fixtures.ts';
 export * from './web-scene.ts';
 export * from './scene-api.ts';
-export { currentIpcRecordSink } from './ipc-client.ts';

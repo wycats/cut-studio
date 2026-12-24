@@ -3,6 +3,7 @@ name = "cut-studio-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 description = "Native Cut Studio CLI, Studio HTTP server, VS Code stage manager, and recording supervisor"
 
@@ -41,3 +42,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[package.metadata.dist]
+formula = "cut-studio"

@@ -12,18 +12,19 @@ import {
   waitForLocatorState,
   web,
   type CaptureHost,
-  type Encoder,
+  type SceneDefinition,
+  type SceneRuntimeContext,
 } from '../src/capture/index.ts';
-import { defineConfig, loadTakeFromRoot, runScene } from '../src/node/index.ts';
+import { withIpcRecordSink } from '../src/capture/ipc-client.ts';
 import {
   copilotChat,
-  defineVscodeStage,
   sampleVscodeEditorGroupBounds,
   vscode,
   vscodeGeometricRegionLocators,
-  type StageHost,
+  type StageHandleContext,
   type StageSession,
 } from '../src/vscode/index.ts';
+import { createMemoryRecordSink } from './helpers.ts';
 
 function fakePng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(24);
@@ -51,58 +52,69 @@ class ClockCaptureHost implements CaptureHost {
   }
 }
 
-const fakeEncoder: Encoder = {
-  async encode(_sequence, output) {
-    await writeFile(output, 'mp4-bytes');
-  },
-};
-
-class PageStageHost implements StageHost<'demo'> {
-  alive = false;
-  extensions = [{ id: 'github.copilot-chat', version: '0.32.0' }];
-  bundledExtensions: { id: string; version: string }[] | undefined = [];
-  page: Page;
-
-  constructor(page: Page) {
-    this.page = page;
-  }
-
-  async install() {}
-
-  async launch() {
-    this.alive = true;
-    return 4242;
-  }
-
-  async running(pid: number) {
-    return this.alive && pid === 4242;
-  }
-
-  async stop() {
-    this.alive = false;
-  }
-
-  async endpoint() {
-    return '/devtools/browser/test';
-  }
-
-  async warm() {}
-
-  async attach(): Promise<StageSession> {
-    return {
-      page: this.page,
-      cdp: {} as StageSession['cdp'],
-      async close() {},
-    };
-  }
-
-  async inspect() {
-    return {
+function createPageStageContext(
+  page: Page,
+  workspace: string,
+  options: {
+    profile?: string;
+    port?: number;
+    appContentsPath?: string;
+    extensions?: { id: string; version: string }[];
+    bundledExtensions?: { id: string; version: string }[] | undefined;
+  } = {},
+): StageHandleContext {
+  const profile = options.profile ?? 'demo';
+  const port = options.port ?? 9333;
+  return {
+    kind: 'vscode',
+    handle: {
+      profile,
+      workspace,
+      pid: 4242,
+      cdpUrl: `http://127.0.0.1:${port}`,
+      browserPath: '/devtools/browser/test',
+      vsixSha256: null,
       vscodeVersion: '1.150.0',
-      extensions: this.extensions,
-      ...(this.bundledExtensions !== undefined ? { bundledExtensions: this.bundledExtensions } : {}),
-    };
-  }
+      extensions: options.extensions ?? [{ id: 'github.copilot-chat', version: '0.32.0' }],
+      ...(options.bundledExtensions !== undefined
+        ? { bundledExtensions: options.bundledExtensions }
+        : {}),
+    },
+    ...(options.appContentsPath !== undefined ? { appContentsPath: options.appContentsPath } : {}),
+    buildScope: profile,
+    settings: {},
+    async attach(): Promise<StageSession> {
+      return {
+        page,
+        cdp: {} as StageSession['cdp'],
+        async close() {},
+      };
+    },
+  };
+}
+
+async function runInMemory<O extends object>(
+  scene: SceneDefinition<O>,
+  sceneId: string,
+  options: {
+    root?: string;
+    profile?: string;
+    stage?: StageHandleContext;
+    overrides?: O;
+  } = {},
+) {
+  const { sink, takes } = createMemoryRecordSink();
+  const root = options.root ?? join(tempDir, 'takes');
+  const runtime: SceneRuntimeContext = {
+    sceneId,
+    root,
+    fixturesDir: join(root, 'fixtures'),
+    rehearse: false,
+    ...(options.profile !== undefined ? { profile: options.profile } : {}),
+    ...(options.stage !== undefined ? { stage: options.stage } : {}),
+  };
+  const pin = await withIpcRecordSink(sink, () => scene.execute(runtime, options.overrides));
+  return { pin, take: takes.get(pin)!.take };
 }
 
 let browser: Browser;
@@ -306,21 +318,12 @@ describe('web.scene, pacing modifiers, and capabilities', () => {
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        scenes: { approval: scene },
-      });
-
-      const pin = await runScene(config, 'approval', {
-        configDir: tempDir,
+      const { take } = await runInMemory(scene, 'approval', {
         overrides: {
           page,
           host: new ClockCaptureHost(),
-          encoder: fakeEncoder,
         },
       });
-
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       const kinds = take.events.map(event => event.kind);
 
       // Click Run checks -> wait-start/wait-end -> ONE coalesced protect-start/press/protect-end -> marker
@@ -365,22 +368,15 @@ describe('web.scene, pacing modifiers, and capabilities', () => {
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        scenes: { clickInsideIdle, nestedPace },
-      });
-
       await expect(
-        runScene(config, 'clickInsideIdle', {
-          configDir: tempDir,
-          overrides: { page, host: new ClockCaptureHost(), encoder: fakeEncoder },
+        runInMemory(clickInsideIdle, 'clickInsideIdle', {
+          overrides: { page, host: new ClockCaptureHost() },
         }),
       ).rejects.toThrow(/Cannot call click\(\) inside idle\("bad"\)/);
 
       await expect(
-        runScene(config, 'nestedPace', {
-          configDir: tempDir,
-          overrides: { page, host: new ClockCaptureHost(), encoder: fakeEncoder },
+        runInMemory(nestedPace, 'nestedPace', {
+          overrides: { page, host: new ClockCaptureHost() },
         }),
       ).rejects.toThrow(/Cannot nest idle\("inner"\) inside active realtime\("outer"\)/);
     } finally {
@@ -431,24 +427,16 @@ describe('web.scene, pacing modifiers, and capabilities', () => {
         async run() {},
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        scenes: { ok: scene, duplicate },
-      });
-
-      const pin = await runScene(config, 'ok', {
-        configDir: tempDir,
-        overrides: { page, host: new ClockCaptureHost(), encoder: fakeEncoder },
+      const { take } = await runInMemory(scene, 'ok', {
+        overrides: { page, host: new ClockCaptureHost() },
       });
 
       expect(preflightRan).toBe(true);
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       expect(take.provenance.metadata).toEqual({ bannerMode: 'live' });
 
       await expect(
-        runScene(config, 'duplicate', {
-          configDir: tempDir,
-          overrides: { page, host: new ClockCaptureHost(), encoder: fakeEncoder },
+        runInMemory(duplicate, 'duplicate', {
+          overrides: { page, host: new ClockCaptureHost() },
         }),
       ).rejects.toThrow(/duplicate run helper "banner"/);
     } finally {
@@ -476,18 +464,11 @@ describe('web.scene, pacing modifiers, and capabilities', () => {
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        scenes: { snap },
-      });
-
-      const pin = await runScene(config, 'snap', {
-        configDir: tempDir,
+      const { take } = await runInMemory(snap, 'snap', {
         overrides: { page },
       });
 
       expect(prepared).toBe(true);
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       expect(take.media.kind).toBe('still');
       if (take.media.kind === 'still') {
         expect(take.media.durationMs).toBe(4000);
@@ -544,29 +525,23 @@ describe('vscode.scene and copilotChat capability', () => {
         </script>
       `);
 
-      const stageHost = new PageStageHost(page);
-      const stageDef = defineVscodeStage({
-        storageRoot: './stage-storage',
-        profiles: { demo: { defaultPort: 9333 } },
-      });
-
-      const stage = stageDef.create({ configDir: tempDir, host: stageHost });
-      await stage.open('demo', workspace);
+      const stageCtx = createPageStageContext(page, workspace);
 
       const chatScene = vscode.scene({
-        profile: 'demo',
         use: [copilotChat({ modelLabel: 'GPT-5' })],
         regions: {
           sidebar: false,
         },
-        async preflight({ region, waitFor }) {
+        async preflight({ region, waitFor, profile }) {
+          expect(profile).toBe('demo');
           await waitFor(region('editor-left'));
           await waitFor(region('editor-right'));
           await waitFor(region('chat-input'));
           // @ts-expect-error disabled built-in region is removed from RegionId
           void (() => region('sidebar'));
         },
-        async run({ chat, idle, realtime, mark }) {
+        async run({ chat, idle, realtime, mark, profile }) {
+          expect(profile).toBe('demo');
           const turn = await chat.submit('Explain the approval gate');
           const confirmation = await idle('tool').run(() =>
             turn.waitForConfirmation({ match: /deploy tool/i }),
@@ -581,22 +556,13 @@ describe('vscode.scene and copilotChat capability', () => {
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        stage: stageDef,
-        scenes: { 'explain-approval': chatScene },
-      });
-
-      const pin = await runScene(config, 'explain-approval', {
-        configDir: tempDir,
+      const { take } = await runInMemory(chatScene, 'explain-approval', {
+        profile: 'demo',
+        stage: stageCtx,
         overrides: {
-          stageHost,
           host: new ClockCaptureHost(),
-          encoder: fakeEncoder,
         },
       });
-
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       expect(take.provenance.metadata?.vscode).toEqual({
         vscodeVersion: '1.150.0',
         copilotVersion: '0.32.0',
@@ -706,25 +672,15 @@ describe('vscode.scene and copilotChat capability', () => {
       use: [rootProbe],
     });
 
-    const webConfig = defineConfig({
+    const { take: webTake } = await runInMemory(webScene, 'probe-scene', {
       root: customRoot,
-      scenes: {
-        'probe-scene': webScene,
-        'probe-snap': webSnap,
-      },
+      overrides: { host: new ClockCaptureHost() },
     });
-
-    const scenePin = await runScene(webConfig, 'probe-scene', {
-      configDir: tempDir,
-      overrides: { host: new ClockCaptureHost(), encoder: fakeEncoder },
-    });
-    const { take: webTake } = await loadTakeFromRoot(customRoot, scenePin);
     expect(webTake.provenance.metadata?.observedRoot).toBe(customRoot);
 
-    const snapPin = await runScene(webConfig, 'probe-snap', {
-      configDir: tempDir,
+    const { take: snapTake } = await runInMemory(webSnap, 'probe-snap', {
+      root: customRoot,
     });
-    const { take: snapTake } = await loadTakeFromRoot(customRoot, snapPin);
     expect(snapTake.provenance.metadata?.observedRoot).toBe(customRoot);
 
     const workspace = join(tempDir, 'probe-workspace');
@@ -732,37 +688,23 @@ describe('vscode.scene and copilotChat capability', () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
     try {
       await page.setContent('<div class="monaco-workbench"></div>');
-      const stageHost = new PageStageHost(page);
-      const stageDef = defineVscodeStage({
-        storageRoot: './stage-storage',
-        profiles: { demo: { defaultPort: 9334 } },
-      });
-      const stage = stageDef.create({ configDir: tempDir, host: stageHost });
-      await stage.open('demo', workspace);
+      const stageCtx = createPageStageContext(page, workspace, { port: 9334 });
 
       const vscodeScene = vscode.scene({
-        profile: 'demo',
         use: [rootProbe],
         async run({ mark }) {
           mark('done');
         },
       });
 
-      const vscodeConfig = defineConfig({
+      const { take: vscodeTake } = await runInMemory(vscodeScene, 'probe-vscode', {
         root: customRoot,
-        stage: stageDef,
-        scenes: { 'probe-vscode': vscodeScene },
-      });
-
-      const vscodePin = await runScene(vscodeConfig, 'probe-vscode', {
-        configDir: tempDir,
+        profile: 'demo',
+        stage: stageCtx,
         overrides: {
-          stageHost,
           host: new ClockCaptureHost(),
-          encoder: fakeEncoder,
         },
       });
-      const { take: vscodeTake } = await loadTakeFromRoot(customRoot, vscodePin);
       expect(vscodeTake.provenance.metadata?.observedRoot).toBe(customRoot);
     } finally {
       await page.close();
@@ -794,42 +736,27 @@ describe('vscode.scene and copilotChat capability', () => {
         </div>
       `);
 
-      const stageHost = new PageStageHost(page);
-      stageHost.extensions = [];
-      stageHost.bundledExtensions = undefined;
-
-      const stageDef = defineVscodeStage({
-        storageRoot: './stage-storage',
+      const stageCtx = createPageStageContext(page, workspace, {
+        port: 9335,
         appContentsPath: fakeAppContents,
-        profiles: { demo: { defaultPort: 9335 } },
+        extensions: [],
+        bundledExtensions: undefined,
       });
-      const stage = stageDef.create({ configDir: tempDir, host: stageHost });
-      await stage.open('demo', workspace);
 
       const chatScene = vscode.scene({
-        profile: 'demo',
         use: [copilotChat({ modelLabel: 'GPT-5' })],
         async run({ mark }) {
           mark('ok');
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        stage: stageDef,
-        scenes: { 'bundled-copilot': chatScene },
-      });
-
-      const pin = await runScene(config, 'bundled-copilot', {
-        configDir: tempDir,
+      const { take } = await runInMemory(chatScene, 'bundled-copilot', {
+        profile: 'demo',
+        stage: stageCtx,
         overrides: {
-          stageHost,
           host: new ClockCaptureHost(),
-          encoder: fakeEncoder,
         },
       });
-
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       expect(take.provenance.metadata?.vscode).toEqual({
         vscodeVersion: '1.150.0',
         copilotVersion: '0.99.0',
@@ -885,21 +812,12 @@ describe('vscode.scene and copilotChat capability', () => {
         },
       });
 
-      const config = defineConfig({
-        root: join(tempDir, 'takes'),
-        scenes: { 'select-test': scene },
-      });
-
-      const pin = await runScene(config, 'select-test', {
-        configDir: tempDir,
+      const { take } = await runInMemory(scene, 'select-test', {
         overrides: {
           page,
           host: new ClockCaptureHost(),
-          encoder: fakeEncoder,
         },
       });
-
-      const { take } = await loadTakeFromRoot(join(tempDir, 'takes'), pin);
       expect(take.events.filter(event => event.kind === 'press')).toEqual([]);
       expect(take.events.some(event => event.kind === 'protect-start' && event.reason === 'pick-label')).toBe(true);
     } finally {

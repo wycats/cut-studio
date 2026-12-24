@@ -1,0 +1,16 @@
+root = "./.takes"
+default_cut = "smoke"
+
+[producer]
+name = "cut-studio-vscode-example"
+version = "0.3.0"
+
+[stage.vscode]
+storage_root = "~/.cache/cut-studio-vscode-example"
+
+[stage.vscode.profiles.default]
+default_port = 9322
+
+[scenes.workbench-smoke]
+file = "./smoke.ts"
+profile = "default"

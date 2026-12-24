@@ -6,23 +6,21 @@ import { z } from 'zod';
 import {
   assertDomProbes,
   baseFixtureSchema,
-  currentIpcRecordSink,
   loadFixture,
   monacoCodeObserver,
-  recordSnapshot,
-  recordTake,
   toCodeObserver,
   trustedClick,
   type CaptureHost,
-  type Encoder,
   type EvidenceRecorder,
   type FixtureSpec,
   type PageCodeObserver,
+  type SceneDefinition,
+  type SceneRuntimeContext,
   type Selectors,
   type SnapshotCaptureResult,
 } from '../capture/index.ts';
-import { mergePresentationPolicy, type BoundFrame, type JsonValue, type PresentationPolicy } from '../core/index.ts';
-import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
+import { recordSnapshot, recordTake } from '../capture/record.ts';
+import type { BoundFrame, JsonValue } from '../core/index.ts';
 import {
   createChatWorkbench,
   mergeChatSelectors,
@@ -32,10 +30,8 @@ import {
 } from './chat.ts';
 import {
   defaultStageSettings,
-  type DemoStage,
   type StageHandle,
-  type StageHost,
-  type VscodeStageDefinition,
+  type StageHandleContext,
 } from './stage.ts';
 import { workbenchCapture, type StageSession } from './workbench.ts';
 
@@ -52,10 +48,11 @@ export const baseChatFixtureSchema = baseVscodeFixtureSchema.extend({
 
 export type BaseChatFixture = z.infer<typeof baseChatFixtureSchema>;
 
-export interface VscodeScenePreflightContext<P extends string, F, Chat> {
+export interface VscodeScenePreflightContext<F, Chat> {
   readonly page: Page;
   readonly session: StageSession;
-  readonly handle: StageHandle<P>;
+  readonly handle: StageHandle;
+  readonly profile: string;
   readonly fixture: F;
   readonly chat: Chat;
   readonly rehearse: boolean;
@@ -64,80 +61,67 @@ export interface VscodeScenePreflightContext<P extends string, F, Chat> {
   readonly copilotVersion?: string | undefined;
 }
 
-export interface VscodeSceneRunContext<P extends string, F, Chat>
-  extends VscodeScenePreflightContext<P, F, Chat> {
+export interface VscodeSceneRunContext<F, Chat>
+  extends VscodeScenePreflightContext<F, Chat> {
   readonly recorder: EvidenceRecorder;
 }
 
-export interface VscodeSceneMetadataContext<P extends string, F> {
-  readonly handle: StageHandle<P>;
+export interface VscodeSceneMetadataContext<F> {
+  readonly handle: StageHandle;
+  readonly profile: string;
   readonly fixture: F;
   readonly rehearse: boolean;
   readonly root: string;
 }
 
-export interface VscodeSceneRunOverrides<P extends string = string> {
+export interface VscodeSceneRunOverrides {
   readonly host?: CaptureHost | undefined;
-  readonly encoder?: Encoder | undefined;
-  readonly stageHost?: StageHost<any> | undefined;
-  readonly stageRoot?: string | undefined;
-  readonly stage?: Pick<DemoStage<P>, 'status' | 'attach'> | undefined;
+  readonly stage?: StageHandleContext | undefined;
   readonly session?: StageSession | undefined;
 }
 
 export interface VscodeSceneConfig<
-  P extends string = string,
   F = undefined,
   C extends boolean | ChatSceneOptions | undefined = false,
 > {
-  readonly profile: P;
   readonly requireVsix?: boolean | undefined;
   readonly chat?: C;
-  readonly supportsRehearse?: boolean | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
   readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
   readonly disabledRegions?: ReadonlySet<string> | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: boolean | PageCodeObserver | undefined;
   readonly metadata?: (
-    ctx: VscodeSceneMetadataContext<P, F>,
+    ctx: VscodeSceneMetadataContext<F>,
   ) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (
-    ctx: VscodeScenePreflightContext<P, F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
+    ctx: VscodeScenePreflightContext<F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
   ) => Promise<void>;
   run(
-    ctx: VscodeSceneRunContext<P, F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
+    ctx: VscodeSceneRunContext<F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
   ): Promise<void>;
 }
 
-export type VscodeSceneDefinition<P extends string = string> = SceneDefinition<
-  P,
-  VscodeSceneRunOverrides<P>
->;
+export type VscodeSceneDefinition = SceneDefinition<VscodeSceneRunOverrides>;
 
-function isVscodeStageDefinition(stage: unknown): stage is VscodeStageDefinition<string> {
-  return Boolean(stage && typeof stage === 'object' && (stage as { kind?: unknown }).kind === 'vscode');
+function isStageHandleContext(stage: unknown): stage is StageHandleContext {
+  return Boolean(
+    stage
+    && typeof stage === 'object'
+    && (stage as { kind?: unknown }).kind === 'vscode'
+    && typeof (stage as { attach?: unknown }).attach === 'function'
+    && typeof (stage as { handle?: unknown }).handle === 'object',
+  );
 }
 
-function hasCustomWindowTitle(
-  stageDef: VscodeStageDefinition<string>,
-  profile: string,
-): boolean {
-  const globalTitle = stageDef.settings?.['window.title'];
-  const profileTitle = stageDef.profiles[profile]?.settings?.['window.title'];
-  const effective = profileTitle ?? globalTitle ?? defaultStageSettings['window.title'];
+function hasCustomWindowTitle(settings: Readonly<Record<string, unknown>>): boolean {
+  const effective = settings['window.title'] ?? defaultStageSettings['window.title'];
   return effective !== defaultStageSettings['window.title'];
 }
 
-function isStatusBarHidden(
-  stageDef: VscodeStageDefinition<string>,
-  profile: string,
-): boolean {
-  const globalVisible = stageDef.settings?.['workbench.statusBar.visible'];
-  const profileVisible = stageDef.profiles[profile]?.settings?.['workbench.statusBar.visible'];
-  return (profileVisible ?? globalVisible) === false;
+function isStatusBarHidden(settings: Readonly<Record<string, unknown>>): boolean {
+  return settings['workbench.statusBar.visible'] === false;
 }
 
 export function expectedWindowTitle(workspace: string): string {
@@ -147,48 +131,23 @@ export function expectedWindowTitle(workspace: string): string {
 }
 
 export function defineVscodeScene<
-  const P extends string,
   F = undefined,
   const C extends boolean | ChatSceneOptions | undefined = false,
 >(
-  config: VscodeSceneConfig<P, F, C>,
-): VscodeSceneDefinition<P> {
+  config: VscodeSceneConfig<F, C>,
+): VscodeSceneDefinition {
   return {
     kind: 'vscode',
-    profile: config.profile,
-    supportsRehearse: config.supportsRehearse,
-    fixtureName: config.fixture?.name,
-    policy: config.policy,
-    async execute(runtime: SceneRuntimeContext, overrides?: VscodeSceneRunOverrides<P>): Promise<string> {
-      if (runtime.rehearse && !config.supportsRehearse && !currentIpcRecordSink()) {
-        throw new Error(`Scene "${runtime.sceneId}" does not support --rehearse.`);
+    async execute(runtime: SceneRuntimeContext, overrides?: VscodeSceneRunOverrides): Promise<string> {
+      const stageCtx = overrides?.stage ?? (isStageHandleContext(runtime.stage) ? runtime.stage : undefined);
+      if (!stageCtx) {
+        throw new Error(
+          `Scene "${runtime.sceneId}" requires a VS Code stage profile configured in cut-studio.toml ([stage.vscode.profiles.<name>] and profile = "<name>").`,
+        );
       }
 
-      if (!isVscodeStageDefinition(runtime.stage)) {
-        throw new Error(`Scene "${runtime.sceneId}" requires a VS Code stage configured via defineVscodeStage.`);
-      }
-
-      const stageDef = runtime.stage as unknown as VscodeStageDefinition<P>;
-      const profileConfig = stageDef.profiles[config.profile];
-      if (!profileConfig) {
-        throw new Error(`Unknown stage profile "${config.profile}" for scene "${runtime.sceneId}".`);
-      }
-
-      const policy = mergePresentationPolicy(profileConfig.policy, config.policy, {
-        sceneId: runtime.sceneId,
-        profile: config.profile,
-      });
-
-      const stage = overrides?.stage ?? stageDef.create({
-        configDir: runtime.configDir,
-        storageRoot: overrides?.stageRoot,
-        host: overrides?.stageHost,
-      });
-
-      const handle = await stage.status(config.profile);
-      if (!handle) {
-        throw new Error(`Open the "${config.profile}" stage first`);
-      }
+      const { handle } = stageCtx;
+      const profile = runtime.profile ?? handle.profile;
 
       if (runtime.cdp !== undefined && runtime.cdp !== handle.cdpUrl) {
         throw new Error(`Wrong stage endpoint (expected ${handle.cdpUrl}, got ${runtime.cdp})`);
@@ -200,7 +159,7 @@ export function defineVscodeScene<
 
       const chatEnabled = Boolean(config.chat);
       const chatOptions: ChatSceneOptions | undefined = typeof config.chat === 'object' ? config.chat : undefined;
-      const copilotVersion = await readCopilotVersion(handle, stageDef.appContentsPath);
+      const copilotVersion = await readCopilotVersion(handle, stageCtx.appContentsPath);
       if (chatEnabled && !copilotVersion) {
         throw new Error('Install Copilot and reopen the stage');
       }
@@ -218,17 +177,17 @@ export function defineVscodeScene<
       }
 
       const ownedSession = !overrides?.session;
-      const session = overrides?.session ?? await stage.attach(handle.cdpUrl);
+      const session = overrides?.session ?? await stageCtx.attach();
       try {
         const liveWorkbench = !overrides?.host;
         if (liveWorkbench) {
-          if (!hasCustomWindowTitle(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+          if (!hasCustomWindowTitle(stageCtx.settings)) {
             if (await session.page.title() !== expectedWindowTitle(handle.workspace)) {
               throw new Error('Unexpected stage workspace');
             }
           }
 
-          if (!isStatusBarHidden(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+          if (!isStatusBarHidden(stageCtx.settings)) {
             await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
           }
         }
@@ -242,23 +201,23 @@ export function defineVscodeScene<
           : (config.selectors ?? {});
 
         const sceneCtx: VscodeScenePreflightContext<
-          P,
           F,
           C extends true | ChatSceneOptions ? ChatWorkbench : undefined
         > = {
           page: session.page,
           session,
           handle,
+          profile,
           fixture,
           chat,
           rehearse: runtime.rehearse,
           root: runtime.root,
-          ...(stageDef.appContentsPath !== undefined ? { appContentsPath: stageDef.appContentsPath } : {}),
+          ...(stageCtx.appContentsPath !== undefined ? { appContentsPath: stageCtx.appContentsPath } : {}),
           ...(copilotVersion !== undefined ? { copilotVersion } : {}),
         };
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ handle, fixture, rehearse: runtime.rehearse, root: runtime.root })
+          ? await config.metadata({ handle, profile, fixture, rehearse: runtime.rehearse, root: runtime.root })
           : undefined;
         if (sceneMetadata) {
           if (Object.hasOwn(sceneMetadata, 'vscode')) {
@@ -288,9 +247,6 @@ export function defineVscodeScene<
               ? monacoCodeObserver(session.page)
               : undefined;
 
-        // Effective policy was validated and merged against the stage profile above.
-        const buildScope = profileConfig.buildScope ?? config.profile;
-
         return await recordTake({
           root: runtime.root,
           scene: runtime.sceneId,
@@ -299,7 +255,6 @@ export function defineVscodeScene<
             ...(config.extraBounds ? { extraBounds: config.extraBounds } : {}),
             ...(config.disabledRegions ? { disabledRegions: config.disabledRegions } : {}),
           }),
-          ...(overrides?.encoder ? { encoder: overrides.encoder } : {}),
           selectors,
           async preflight() {
             if (chatEnabled && liveWorkbench && chat) {
@@ -340,10 +295,9 @@ export function defineVscodeScene<
                 ...(runtime.producer.version !== undefined ? { version: runtime.producer.version } : {}),
               },
             } : {}),
-            ...(handle.vsixSha256 ? { build: { scope: buildScope, fingerprint: handle.vsixSha256 } } : {}),
+            ...(handle.vsixSha256 ? { build: { scope: stageCtx.buildScope, fingerprint: handle.vsixSha256 } } : {}),
             metadata,
           },
-          ...(policy ? { policy } : {}),
           ...(resolvedCodeObserver ? { codeObserver: resolvedCodeObserver } : {}),
         });
       } finally {
@@ -358,12 +312,10 @@ export function defineVscodeScene<
 const commandSelector = '.command-center :is([aria-label="Open Quick Access"], .command-center-quick-pick)';
 const quickSelector = '.quick-input-widget';
 
-export function workbenchSmokeScene<const P extends string>(options: {
-  readonly profile: P;
+export function workbenchSmokeScene(options: {
   readonly selectors?: Selectors | undefined;
-}): VscodeSceneDefinition<P> {
+} = {}): VscodeSceneDefinition {
   return defineVscodeScene({
-    profile: options.profile,
     selectors: {
       command: commandSelector,
       quick: quickSelector,
@@ -402,26 +354,24 @@ export function workbenchSmokeScene<const P extends string>(options: {
   });
 }
 
-export interface VscodeSnapshotContext<P extends string, F> {
+export interface VscodeSnapshotContext<F> {
   readonly page: Page;
   readonly session: StageSession;
-  readonly handle: StageHandle<P>;
+  readonly handle: StageHandle;
+  readonly profile: string;
   readonly fixture: F;
   readonly root: string;
   readonly appContentsPath?: string | undefined;
   readonly copilotVersion?: string | undefined;
 }
 
-export interface VscodeSnapshotRunOverrides<P extends string = string> {
+export interface VscodeSnapshotRunOverrides {
   readonly capture?: (() => Promise<SnapshotCaptureResult>) | undefined;
-  readonly stageHost?: StageHost<any> | undefined;
-  readonly stageRoot?: string | undefined;
-  readonly stage?: Pick<DemoStage<P>, 'status' | 'attach'> | undefined;
+  readonly stage?: StageHandleContext | undefined;
   readonly session?: StageSession | undefined;
 }
 
-export interface VscodeSnapshotConfig<P extends string = string, F = undefined> {
-  readonly profile: P;
+export interface VscodeSnapshotConfig<F = undefined> {
   readonly requireVsix?: boolean | undefined;
   readonly durationMs?: number | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
@@ -429,63 +379,41 @@ export interface VscodeSnapshotConfig<P extends string = string, F = undefined> 
   readonly dataRegions?: boolean | undefined;
   readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
   readonly disabledRegions?: ReadonlySet<string> | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   /** Defaults to `monacoCodeObserver` (single or multi-pane); pass `false` to disable or a custom observer. */
   readonly codeObserver?: boolean | PageCodeObserver | undefined;
   /** Optional explicit pane names (ordered left-to-right, top-to-bottom) passed to `monacoCodeObserver`. */
   readonly paneNames?: readonly string[] | undefined;
   readonly metadata?: (ctx: {
-    readonly handle: StageHandle<P>;
+    readonly handle: StageHandle;
+    readonly profile: string;
     readonly fixture: F;
     readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
-  readonly preflight?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
-  readonly prepare?: (ctx: VscodeSnapshotContext<P, F>) => Promise<void>;
+  readonly preflight?: (ctx: VscodeSnapshotContext<F>) => Promise<void>;
+  readonly prepare?: (ctx: VscodeSnapshotContext<F>) => Promise<void>;
 }
 
-export type VscodeSnapshotDefinition<P extends string = string> = SceneDefinition<
-  P,
-  VscodeSnapshotRunOverrides<P>
->;
+export type VscodeSnapshotDefinition = SceneDefinition<VscodeSnapshotRunOverrides>;
 
-export function defineVscodeSnapshot<const P extends string, F = undefined>(
-  config: VscodeSnapshotConfig<P, F>,
-): VscodeSnapshotDefinition<P> {
+export function defineVscodeSnapshot<F = undefined>(
+  config: VscodeSnapshotConfig<F>,
+): VscodeSnapshotDefinition {
   return {
     kind: 'vscode:snapshot',
-    profile: config.profile,
-    fixtureName: config.fixture?.name,
-    policy: config.policy,
-    async execute(runtime: SceneRuntimeContext, overrides?: VscodeSnapshotRunOverrides<P>): Promise<string> {
+    async execute(runtime: SceneRuntimeContext, overrides?: VscodeSnapshotRunOverrides): Promise<string> {
       if (runtime.rehearse) {
         throw new Error(`Snapshot scene "${runtime.sceneId}" does not support --rehearse.`);
       }
 
-      if (!isVscodeStageDefinition(runtime.stage)) {
-        throw new Error(`Scene "${runtime.sceneId}" requires a VS Code stage configured via defineVscodeStage.`);
+      const stageCtx = overrides?.stage ?? (isStageHandleContext(runtime.stage) ? runtime.stage : undefined);
+      if (!stageCtx) {
+        throw new Error(
+          `Scene "${runtime.sceneId}" requires a VS Code stage profile configured in cut-studio.toml ([stage.vscode.profiles.<name>] and profile = "<name>").`,
+        );
       }
 
-      const stageDef = runtime.stage as unknown as VscodeStageDefinition<P>;
-      const profileConfig = stageDef.profiles[config.profile];
-      if (!profileConfig) {
-        throw new Error(`Unknown stage profile "${config.profile}" for scene "${runtime.sceneId}".`);
-      }
-
-      const policy = mergePresentationPolicy(profileConfig.policy, config.policy, {
-        sceneId: runtime.sceneId,
-        profile: config.profile,
-      });
-
-      const stage = overrides?.stage ?? stageDef.create({
-        configDir: runtime.configDir,
-        storageRoot: overrides?.stageRoot,
-        host: overrides?.stageHost,
-      });
-
-      const handle = await stage.status(config.profile);
-      if (!handle) {
-        throw new Error(`Open the "${config.profile}" stage first`);
-      }
+      const { handle } = stageCtx;
+      const profile = runtime.profile ?? handle.profile;
 
       if (runtime.cdp !== undefined && runtime.cdp !== handle.cdpUrl) {
         throw new Error(`Wrong stage endpoint (expected ${handle.cdpUrl}, got ${runtime.cdp})`);
@@ -495,7 +423,7 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
         throw new Error(`Scene "${runtime.sceneId}" requires a stage-installed VSIX`);
       }
 
-      const copilotVersion = await readCopilotVersion(handle, stageDef.appContentsPath);
+      const copilotVersion = await readCopilotVersion(handle, stageCtx.appContentsPath);
       const loadedFixture = config.fixture
         ? await loadFixture(config.fixture, runtime.fixturesDir, runtime.fixtureOverride)
         : undefined;
@@ -509,33 +437,34 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
       }
 
       const ownedSession = !overrides?.session;
-      const session = overrides?.session ?? await stage.attach(handle.cdpUrl);
+      const session = overrides?.session ?? await stageCtx.attach();
       try {
         const liveWorkbench = !overrides?.capture;
         if (liveWorkbench) {
-          if (!hasCustomWindowTitle(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+          if (!hasCustomWindowTitle(stageCtx.settings)) {
             if (await session.page.title() !== expectedWindowTitle(handle.workspace)) {
               throw new Error('Unexpected stage workspace');
             }
           }
 
-          if (!isStatusBarHidden(stageDef as unknown as VscodeStageDefinition<string>, config.profile)) {
+          if (!isStatusBarHidden(stageCtx.settings)) {
             await session.page.locator('[id="status.notifications"] .codicon-bell-slash').waitFor();
           }
         }
 
-        const sceneCtx: VscodeSnapshotContext<P, F> = {
+        const sceneCtx: VscodeSnapshotContext<F> = {
           page: session.page,
           session,
           handle,
+          profile,
           fixture,
           root: runtime.root,
-          ...(stageDef.appContentsPath !== undefined ? { appContentsPath: stageDef.appContentsPath } : {}),
+          ...(stageCtx.appContentsPath !== undefined ? { appContentsPath: stageCtx.appContentsPath } : {}),
           ...(copilotVersion !== undefined ? { copilotVersion } : {}),
         };
 
         const sceneMetadata = config.metadata
-          ? await config.metadata({ handle, fixture, root: runtime.root })
+          ? await config.metadata({ handle, profile, fixture, root: runtime.root })
           : undefined;
         if (sceneMetadata && Object.hasOwn(sceneMetadata, 'vscode')) {
           throw new Error('Scene metadata cannot use reserved key "vscode".');
@@ -561,9 +490,6 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
               })
               : undefined;
 
-        // Effective policy was validated and merged against the stage profile above.
-        const buildScope = profileConfig.buildScope ?? config.profile;
-
         return await recordSnapshot({
           root: runtime.root,
           scene: runtime.sceneId,
@@ -588,10 +514,9 @@ export function defineVscodeSnapshot<const P extends string, F = undefined>(
                 ...(runtime.producer.version !== undefined ? { version: runtime.producer.version } : {}),
               },
             } : {}),
-            ...(handle.vsixSha256 ? { build: { scope: buildScope, fingerprint: handle.vsixSha256 } } : {}),
+            ...(handle.vsixSha256 ? { build: { scope: stageCtx.buildScope, fingerprint: handle.vsixSha256 } } : {}),
             metadata,
           },
-          ...(policy ? { policy } : {}),
           ...(resolvedCodeObserver ? { codeObserver: resolvedCodeObserver } : {}),
         });
       } finally {

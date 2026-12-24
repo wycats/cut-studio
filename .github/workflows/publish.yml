@@ -1,8 +1,9 @@
 name: Publish
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -46,7 +47,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.106
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg (test verification only)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
@@ -61,16 +62,17 @@ jobs:
         run: |
           pnpm run build:wasm
           pnpm run build
+          cargo build -p cut-studio-cli
           pnpm run typecheck
           pnpm run test
 
-      - name: Run Chromium and FFmpeg render smoke tests
+      - name: Run Studio UI and native CLI smoke tests
         run: pnpm run test:render
 
       - name: Verify release tag matches package.json version
-        if: github.event_name == 'release'
+        if: github.event_name == 'push'
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
           if [ "$RELEASE_TAG" != "v$PKG_VERSION" ]; then

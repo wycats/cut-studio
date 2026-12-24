@@ -7,10 +7,10 @@ Once you have a recorded take, open it in Cut Studio to shape captions, spotligh
 ## 1. Launch Studio
 
 ```sh
-pnpm exec cut-studio studio
+cut-studio studio
 ```
 
-Studio serves your `.demo-takes/` project locally and loads the latest recorded take for each scene right away when `.demo-takes/cuts/launch.json` does not exist yet (writing the cut file on Save):
+Studio serves your `.demo-takes/` project locally from the native `cut-studio` binary and loads the latest recorded take for each scene right away when `.demo-takes/cuts/launch.json` does not exist yet (writing the cut file on Save):
 
 - **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place, and toggle press rings, tint, inset, and boundary badges in the Canvas inspector.
 - **4× speed & honest pacing:** Recorded `idle()` waits start compressed at `4×` in new cuts, and you can trim, delete, or add `4× Speed` spans anywhere on a video take. Every accelerated frame carries an unconditional `4×` corner badge, and compressing across a recorded `realtime()` beat raises an explicit warning in Studio and the CLI.
@@ -20,7 +20,7 @@ Studio serves your `.demo-takes/` project locally and loads the latest recorded 
 
 ## 2. Preview every beat before exporting
 
-Because the browser stage and the offline exporter evaluate the exact same pure `Composition` and `renderOverlay` functions, what you step through frame-by-frame in Studio is what renders to disk:
+Because the browser stage and the built-in native exporter evaluate the exact same Rust `cut-studio-core` composition and `OverlayScene` layout engine, what you step through frame-by-frame in Studio is what renders to disk:
 
 ![Composed frame showing simultaneous spotlights across two side-by-side code panes with synchronized caption](../../docs/media/snapshot-multipane-spotlight.png)
 
@@ -29,9 +29,9 @@ Because the browser stage and the offline exporter evaluate the exact same pure 
 If you have not saved a cut from Studio yet (for example, in a headless or agent workflow), initialize the cut file from your recorded takes first:
 
 ```sh
-pnpm exec cut-studio cut init launch
-pnpm exec cut-studio validate launch
-pnpm exec cut-studio export launch --out ./launch.mp4
+cut-studio cut init launch
+cut-studio validate launch
+cut-studio export launch --out ./launch.mp4
 ```
 
-Cut Studio renders the SVG overlay stack through headless Chromium, composites it with your captured video or Retina PNG in FFmpeg (`libx264`, `yuv420p`, `-movflags +faststart`), and writes a synchronized `./launch.vtt` caption sidecar alongside the MP4.
+Cut Studio rasterizes every `OverlayScene` natively with `tiny-skia`, `parley`, and the embedded variable Geist font, composites it with your captured video or Retina PNG using SIMD Lanczos3 scaling, encodes a fast-start 30 fps H.264 MP4 (`VideoToolbox`, `Media Foundation`, or bundled `openh264`), and writes a synchronized `./launch.vtt` caption sidecar alongside the MP4.

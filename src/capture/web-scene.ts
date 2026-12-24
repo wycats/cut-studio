@@ -1,17 +1,15 @@
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
-import type { BoundFrame, CodeMap, JsonValue, PresentationPolicy } from '../core/index.ts';
-import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
+import type { BoundFrame, CodeMap, JsonValue } from '../core/index.ts';
 import { cdpCapture, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
 import { assertDomProbes, loadFixture, type FixtureSpec } from './fixtures.ts';
-import { currentIpcRecordSink } from './ipc-client.ts';
 import {
   recordSnapshot,
   recordTake,
   type EvidenceRecorder,
   type SnapshotCaptureResult,
 } from './record.ts';
-import type { Encoder } from './sequence.ts';
+import type { SceneDefinition, SceneRuntimeContext } from './scene-types.ts';
 
 export type PageCodeObserver = (page: Page) => CodeObserver | Promise<CodeMap | undefined>;
 
@@ -49,7 +47,6 @@ export interface WebSceneRunContext<F> extends WebSceneContext<F> {
 export interface WebSceneRunOverrides {
   readonly page?: Page | undefined;
   readonly host?: CaptureHost | undefined;
-  readonly encoder?: Encoder | undefined;
 }
 
 export interface WebSceneConfig<F = undefined> {
@@ -64,13 +61,11 @@ export interface WebSceneConfig<F = undefined> {
   readonly pageMatch?: string | RegExp | ((page: Page) => boolean) | undefined;
   readonly viewport?: { readonly width: number; readonly height: number } | undefined;
   readonly deviceScaleFactor?: 1 | 2 | undefined;
-  readonly supportsRehearse?: boolean | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
   readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
   readonly disabledRegions?: ReadonlySet<string> | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: PageCodeObserver | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
@@ -85,7 +80,7 @@ export interface WebSceneConfig<F = undefined> {
   run(ctx: WebSceneRunContext<F>): Promise<void>;
 }
 
-export type WebSceneDefinition = SceneDefinition<never, WebSceneRunOverrides>;
+export type WebSceneDefinition = SceneDefinition<WebSceneRunOverrides>;
 
 function matchesPage(
   page: Page,
@@ -163,14 +158,7 @@ async function selectAttachedPage(
 export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSceneDefinition {
   return {
     kind: 'web',
-    supportsRehearse: config.supportsRehearse,
-    fixtureName: config.fixture?.name,
-    policy: config.policy,
     async execute(runtime: SceneRuntimeContext, overrides?: WebSceneRunOverrides): Promise<string> {
-      if (runtime.rehearse && !config.supportsRehearse && !currentIpcRecordSink()) {
-        throw new Error(`Scene "${runtime.sceneId}" does not support --rehearse.`);
-      }
-
       const loadedFixture = config.fixture
         ? await loadFixture(config.fixture, runtime.fixturesDir, runtime.fixtureOverride)
         : undefined;
@@ -266,7 +254,6 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
             root: runtime.root,
             scene: runtime.sceneId,
             host,
-            ...(overrides?.encoder ? { encoder: overrides.encoder } : {}),
             selectors: config.selectors ?? {},
             async preflight() {
               await assertDomProbes(page!, fixture, config.fixture?.requires);
@@ -282,7 +269,6 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
               } : {}),
               ...(Object.keys(metadata).length ? { metadata } : {}),
             },
-            ...(config.policy ? { policy: config.policy } : {}),
             ...(config.codeObserver ? { codeObserver: toCodeObserver(config.codeObserver, page) } : {}),
           });
         } finally {
@@ -328,7 +314,6 @@ export interface WebSnapshotConfig<F = undefined> {
   readonly dataRegions?: boolean | undefined;
   readonly extraBounds?: ((page: Page) => Promise<BoundFrame['boxes']> | BoundFrame['boxes']) | undefined;
   readonly disabledRegions?: ReadonlySet<string> | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly codeObserver?: PageCodeObserver | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
@@ -342,15 +327,13 @@ export interface WebSnapshotConfig<F = undefined> {
   readonly prepare?: (ctx: WebSceneContext<F>) => Promise<void>;
 }
 
-export type WebSnapshotDefinition = SceneDefinition<never, WebSnapshotRunOverrides>;
+export type WebSnapshotDefinition = SceneDefinition<WebSnapshotRunOverrides>;
 
 export function defineWebSnapshot<F = undefined>(
   config: WebSnapshotConfig<F>,
 ): WebSnapshotDefinition {
   return {
     kind: 'web:snapshot',
-    fixtureName: config.fixture?.name,
-    policy: config.policy,
     async execute(runtime: SceneRuntimeContext, overrides?: WebSnapshotRunOverrides): Promise<string> {
       if (runtime.rehearse) {
         throw new Error(`Snapshot scene "${runtime.sceneId}" does not support --rehearse.`);
@@ -384,7 +367,6 @@ export function defineWebSnapshot<F = undefined>(
             } : {}),
             ...(sceneMetadata && Object.keys(sceneMetadata).length ? { metadata: sceneMetadata } : {}),
           },
-          ...(config.policy ? { policy: config.policy } : {}),
         });
       }
 
@@ -483,7 +465,6 @@ export function defineWebSnapshot<F = undefined>(
             } : {}),
             ...(sceneMetadata && Object.keys(sceneMetadata).length ? { metadata: sceneMetadata } : {}),
           },
-          ...(config.policy ? { policy: config.policy } : {}),
           ...(config.codeObserver ? { codeObserver: toCodeObserver(config.codeObserver, page) } : {}),
         });
       } finally {

@@ -49,6 +49,17 @@ fn main() {
     let dist_js = dist_studio.join("studio.js");
     let dist_wasm = dist_studio.join("cut_studio_wasm_bg.wasm");
 
+    let profile = env::var("PROFILE").unwrap_or_default();
+    if profile == "release" || profile == "dist" {
+        for required in [&dist_html, &dist_css, &dist_js] {
+            assert!(
+                required.is_file(),
+                "Missing compiled Studio UI asset {} for release build. Run `pnpm run build` first.",
+                required.display()
+            );
+        }
+    }
+
     let html_fallback = fs::read(&src_html)
         .unwrap_or_else(|_| b"<!doctype html><title>Cut Studio</title>".to_vec());
     copy_or_fallback(&dist_html, &studio_out.join("index.html"), &html_fallback);

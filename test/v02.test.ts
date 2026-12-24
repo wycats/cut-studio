@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -34,25 +34,16 @@ import {
 import {
   defineWebSnapshot,
   orderAndKeyPanes,
-  recordSnapshot,
 } from '../src/capture/index.ts';
-import { runCli } from '../src/cli.ts';
-import {
-  defineConfig,
-  ffmpegArgs,
-  loadTakeFromRoot,
-  openProject,
-  planFrames,
-  runScene,
-} from '../src/node/index.ts';
+import { withIpcRecordSink } from '../src/capture/ipc-client.ts';
 import { initStudioWasmSync } from '../src/studio-ui/core.ts';
 import { StudioStore } from '../src/studio-ui/state/store.ts';
 import {
   defineVscodeSnapshot,
-  defineVscodeStage,
-  type StageHost,
+  type StageHandleContext,
   type StageSession,
 } from '../src/vscode/index.ts';
+import { createMemoryRecordSink, loadSampleProject } from './helpers.ts';
 
 beforeAll(() => {
   initStudioWasmSync(readFileSync(new URL('../src/wasm/cut_studio_wasm_bg.wasm', import.meta.url)));
@@ -100,43 +91,30 @@ const splitCode: MultiCodeMap = {
   },
 };
 
-type TestProfile = 'main' | 'preview';
-
-class FakeSnapshotStageHost implements StageHost<TestProfile> {
-  alive = false;
-  vscodeVersion = '1.150.0';
-  extensions: { id: string; version: string }[] = [];
-  bundledExtensions: { id: string; version: string }[] = [];
-
-  async install() {}
-  async launch() {
-    this.alive = true;
-    return 9101;
-  }
-  async running(pid: number) {
-    return this.alive && pid === 9101;
-  }
-  async stop() {
-    this.alive = false;
-  }
-  async endpoint() {
-    return '/devtools/browser/fake-snapshot';
-  }
-  async warm() {}
-  async attach(): Promise<StageSession> {
-    return {
-      page: {} as StageSession['page'],
-      cdp: {} as StageSession['cdp'],
-      async close() {},
-    };
-  }
-  async inspect() {
-    return {
-      vscodeVersion: this.vscodeVersion,
-      extensions: this.extensions,
-      bundledExtensions: this.bundledExtensions,
-    };
-  }
+function createFakeStageContext(workspace: string): StageHandleContext {
+  return {
+    kind: 'vscode',
+    handle: {
+      profile: 'preview',
+      workspace,
+      pid: 9101,
+      cdpUrl: 'http://127.0.0.1:9323',
+      browserPath: '/devtools/browser/fake-snapshot',
+      vsixSha256: 'a'.repeat(64),
+      vscodeVersion: '1.150.0',
+      extensions: [{ id: 'github.copilot-chat', version: '0.40.0' }],
+      bundledExtensions: [],
+    },
+    buildScope: 'internal-preview',
+    settings: {},
+    async attach(): Promise<StageSession> {
+      return {
+        page: {} as StageSession['page'],
+        cdp: {} as StageSession['cdp'],
+        async close() {},
+      };
+    },
+  };
 }
 
 let tempDir: string;
@@ -150,8 +128,8 @@ afterEach(async () => {
 });
 
 describe('still clip durationMs override and safe resizing', () => {
-  it('overrides still duration in composition, frame planning, WebVTT, and ffmpeg args, and rejects video overrides', async () => {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, 'still-duration');
+  it('overrides still duration in composition and WebVTT, and rejects video overrides', async () => {
+    const { cut, takes } = await loadSampleProject('still-duration');
     const take = takeFor(takes, 'studio@example');
     const clip = cut.clips[0]!;
     clip.compression = [];
@@ -166,18 +144,12 @@ describe('still clip durationMs override and safe resizing', () => {
 
     const comp = compose(cut, takes);
     expect(comp.output.frameCount).toBe(300);
-    expect(planFrames(cut, takes).count).toBe(300);
     expect(webVtt(comp)).toContain('00:00:00.000 --> 00:00:02.500');
-
-    const { runs } = planFrames(cut, takes);
-    const args = ffmpegArgs(runs, takes, new Map([[clip.take, '/tmp/still.png']]), '%d.png', 'out.mp4');
-    expect(args).toContain('-loop');
-    expect(args).toContain('1');
 
     // Shorten to 3000ms -> 90 frames.
     clip.durationMs = 3000;
     validateCut(cut, takes);
-    expect(planFrames(cut, takes).count).toBe(90);
+    expect(compose(cut, takes).output.frameCount).toBe(90);
 
     // Interval past edited clip.durationMs fails validation.
     clip.durationMs = 2000;
@@ -199,7 +171,7 @@ describe('still clip durationMs override and safe resizing', () => {
   });
 
   it('trims overhanging interval tails and floors at the latest interval startMs with single-step undo in StudioStore', async () => {
-    const { project } = await openProject(import.meta.dirname, 'still-resize');
+    const { project } = await loadSampleProject('still-resize');
     const clip = project.cut.clips[0]!;
     clip.compression = [];
     clip.spotlights = [{ startMs: 1000, endMs: 5000, target: 'review' }];
@@ -262,7 +234,7 @@ describe('multi-pane CodeMap and pane-prefixed targets', () => {
     expect(codeSurfaceFor(splitCode, 'right')?.file).toBe('packages/capabilities/capability.ts');
     expect(codeSurfaceFor(splitCode, 'missing')).toBeUndefined();
 
-    const { project: { takes } } = await openProject(import.meta.dirname, 'multi-hit');
+    const { takes } = await loadSampleProject('multi-hit');
     const take = takeFor(takes, 'studio@example');
     take.code = splitCode;
     const view = {
@@ -329,7 +301,7 @@ describe('multi-pane CodeMap and pane-prefixed targets', () => {
 
 describe('simultaneous multi-target spotlights and punches', () => {
   it('resolves multi-target spotlights to multiple cutouts and multi-target punches to their union box', async () => {
-    const { project: { cut, takes } } = await openProject(import.meta.dirname, 'multi-target');
+    const { cut, takes } = await loadSampleProject('multi-target');
     const take = takeFor(takes, 'studio@example');
     take.code = splitCode;
     const clip = cut.clips[0]!;
@@ -388,95 +360,34 @@ describe('simultaneous multi-target spotlights and punches', () => {
   });
 });
 
-describe('snapshot recording (recordSnapshot, defineWebSnapshot, defineVscodeSnapshot)', () => {
-  it('writes an Evidence v2 still take atomically via recordSnapshot and cleans up on error', async () => {
-    const pin = await recordSnapshot({
-      root: tempDir,
-      scene: 'arch-diagram',
-      durationMs: 6500,
-      capture: async () => ({
-        image: fakePng(2560, 1440),
-        width: 2560,
-        height: 1440,
-        scale: 2,
-        boxes: {
-          policy: { x: 0.1, y: 0.2, width: 0.3, height: 0.2 },
-          caps: { x: 0.6, y: 0.2, width: 0.3, height: 0.2 },
-        },
-      }),
-      codeObserver: async () => splitCode,
-      provenance: { producer: { name: 'test-suite', version: '0.2.0' } },
-    });
-
-    expect(pin).toMatch(/^arch-diagram@/);
-    const { take } = await loadTakeFromRoot(tempDir, pin);
-    expect(take.media).toEqual({
-      kind: 'still',
-      file: 'capture.png',
-      width: 2560,
-      height: 1440,
-      scale: 2,
-      durationMs: 6500,
-    });
-    expect(take.events).toEqual([]);
-    expect(take.bounds).toHaveLength(1);
-    expect(Object.keys(take.bounds[0]!.boxes)).toEqual(['policy', 'caps']);
-    expect(take.code).toEqual(splitCode);
-
-    // Invalid scene name fails cleanly.
-    await expect(recordSnapshot({
-      root: tempDir,
-      scene: '../escape',
-      capture: async () => ({ image: fakePng(1280, 720), width: 1280, height: 720, scale: 1 }),
-      provenance: {},
-    })).rejects.toThrow();
-  });
-
-  it('executes defineWebSnapshot and defineVscodeSnapshot through runScene and lists them in CLI scenes', async () => {
+describe('snapshot recording (defineWebSnapshot, defineVscodeSnapshot)', () => {
+  it('executes defineWebSnapshot and defineVscodeSnapshot over the IPC record sink and rejects --rehearse', async () => {
     const workspace = join(tempDir, 'ws');
     await mkdir(workspace, { recursive: true });
-    const vsix = join(tempDir, 'ext.vsix');
-    await writeFile(vsix, 'vsix-payload');
+    const stageCtx = createFakeStageContext(workspace);
+    const { sink, takes: recorded } = createMemoryRecordSink();
 
-    const host = new FakeSnapshotStageHost();
-    host.extensions = [{ id: 'github.copilot-chat', version: '0.40.0' }];
-
-    const stageDef = defineVscodeStage({
-      storageRoot: './stage-storage',
-      profiles: {
-        main: { defaultPort: 9322 },
-        preview: {
-          defaultPort: 9323,
-          buildScope: 'internal-preview',
-          policy: { disclosure: { text: 'Internal preview', tint: 'preview' } },
-        },
-      },
+    const diagram = defineWebSnapshot({
+      durationMs: 7500,
+      metadata: () => ({ beat: 1 }),
     });
-    await stageDef.create({ configDir: tempDir, host }).open('preview', workspace, { vsix });
-
-    const config = defineConfig({
-      root: './takes-out',
-      producer: { name: 'walkthrough', version: '0.2.0' },
-      stage: stageDef,
-      scenes: {
-        diagram: defineWebSnapshot({
-          durationMs: 7500,
-          metadata: () => ({ beat: 1 }),
-        }),
-        'split-code': defineVscodeSnapshot({
-          profile: 'preview',
-          requireVsix: true,
-          durationMs: 9000,
-          paneNames: ['left', 'right'],
-          codeObserver: async () => splitCode as CodeMap,
-          metadata: () => ({ beat: 2 }),
-        }),
-      },
+    const splitScene = defineVscodeSnapshot({
+      requireVsix: true,
+      durationMs: 9000,
+      paneNames: ['left', 'right'],
+      codeObserver: async () => splitCode as CodeMap,
+      metadata: ({ profile }) => ({ beat: 2, profile }),
     });
 
-    const webPin = await runScene(config, 'diagram', {
-      configDir: tempDir,
-      overrides: {
+    const webPin = await withIpcRecordSink(sink, () => diagram.execute(
+      {
+        sceneId: 'diagram',
+        root: join(tempDir, 'takes-out'),
+        fixturesDir: join(tempDir, 'fixtures'),
+        producer: { name: 'walkthrough', version: '0.3.0' },
+        rehearse: false,
+      },
+      {
         capture: async () => ({
           image: fakePng(2560, 1440),
           width: 2560,
@@ -485,16 +396,30 @@ describe('snapshot recording (recordSnapshot, defineWebSnapshot, defineVscodeSna
           boxes: { boxA: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
         }),
       },
+    ));
+    const webTake = recorded.get(webPin)!.take;
+    expect(webTake.media).toEqual({
+      kind: 'still',
+      file: 'capture.png',
+      width: 2560,
+      height: 1440,
+      scale: 2,
+      durationMs: 7500,
     });
-    const { take: webTake } = await loadTakeFromRoot(join(tempDir, 'takes-out'), webPin);
-    expect(webTake.media.kind).toBe('still');
-    expect(webTake.media.kind === 'still' && webTake.media.durationMs).toBe(7500);
     expect(webTake.provenance.metadata).toEqual({ beat: 1 });
+    expect(Object.keys(webTake.bounds[0]!.boxes)).toEqual(['boxA']);
 
-    const vscodePin = await runScene(config, 'split-code', {
-      configDir: tempDir,
-      overrides: {
-        stageHost: host,
+    const vscodePin = await withIpcRecordSink(sink, () => splitScene.execute(
+      {
+        sceneId: 'split-code',
+        root: join(tempDir, 'takes-out'),
+        fixturesDir: join(tempDir, 'fixtures'),
+        profile: 'preview',
+        stage: stageCtx,
+        producer: { name: 'walkthrough', version: '0.3.0' },
+        rehearse: false,
+      },
+      {
         capture: async () => ({
           image: fakePng(2560, 1440),
           width: 2560,
@@ -502,47 +427,33 @@ describe('snapshot recording (recordSnapshot, defineWebSnapshot, defineVscodeSna
           scale: 2,
         }),
       },
-    });
-    const { take: vscodeTake } = await loadTakeFromRoot(join(tempDir, 'takes-out'), vscodePin);
+    ));
+    const vscodeTake = recorded.get(vscodePin)!.take;
     expect(vscodeTake.media.kind).toBe('still');
     expect(vscodeTake.media.kind === 'still' && vscodeTake.media.durationMs).toBe(9000);
-    expect(vscodeTake.policy).toEqual({ disclosure: { text: 'Internal preview', tint: 'preview' } });
     expect(vscodeTake.provenance.build?.scope).toBe('internal-preview');
     expect(vscodeTake.provenance.metadata).toEqual({
       beat: 2,
+      profile: 'preview',
       vscode: { vscodeVersion: '1.150.0', copilotVersion: '0.40.0' },
     });
     expect(vscodeTake.code?.mode).toBe('multi');
 
     // Both reject --rehearse
-    await expect(runScene(config, 'diagram', { configDir: tempDir, rehearse: true })).rejects.toThrow(/--rehearse/);
-    await expect(runScene(config, 'split-code', { configDir: tempDir, rehearse: true })).rejects.toThrow(/--rehearse/);
+    await expect(withIpcRecordSink(sink, () => diagram.execute({
+      sceneId: 'diagram',
+      root: join(tempDir, 'takes-out'),
+      fixturesDir: join(tempDir, 'fixtures'),
+      rehearse: true,
+    }))).rejects.toThrow(/--rehearse/);
 
-    // CLI `scenes` lists web:snapshot and vscode:snapshot:<profile>
-    const configPath = join(tempDir, 'cut-studio.config.ts');
-    await writeFile(configPath, `
-      import { defineWebSnapshot } from ${JSON.stringify(join(process.cwd(), 'src/capture/index.ts'))};
-      import { defineConfig } from ${JSON.stringify(join(process.cwd(), 'src/node/index.ts'))};
-      import { defineVscodeSnapshot, defineVscodeStage } from ${JSON.stringify(join(process.cwd(), 'src/vscode/index.ts'))};
-      export default defineConfig({
-        stage: defineVscodeStage({ profiles: { main: { defaultPort: 9322 } } }),
-        scenes: {
-          diagram: defineWebSnapshot({ url: 'http://localhost:3000/map' }),
-          code: defineVscodeSnapshot({ profile: 'main' }),
-        },
-      });
-    `);
-    const lines: string[] = [];
-    const origLog = console.log;
-    console.log = (...args: unknown[]) => lines.push(args.join(' '));
-    try {
-      await runCli(['scenes', '--config', configPath]);
-    } finally {
-      console.log = origLog;
-    }
-    expect(lines).toEqual([
-      'diagram\tweb:snapshot',
-      'code\tvscode:snapshot:main',
-    ]);
+    await expect(withIpcRecordSink(sink, () => splitScene.execute({
+      sceneId: 'split-code',
+      root: join(tempDir, 'takes-out'),
+      fixturesDir: join(tempDir, 'fixtures'),
+      profile: 'preview',
+      stage: stageCtx,
+      rehearse: true,
+    }))).rejects.toThrow(/--rehearse/);
   });
 });

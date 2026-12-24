@@ -1,0 +1,12 @@
+root = "../../.demo-takes/recording"
+default_cut = "site-demo"
+
+[producer]
+name = "cut-studio-site"
+version = "0.3.0"
+
+[scenes.deploy-preview]
+file = "./scenes/deploy-preview.ts"
+
+[scenes.evidence-split]
+file = "./scenes/evidence-split.ts"

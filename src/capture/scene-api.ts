@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BrowserContext, Locator, Page } from 'playwright-core';
-import { NameSchema, type BoundFrame, type JsonValue, type PresentationPolicy } from '../core/index.ts';
+import { NameSchema, type BoundFrame, type JsonValue } from '../core/index.ts';
 import type { Selectors } from './cdp.ts';
 import { trustedClick } from './dom.ts';
 import type { FixtureSpec } from './fixtures.ts';
@@ -780,9 +780,7 @@ export interface WebSceneApiConfig<
   readonly viewport?: { readonly width: number; readonly height: number } | undefined;
   /** Display scale factor (`1` or `2`; defaults to `2` for Retina capture). */
   readonly deviceScaleFactor?: 1 | 2 | undefined;
-  /** Set `true` if the scene supports `--rehearse` dry runs. */
-  readonly supportsRehearse?: boolean | undefined;
-  /** Optional typed fixture JSON schema and default filename under `fixturesDir`. */
+  /** Optional typed fixture JSON schema and preflight probes (fixture name is declared in `cut-studio.toml`). */
   readonly fixture?: FixtureSpec<F> | undefined;
   /** Named UI regions to track alongside automatic `[data-cut-region]` discovery (use `regions.only(...)` to disable discovery). */
   readonly regions?: Reg | undefined;
@@ -790,8 +788,6 @@ export interface WebSceneApiConfig<
   readonly code?: CodeSpec | undefined;
   /** Composable capability plugins adding regions, preflight checks, provenance metadata, and `run` helpers. */
   readonly use?: Caps | undefined;
-  /** Presentation and pacing policy embedded into the take's `take.json`. */
-  readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
@@ -845,7 +841,6 @@ export interface WebSnapshotApiConfig<
   readonly code?: CodeSpec | undefined;
   /** Composable capability plugins adding regions, preflight checks, provenance metadata, and `prepare` helpers. */
   readonly use?: Caps | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (ctx: {
     readonly fixture: F;
     readonly url?: string | undefined;
@@ -888,13 +883,11 @@ export const web = {
       pageMatch: config.pageMatch,
       viewport: config.viewport,
       deviceScaleFactor: config.deviceScaleFactor,
-      supportsRehearse: config.supportsRehearse,
       fixture: config.fixture,
       selectors: resolved.selectors,
       dataRegions: resolved.dataRegions,
       extraBounds: resolved.extraBounds,
       disabledRegions: resolved.disabled,
-      policy: config.policy,
       codeObserver,
       ...(config.setup ? { setup: config.setup } : {}),
       async metadata(metaCtx) {
@@ -956,7 +949,6 @@ export const web = {
       dataRegions: resolved.dataRegions,
       extraBounds: resolved.extraBounds,
       disabledRegions: resolved.disabled,
-      policy: config.policy,
       codeObserver,
       ...(config.setup ? { setup: config.setup } : {}),
       async metadata(metaCtx) {
