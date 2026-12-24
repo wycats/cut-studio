@@ -34,14 +34,14 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<RgbaImage> {
         png::ColorType::Rgba => frame.to_vec(),
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity(pixels * 4);
-            for rgb in frame.chunks_exact(3) {
+            for rgb in frame.as_chunks::<3>().0 {
                 out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity(pixels * 4);
-            for ga in frame.chunks_exact(2) {
+            for ga in frame.as_chunks::<2>().0 {
                 out.extend_from_slice(&[ga[0], ga[0], ga[0], ga[1]]);
             }
             out
@@ -109,7 +109,7 @@ pub fn rasterize_svg_rgba(svg_bytes: &[u8], width: u32, height: u32) -> Result<R
     // Convert premultiplied RGBA from tiny-skia back to straight opaque RGBA over white
     // (or unpremultiply translucent pixels cleanly).
     let mut out = Vec::with_capacity((width as usize) * (height as usize) * 4);
-    for px in pixmap.data().chunks_exact(4) {
+    for px in pixmap.data().as_chunks::<4>().0 {
         let a = px[3];
         if a == 255 {
             out.extend_from_slice(px);

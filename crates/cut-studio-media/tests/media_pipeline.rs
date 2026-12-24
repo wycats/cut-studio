@@ -177,7 +177,13 @@ fn compute_psnr(a: &RgbaImage, b: &RgbaImage) -> f64 {
     assert_eq!(a.height, b.height);
     let mut sum_sq = 0.0_f64;
     let count = (a.width as usize) * (a.height as usize) * 3;
-    for (pa, pb) in a.data.chunks_exact(4).zip(b.data.chunks_exact(4)) {
+    for (pa, pb) in a
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.data.as_chunks::<4>().0)
+    {
         for c in 0..3 {
             let d = f64::from(pa[c]) - f64::from(pb[c]);
             sum_sq += d * d;
@@ -318,7 +324,9 @@ fn overlay_rasterizer_renders_opening_card_and_video_scene_at_1x_and_2x() {
         // TOC highlight, markers, boundary pill, title, and two-line subtitle all rendered.
         let non_paper = pm
             .data()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| {
                 px[0].abs_diff(0x10) > 16 || px[1].abs_diff(0x11) > 16 || px[2].abs_diff(0x14) > 16
             })

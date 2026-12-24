@@ -157,7 +157,7 @@ pub fn export_composition(
         if state.chapter.is_some() {
             // Opening card frames have no viewport cutout: fill canvas with paper and composite overlay.
             let paper = parse_hex_rgb(&scene.palette.paper)?;
-            for px in canvas.data.chunks_exact_mut(4) {
+            for px in canvas.data.as_chunks_mut::<4>().0 {
                 px[0] = paper[0];
                 px[1] = paper[1];
                 px[2] = paper[2];

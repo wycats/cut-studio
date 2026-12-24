@@ -195,7 +195,7 @@ pub fn rgba_to_yuv420p_bt709(rgba: &[u8], width: u32, height: u32) -> Result<Yuv
     for row in 0..h {
         let row_rgba = &rgba[row * w * 4..(row + 1) * w * 4];
         let row_y = &mut y_plane[row * w..(row + 1) * w];
-        for (y_out, px) in row_y.iter_mut().zip(row_rgba.chunks_exact(4)) {
+        for (y_out, px) in row_y.iter_mut().zip(row_rgba.as_chunks::<4>().0) {
             let r = i32::from(px[0]);
             let g = i32::from(px[1]);
             let b = i32::from(px[2]);
@@ -341,8 +341,10 @@ pub fn composite_premul_over_opaque(base_rgba: &mut [u8], overlay_premul: &[u8])
     }
 
     for (dst, src) in base_rgba
-        .chunks_exact_mut(4)
-        .zip(overlay_premul.chunks_exact(4))
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(overlay_premul.as_chunks::<4>().0)
     {
         let sa = u16::from(src[3]);
         if sa == 0 {
