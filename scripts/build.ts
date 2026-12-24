@@ -13,12 +13,16 @@ const wasmDist = join(dist, 'wasm');
 const uiDir = join(root, 'src', 'studio-ui');
 const wasmSrcDir = join(root, 'src', 'wasm');
 const wasmBin = join(wasmSrcDir, 'cut_studio_wasm_bg.wasm');
-const tsc = join(root, 'node_modules', '.bin', 'tsc');
+const tsc = join(
+  dirname(fileURLToPath(new URL(import.meta.resolve('typescript/package.json')))),
+  'bin',
+  'tsc',
+);
 const geist = join(root, 'crates', 'cut-studio-core', 'assets', 'geist-latin-wght-normal.woff2');
 
 await rm(dist, { recursive: true, force: true });
 
-await run(tsc, ['-p', join(root, 'tsconfig.build.json')], { cwd: root });
+await run(process.execPath, [tsc, '-p', join(root, 'tsconfig.build.json')], { cwd: root });
 
 await Promise.all([
   mkdir(studioDist, { recursive: true }),
