@@ -278,7 +278,7 @@ impl<'a> BitReader<'a> {
     fn read_se(&mut self) -> Option<i32> {
         let code_num = self.read_ue()?;
         let magnitude = (code_num as i64 + 1) / 2;
-        let signed = if code_num % 2 == 1 {
+        let signed = if !code_num.is_multiple_of(2) {
             magnitude
         } else {
             -magnitude
