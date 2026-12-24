@@ -4,6 +4,7 @@ members = [
   "crates/cut-studio-core",
   "crates/cut-studio-wasm",
   "crates/cut-studio-media",
+  "crates/cut-studio-cli",
 ]
 
 [workspace.package]
@@ -20,6 +21,24 @@ thiserror = "2.0"
 unicode-segmentation = "1.12"
 wasm-bindgen = "=0.2.106"
 wuff = "0.2"
+
+[profile.dev.package.fast_image_resize]
+opt-level = 2
+
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.resvg]
+opt-level = 2
+
+[profile.dev.package.swash]
+opt-level = 2
+
+[profile.dev.package.openh264]
+opt-level = 2
+
+[profile.dev.package.cut-studio-media]
+opt-level = 2
 
 [profile.wasm-release]
 inherits = "release"

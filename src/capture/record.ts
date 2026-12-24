@@ -17,6 +17,7 @@ import {
 import { capture, type CaptureClock, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
 import { samplePageBounds } from './dom.ts';
+import { currentIpcRecordSink } from './ipc-client.ts';
 import { ffmpeg, type Encoder } from './sequence.ts';
 
 export interface EvidenceRecorder extends CaptureClock {
@@ -88,6 +89,11 @@ function readPngDimensions(png: Buffer): { width: number; height: number } | und
 }
 
 export async function recordTake(options: RecordTakeOptions): Promise<string> {
+  const ipcSink = currentIpcRecordSink();
+  if (ipcSink) {
+    return ipcSink.recordVideo(options);
+  }
+
   const sceneId = NameSchema.parse(options.scene);
   await options.preflight?.();
 
@@ -203,6 +209,11 @@ export async function recordTake(options: RecordTakeOptions): Promise<string> {
  * `bounds.jsonl` (`tMs: 0`) and optional `code.json`, without running FFmpeg or a screencast.
  */
 export async function recordSnapshot(options: RecordSnapshotOptions): Promise<string> {
+  const ipcSink = currentIpcRecordSink();
+  if (ipcSink) {
+    return ipcSink.recordSnapshot(options);
+  }
+
   const sceneId = NameSchema.parse(options.scene);
   if (!options.page && !options.capture) {
     throw new Error('recordSnapshot requires either a Playwright page or a custom capture callback.');

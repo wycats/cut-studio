@@ -4,6 +4,7 @@ import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
 import { cdpCapture, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
 import { assertDomProbes, loadFixture, type FixtureSpec } from './fixtures.ts';
+import { currentIpcRecordSink } from './ipc-client.ts';
 import {
   recordSnapshot,
   recordTake,
@@ -166,7 +167,7 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
     fixtureName: config.fixture?.name,
     policy: config.policy,
     async execute(runtime: SceneRuntimeContext, overrides?: WebSceneRunOverrides): Promise<string> {
-      if (runtime.rehearse && !config.supportsRehearse) {
+      if (runtime.rehearse && !config.supportsRehearse && !currentIpcRecordSink()) {
         throw new Error(`Scene "${runtime.sceneId}" does not support --rehearse.`);
       }
 

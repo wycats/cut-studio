@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   assertDomProbes,
   baseFixtureSchema,
+  currentIpcRecordSink,
   loadFixture,
   monacoCodeObserver,
   recordSnapshot,
@@ -159,7 +160,7 @@ export function defineVscodeScene<
     fixtureName: config.fixture?.name,
     policy: config.policy,
     async execute(runtime: SceneRuntimeContext, overrides?: VscodeSceneRunOverrides<P>): Promise<string> {
-      if (runtime.rehearse && !config.supportsRehearse) {
+      if (runtime.rehearse && !config.supportsRehearse && !currentIpcRecordSink()) {
         throw new Error(`Scene "${runtime.sceneId}" does not support --rehearse.`);
       }
 
