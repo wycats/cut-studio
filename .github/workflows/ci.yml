@@ -52,15 +52,19 @@ jobs:
       - name: Install Playwright Chromium shell
         run: pnpm exec playwright-core install chromium --only-shell --with-deps
 
-      - name: Lint and test Rust core workspace
-        run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-
-      - name: Build, typecheck, and run unit tests
+      - name: Build WASM, Studio UI, and TypeScript packages
         run: |
           pnpm run build:wasm
           pnpm run build
+
+      - name: Lint and test Rust workspace
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Typecheck and run unit tests
+        run: |
           pnpm run typecheck
           pnpm run test
 
