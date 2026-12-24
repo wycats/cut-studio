@@ -4,7 +4,6 @@ import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { createServer } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
   CutManifestSchema,
@@ -13,18 +12,12 @@ import {
   type CutManifest,
   type Take,
 } from '../../src/core/index.ts';
-import {
-  defineWebScene,
-  defineWebSnapshot,
-  extractMonacoCodeMap,
-  trustedClick,
-} from '../../src/capture/index.ts';
-import { defineConfig, runScene } from '../../src/node/index.ts';
 
 const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '../..');
 const demoDir = join(repoRoot, 'site', 'demo');
+const demoConfigPath = join(demoDir, 'cut-studio.toml');
 const tempRoot = join(repoRoot, '.demo-takes', 'recording');
 const localMediaRoot = join(repoRoot, '.demo-takes', 'media');
 const trackedTakesRoot = join(repoRoot, 'site', 'takes');
@@ -76,21 +69,46 @@ async function startFixtureServer() {
   };
 }
 
-async function optimizeVideoForScrubbing(inputPath: string, outputPath: string) {
-  await mkdir(dirname(outputPath), { recursive: true });
-  await execFileAsync('ffmpeg', [
-    '-y',
-    '-i', inputPath,
-    '-an',
-    '-c:v', 'libx264',
-    '-preset', 'medium',
-    '-crf', '18',
-    '-g', '30',
-    '-keyint_min', '30',
-    '-pix_fmt', 'yuv420p',
-    '-movflags', '+faststart',
-    outputPath,
-  ]);
+async function resolveCutStudioBinary(): Promise<string> {
+  if (process.env.CUT_STUDIO_BIN) {
+    return process.env.CUT_STUDIO_BIN;
+  }
+
+  const { stdout } = await execFileAsync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+    cwd: repoRoot,
+  });
+  const { target_directory: targetDirectory } = JSON.parse(stdout) as { target_directory: string };
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const releaseBin = join(targetDirectory, 'release', `cut-studio${ext}`);
+  try {
+    if ((await stat(releaseBin)).isFile()) return releaseBin;
+  } catch {
+    // Fall back to building debug binary.
+  }
+
+  await execFileAsync('cargo', ['build', '-p', 'cut-studio-cli'], { cwd: repoRoot });
+  return join(targetDirectory, 'debug', `cut-studio${ext}`);
+}
+
+async function recordDemoScene(bin: string, scene: string, origin: string): Promise<string> {
+  const { stdout } = await execFileAsync(
+    bin,
+    ['record', scene, '--config', demoConfigPath, '--root', tempRoot],
+    {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        CUT_STUDIO_DEMO_ORIGIN: origin,
+      },
+    },
+  );
+
+  const line = stdout.trim().split(/\r?\n/).at(-1)?.trim() ?? '';
+  const pin = line.replace(/^Recorded\s+/, '');
+  if (!pin || !pin.includes('@')) {
+    throw new Error(`Unexpected \`cut-studio record ${scene}\` output: ${stdout}`);
+  }
+  return pin;
 }
 
 async function uploadToVercelBlob(
@@ -152,61 +170,13 @@ try {
   await rm(tempRoot, { recursive: true, force: true });
   await mkdir(tempRoot, { recursive: true });
 
-  const config = defineConfig({
-    root: tempRoot,
-    defaultCut: 'site-demo',
-    producer: { name: 'cut-studio-site', version: '0.2.0' },
-    scenes: {
-      'deploy-preview': defineWebScene({
-        url: `${server.origin}/deploy-app.html`,
-        viewport: { width: 1280, height: 720 },
-        deviceScaleFactor: 1,
-        selectors: {
-          pipeline: '#controls',
-          status: '#status',
-          approval: '#confirm-card',
-          approve: '#approve',
-          editor: '[data-cut-region="editor"]',
-        },
-        codeObserver: page => extractMonacoCodeMap(page, { file: 'src/deploy.ts' }),
-        async run({ page, recorder }) {
-          await delay(350);
-          recorder.mark('start', 'Start');
-          await trustedClick(page.locator('#run-build'), recorder);
-          recorder.mark('checks-started', 'Checks');
-          recorder.waitStart('verification');
-
-          await page.locator('#confirm-card[data-state="ready"]').waitFor({ state: 'visible' });
-          recorder.waitEnd();
-          recorder.mark('approval-ready', 'Gate');
-
-          recorder.protectStart('approval');
-          await delay(550);
-          await trustedClick(page.locator('#approve'), recorder);
-          await page.locator('#confirm-card[data-state="published"]').waitFor({ state: 'visible' });
-          await delay(550);
-          recorder.protectEnd();
-
-          recorder.mark('verified', 'Live');
-          await delay(650);
-        },
-      }),
-      'evidence-split': defineWebSnapshot({
-        url: `${server.origin}/split-pane.html`,
-        viewport: { width: 1280, height: 720 },
-        deviceScaleFactor: 1,
-        durationMs: 6000,
-        codeObserver: page => extractMonacoCodeMap(page, { paneNames: ['left', 'right'] }),
-      }),
-    },
-  });
-
+  const cutStudioBin = await resolveCutStudioBinary();
   const existingManifest = await readExistingManifest();
   const nextManifest: MediaManifest = { ...existingManifest };
 
   for (const scene of ['deploy-preview', 'evidence-split'] as const) {
     console.log(`Recording ${scene}...`);
-    const recordedPin = await runScene(config, scene);
+    const recordedPin = await recordDemoScene(cutStudioBin, scene, server.origin);
     const takeDir = join(tempRoot, 'takes', ...recordedPin.split('@'));
     const pin = `${scene}@demo`;
     await copyTrackedEvidence(takeDir, scene);
@@ -220,11 +190,8 @@ try {
     const localMediaPath = join(localMediaDir, mediaFile);
     await mkdir(localMediaDir, { recursive: true });
 
-    if (mediaFile.endsWith('.mp4')) {
-      await optimizeVideoForScrubbing(rawMediaPath, localMediaPath);
-    } else {
-      await copyFile(rawMediaPath, localMediaPath);
-    }
+    // Native cut-studio-media ingest already produces 1-second GOP fast-start yuv420p MP4s.
+    await copyFile(rawMediaPath, localMediaPath);
 
     const bytes = await readFile(localMediaPath);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -342,7 +309,7 @@ try {
           durationMs: 1300,
         },
         captions: [
-          { startMs: 0, endMs: 2000, text: 'One pure Composition engine drives both browser preview and FFmpeg export.' },
+          { startMs: 0, endMs: 2000, text: 'One shared Composition engine drives both browser preview and native MP4 export.' },
           { startMs: 2100, endMs: 4200, text: 'Highlight related lines across left and right code panes simultaneously.' },
           { startMs: 4300, endMs: 6000, text: 'Adjust still clip pacing and targets anytime without re-recording.' },
         ],

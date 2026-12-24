@@ -19,8 +19,8 @@ Every scene is built from four concepts:
 Click any symbol below to inspect its inferred type or jump straight to its definition:
 
 ```ts twoslash
+// scenes/deploy-approval.ts
 import { defineCapability, monaco, web } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
 
 const toastCapability = defineCapability({
   name: 'toast',
@@ -34,35 +34,30 @@ const toastCapability = defineCapability({
   },
 });
 
-export default defineConfig({
-  root: './.demo-takes',
-  scenes: {
-    'deploy-approval': web.scene({
-      url: 'http://localhost:3000',
-      regions: {
-        pipeline: '#pipeline',
-        approval: '.approval-card',
-      },
-      code: monaco({ file: 'src/deploy.ts', includeText: false }),
-      use: [toastCapability],
-      async run({ button, text, region, click, idle, realtime, hold, mark, toast }) {
-        const approve = button('Approve release');
+export default web.scene({
+  url: 'http://localhost:3000',
+  regions: {
+    pipeline: '#pipeline',
+    approval: '.approval-card',
+  },
+  code: monaco({ file: 'src/deploy.ts', includeText: false }),
+  use: [toastCapability],
+  async run({ button, text, region, click, idle, realtime, hold, mark, toast }) {
+    const approve = button('Approve release');
 
-        await hold(150);
-        await click(button('Run checks'));
-        await idle('verification').waitFor(approve, 'enabled');
+    await hold(150);
+    await click(button('Run checks'));
+    await idle('verification').waitFor(approve, 'enabled');
 
-        const approval = realtime('approval');
-        await approval.hold(400);
-        await approval.click(approve);
-        await approval.waitFor(text('Published'));
-        await approval.waitFor(toast.locator());
-        await approval.hold(400);
+    const approval = realtime('approval');
+    await approval.hold(400);
+    await approval.click(approve);
+    await approval.waitFor(text('Published'));
+    await approval.waitFor(toast.locator());
+    await approval.hold(400);
 
-        await region('approval').isVisible();
-        mark('published', 'Published');
-      },
-    }),
+    await region('approval').isVisible();
+    mark('published', 'Published');
   },
 });
 ```
@@ -249,4 +244,4 @@ Passing `use: [deployConsole]` merges its `regions`, runs its `preflight` before
 
 ---
 
-*Need direct access to `EvidenceRecorder` or custom capture hosts? The lower-level primitives `defineWebScene`, `defineWebSnapshot`, `defineVscodeScene`, `defineVscodeSnapshot`, `recordTake`, and `trustedClick` remain fully exported from `cut-studio/capture` and `cut-studio/vscode`.*
+*Need direct access to `EvidenceRecorder` or custom capture hosts? The lower-level primitives `defineWebScene`, `defineWebSnapshot`, `defineVscodeScene`, `defineVscodeSnapshot`, `cdpCapture`, and `trustedClick` remain fully exported from `cut-studio/capture` and `cut-studio/vscode`.*

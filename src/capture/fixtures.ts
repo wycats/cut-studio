@@ -19,7 +19,6 @@ export const baseFixtureSchema = z.strictObject({
 export type BaseFixture = z.infer<typeof baseFixtureSchema>;
 
 export interface FixtureSpec<F> {
-  readonly name: string;
   readonly schema: z.ZodType<F>;
   readonly requires?: readonly string[] | undefined;
 }
@@ -39,10 +38,16 @@ export function resolveFixturePath(
 export async function loadFixture<F>(
   spec: FixtureSpec<F>,
   fixturesDir: string,
-  override?: string,
+  nameOrPath: string | undefined,
   cwd = process.cwd(),
 ): Promise<{ readonly data: F; readonly path: string }> {
-  const path = resolveFixturePath(fixturesDir, override ?? spec.name, cwd);
+  if (!nameOrPath) {
+    throw new Error(
+      'Scene declares a fixture schema, but no fixture was configured. Set `fixture = "<name>"` in cut-studio.toml or pass `--fixture <name-or-path>`.',
+    );
+  }
+
+  const path = resolveFixturePath(fixturesDir, nameOrPath, cwd);
   const raw: unknown = JSON.parse(await readFile(path, 'utf8'));
   return {
     data: spec.schema.parse(raw),

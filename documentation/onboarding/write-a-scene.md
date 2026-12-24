@@ -18,45 +18,46 @@ Every scene combines four building blocks:
 
 Extension-specific workflows plug in cleanly through `use: [...]`. Adding `copilotChat()` contributes the five Chat regions (`chat`, `chat-input`, `chat-response`, `chat-tool`, `chat-confirmation`), runs Copilot readiness checks in preflight, and injects a typed `chat` helper into `run(...)`. Click any symbol below to inspect its type:
 
+```toml
+# cut-studio.toml
+root = "./.demo-takes"
+
+[stage.vscode.profiles.demo]
+default_port = 9333
+
+[scenes.explain-approval]
+file = "./scenes/explain-approval.ts"
+profile = "demo"
+```
+
 ```ts twoslash
+// scenes/explain-approval.ts
 import { monaco } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
-import { copilotChat, defineVscodeStage, vscode } from 'cut-studio/vscode';
+import { copilotChat, vscode } from 'cut-studio/vscode';
 
-export default defineConfig({
-  root: './.demo-takes',
-  stage: defineVscodeStage({
-    profiles: {
-      demo: { defaultPort: 9333 },
-    },
-  }),
-  scenes: {
-    'explain-approval': vscode.scene({
-      profile: 'demo',
-      use: [copilotChat({ modelLabel: 'GPT-5' })],
-      code: monaco({ panes: ['implementation', 'tests'] }),
-      async preflight({ region, waitFor }) {
-        await waitFor(region('editor-left'));
-        await waitFor(region('editor-right'));
-        await waitFor(region('chat-input'));
-      },
-      async run({ chat, workbench, idle, realtime, mark }) {
-        const turn = await chat.submit(
-          'Explain how the approval gate works and how the tests verify it.',
-        );
+export default vscode.scene({
+  use: [copilotChat({ modelLabel: 'GPT-5' })],
+  code: monaco({ panes: ['implementation', 'tests'] }),
+  async preflight({ region, waitFor }) {
+    await waitFor(region('editor-left'));
+    await waitFor(region('editor-right'));
+    await waitFor(region('chat-input'));
+  },
+  async run({ chat, workbench, idle, realtime, mark }) {
+    const turn = await chat.submit(
+      'Explain how the approval gate works and how the tests verify it.',
+    );
 
-        await idle('model').run(() =>
-          turn.waitForResponse({ expectText: /approval/i }),
-        );
-        mark('explanation-ready', 'Explanation');
+    await idle('model').run(() =>
+      turn.waitForResponse({ expectText: /approval/i }),
+    );
+    mark('explanation-ready', 'Explanation');
 
-        const review = realtime('review');
-        await review.hold(1200);
-        await review.run(() => workbench.command('View: Focus Second Editor Group'));
-        await review.hold(1500);
-        mark('reviewed', 'Tests');
-      },
-    }),
+    const review = realtime('review');
+    await review.hold(1200);
+    await review.run(() => workbench.command('View: Focus Second Editor Group'));
+    await review.hold(1500);
+    mark('reviewed', 'Tests');
   },
 });
 ```
@@ -68,20 +69,16 @@ Every `region(...)` call gets full TypeScript autocomplete for both the built-in
 For static screens, architecture diagrams, or side-by-side code comparisons, swap `.scene` for `.snapshot`. Snapshots expose the same targeting vocabulary inside `prepare(...)` without live pacing primitives:
 
 ```ts
+// scenes/evidence-split.ts
 import { monaco, web } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
 
-export default defineConfig({
-  scenes: {
-    'evidence-split': web.snapshot({
-      url: 'http://localhost:3000/split-pane.html',
-      durationMs: 6000,
-      code: monaco({ panes: ['evidence', 'cut'] }),
-      async prepare({ region, waitFor }) {
-        await waitFor(region('evidence-pane'));
-        await waitFor(region('cut-pane'));
-      },
-    }),
+export default web.snapshot({
+  url: 'http://localhost:3000/split-pane.html',
+  durationMs: 6000,
+  code: monaco({ panes: ['evidence', 'cut'] }),
+  async prepare({ region, waitFor }) {
+    await waitFor(region('evidence-pane'));
+    await waitFor(region('cut-pane'));
   },
 });
 ```

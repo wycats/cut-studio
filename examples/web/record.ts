@@ -1,62 +1,41 @@
 import { readFile } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
-import { chromium } from 'playwright-core';
-import { cdpCapture, extractMonacoCodeMap, recordTake, trustedClick } from '../../src/capture/index.ts';
+import { monaco, web } from '../../src/capture/index.ts';
 
 /**
- * Record a generic headless-Chromium web application take with trusted clicks,
- * wait/protect windows, tracked DOM bounds, and a static code map.
+ * Declarative headless-Chromium web application scene with trusted clicks,
+ * idle/realtime pacing, tracked DOM regions, and a static Monaco code map.
+ *
+ * Run with:
+ *   cut-studio record web-deploy --config examples/web/cut-studio.toml
  */
-export async function recordWebExample(root: string): Promise<string> {
-  const html = await readFile(new URL('./fixture.html', import.meta.url), 'utf8');
-  const browser = await chromium.launch();
-
-  try {
-    const page = await browser.newPage({
-      viewport: { width: 1280, height: 720 },
-      deviceScaleFactor: 1,
-    });
+export default web.scene({
+  viewport: { width: 1280, height: 720 },
+  deviceScaleFactor: 1,
+  regions: {
+    controls: '#controls',
+    status: '#status',
+    confirm: '#confirm-card',
+  },
+  code: monaco({ file: 'deploy.ts' }),
+  metadata: () => ({ fixture: 'examples/web/fixture.html' }),
+  async setup({ page }) {
+    const html = await readFile(new URL('./fixture.html', import.meta.url), 'utf8');
     await page.setContent(html);
-    const cdp = await page.context().newCDPSession(page);
+  },
+  async run({ button, region, text, click, hold, mark, idle, realtime }) {
+    await hold(150);
+    await click(button('Run preview check'));
+    mark('build-started', 'Build');
 
-    try {
-      return await recordTake({
-        root,
-        scene: 'web-deploy',
-        host: cdpCapture(page, cdp),
-        selectors: {
-          controls: '#controls',
-          status: '#status',
-          confirm: '#confirm-card',
-        },
-        provenance: {
-          producer: { name: 'cut-studio-web-example', version: '0.1.0' },
-          metadata: { fixture: 'examples/web/fixture.html' },
-        },
-        codeObserver: () => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
-        async perform(recorder) {
-          await delay(150);
-          await trustedClick(page.locator('#run-build'), recorder);
-          recorder.mark('build-started', 'Build');
-          recorder.waitStart('preview-check');
+    await idle('preview-check').waitFor(region('confirm'), 'visible');
 
-          await page.locator('#confirm-card').waitFor({ state: 'visible' });
-          recorder.waitEnd();
-          recorder.protectStart('approval');
-          recorder.mark('approval-visible', 'Approve');
-          await delay(200);
+    const approval = realtime('approval');
+    mark('approval-visible', 'Approve');
+    await approval.hold(200);
+    await approval.click(button('Approve'));
+    await approval.waitFor(text('Published preview.'), 'visible');
 
-          await trustedClick(page.locator('#approve'), recorder);
-          await page.locator('#status').getByText('Published preview.').waitFor();
-          recorder.protectEnd();
-          recorder.mark('verified', 'Published');
-          await delay(150);
-        },
-      });
-    } finally {
-      await cdp.detach();
-    }
-  } finally {
-    await browser.close();
-  }
-}
+    mark('verified', 'Published');
+    await hold(150);
+  },
+});

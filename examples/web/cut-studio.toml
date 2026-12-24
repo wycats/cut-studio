@@ -1,0 +1,9 @@
+root = "./.takes"
+default_cut = "web-example"
+
+[producer]
+name = "cut-studio-web-example"
+version = "0.3.0"
+
+[scenes.web-deploy]
+file = "./record.ts"

@@ -16,7 +16,7 @@ import {
   type RegionInput,
   type Scene,
 } from '../capture/index.ts';
-import type { JsonValue, PresentationPolicy } from '../core/index.ts';
+import type { JsonValue } from '../core/index.ts';
 import {
   sampleVscodeEditorGroupBounds,
   vscodeGeometricRegionLocators,
@@ -44,32 +44,29 @@ export interface BoundWorkbench {
 export interface VscodePrepareScene<
   RegionId extends string = VscodeWorkbenchRegionId,
   F = undefined,
-  P extends string = string,
 > extends PrepareScene<RegionId, F> {
   readonly session: StageSession;
-  readonly handle: StageHandle<P>;
+  readonly handle: StageHandle;
+  readonly profile: string;
   readonly workbench: BoundWorkbench;
 }
 
 export interface VscodeSceneContext<
   RegionId extends string = VscodeWorkbenchRegionId,
   F = undefined,
-  P extends string = string,
 > extends Scene<RegionId, F> {
   readonly session: StageSession;
-  readonly handle: StageHandle<P>;
+  readonly handle: StageHandle;
+  readonly profile: string;
   readonly workbench: BoundWorkbench;
 }
 
 export interface VscodeSceneApiConfig<
-  P extends string = string,
   F = undefined,
   Reg extends RegionInput<any, any> = EmptyRegionMap,
   Caps extends readonly Capability<any, any, any, any>[] = readonly [],
 > {
-  readonly profile: P;
   readonly requireVsix?: boolean | undefined;
-  readonly supportsRehearse?: boolean | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   /**
    * Composable capability plugins such as `copilotChat(...)`. Capabilities contribute
@@ -86,43 +83,40 @@ export interface VscodeSceneApiConfig<
    * pass `false` to disable or `monaco({ panes: ['before', 'after'] })` to customize.
    */
   readonly code?: CodeSpec | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (
-    ctx: VscodeSceneMetadataContext<P, F>,
+    ctx: VscodeSceneMetadataContext<F>,
   ) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (
-    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P>,
+    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>,
   ) => Promise<void>;
   run(
-    ctx: VscodeSceneContext<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P>
+    ctx: VscodeSceneContext<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>
       & CapabilitiesHelpers<Caps>,
   ): Promise<void>;
 }
 
 export interface VscodeSnapshotApiConfig<
-  P extends string = string,
   F = undefined,
   Reg extends RegionInput<any, any> = EmptyRegionMap,
   Caps extends readonly Capability<any, any, any, any>[] = readonly [],
 > {
-  readonly profile: P;
   readonly requireVsix?: boolean | undefined;
   readonly durationMs?: number | undefined;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly use?: Caps | undefined;
   readonly regions?: Reg | undefined;
   readonly code?: CodeSpec | undefined;
-  readonly policy?: PresentationPolicy | undefined;
   readonly metadata?: (ctx: {
-    readonly handle: StageHandle<P>;
+    readonly handle: StageHandle;
+    readonly profile: string;
     readonly fixture: F;
     readonly root: string;
   }) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
   readonly preflight?: (
-    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P>,
+    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>,
   ) => Promise<void>;
   readonly prepare?: (
-    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P>
+    ctx: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>
       & CapabilitiesHelpers<Caps>,
   ) => Promise<void>;
 }
@@ -172,29 +166,25 @@ const vscodeHostDefaults = {
  */
 export const vscode = {
   scene<
-    const P extends string,
     F = undefined,
     const Reg extends RegionInput<any, any> = EmptyRegionMap,
     const Caps extends readonly Capability<any, any, any, any>[] = readonly [],
   >(
-    config: VscodeSceneApiConfig<P, F, Reg, Caps>,
-  ): VscodeSceneDefinition<P> {
+    config: VscodeSceneApiConfig<F, Reg, Caps>,
+  ): VscodeSceneDefinition {
     const capabilities = (config.use ?? []) as readonly Capability<any, any, any, any>[];
     const resolved = resolveRegions(config.regions, vscodeHostDefaults, capabilities);
     const codeObserver = config.code === false
       ? false
       : resolveCodeSpec(config.code, true);
 
-    return defineVscodeScene<P, F, false>({
-      profile: config.profile,
+    return defineVscodeScene<F, false>({
       requireVsix: config.requireVsix,
-      supportsRehearse: config.supportsRehearse,
       fixture: config.fixture,
       selectors: resolved.selectors,
       dataRegions: resolved.dataRegions,
       extraBounds: resolved.extraBounds,
       disabledRegions: resolved.disabled,
-      policy: config.policy,
       codeObserver,
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
@@ -214,10 +204,11 @@ export const vscode = {
         });
         if (config.preflight) {
           const base = createPrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>(sceneCtx, resolved);
-          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P> = {
+          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F> = {
             ...base,
             session: sceneCtx.session,
             handle: sceneCtx.handle,
+            profile: sceneCtx.profile,
             workbench: createBoundWorkbench(sceneCtx.page),
           };
           await config.preflight(prep);
@@ -229,10 +220,11 @@ export const vscode = {
           runCtx.recorder,
           resolved,
         );
-        const scene: VscodeSceneContext<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P> = {
+        const scene: VscodeSceneContext<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F> = {
           ...base,
           session: runCtx.session,
           handle: runCtx.handle,
+          profile: runCtx.profile,
           workbench: createBoundWorkbench(runCtx.page, runCtx.recorder),
         };
         const helpers = await setupCapabilities(capabilities as Caps, {
@@ -249,21 +241,19 @@ export const vscode = {
   },
 
   snapshot<
-    const P extends string,
     F = undefined,
     const Reg extends RegionInput<any, any> = EmptyRegionMap,
     const Caps extends readonly Capability<any, any, any, any>[] = readonly [],
   >(
-    config: VscodeSnapshotApiConfig<P, F, Reg, Caps>,
-  ): VscodeSnapshotDefinition<P> {
+    config: VscodeSnapshotApiConfig<F, Reg, Caps>,
+  ): VscodeSnapshotDefinition {
     const capabilities = (config.use ?? []) as readonly Capability<any, any, any, any>[];
     const resolved = resolveRegions(config.regions, vscodeHostDefaults, capabilities);
     const codeObserver = config.code === false
       ? false
       : resolveCodeSpec(config.code, true);
 
-    return defineVscodeSnapshot<P, F>({
-      profile: config.profile,
+    return defineVscodeSnapshot<F>({
       requireVsix: config.requireVsix,
       durationMs: config.durationMs,
       fixture: config.fixture,
@@ -271,7 +261,6 @@ export const vscode = {
       dataRegions: resolved.dataRegions,
       extraBounds: resolved.extraBounds,
       disabledRegions: resolved.disabled,
-      policy: config.policy,
       codeObserver,
       async metadata(metaCtx) {
         const capMeta = await collectCapabilitiesMetadata(capabilities, {
@@ -291,10 +280,11 @@ export const vscode = {
         });
         if (config.preflight) {
           const base = createPrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>(sceneCtx, resolved);
-          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P> = {
+          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F> = {
             ...base,
             session: sceneCtx.session,
             handle: sceneCtx.handle,
+            profile: sceneCtx.profile,
             workbench: createBoundWorkbench(sceneCtx.page),
           };
           await config.preflight(prep);
@@ -303,10 +293,11 @@ export const vscode = {
       ...(config.prepare ? {
         async prepare(sceneCtx) {
           const base = createPrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F>(sceneCtx, resolved);
-          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F, P> = {
+          const prep: VscodePrepareScene<EffectiveRegionId<VscodeWorkbenchRegionId, Reg, Caps>, F> = {
             ...base,
             session: sceneCtx.session,
             handle: sceneCtx.handle,
+            profile: sceneCtx.profile,
             workbench: createBoundWorkbench(sceneCtx.page),
           };
           const helpers = await setupCapabilities(capabilities as Caps, {

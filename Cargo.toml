@@ -8,9 +8,10 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0-dev"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
+homepage = "https://github.com/wycats/cut-studio"
 repository = "https://github.com/wycats/cut-studio"
 
 [workspace.dependencies]
@@ -47,3 +48,8 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

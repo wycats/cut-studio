@@ -12,9 +12,7 @@
   "include": [
     "src/index.ts",
     "src/expect.ts",
-    "src/cli.ts",
     "src/core/**/*.ts",
-    "src/node/**/*.ts",
     "src/capture/**/*.ts",
     "src/vscode/**/*.ts"
   ]

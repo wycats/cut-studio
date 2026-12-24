@@ -1,6 +1,6 @@
 # Record with your agent
 
-In this guide, you'll install Cut Studio, ask your coding agent to write a short TypeScript scene in `cut-studio.config.ts`, and run it to capture your first take.
+In this guide, you'll install Cut Studio, ask your coding agent to add `cut-studio.toml` and a short TypeScript scene module, and run it to capture your first take.
 
 A scene is a small Playwright script that drives your running app (or VS Code) through the flow you want to show. As Cut Studio runs it, it records the video alongside where each UI panel lives, which lines of code are visible, and which moments were waiting versus real interaction. Once the take finishes, you open it in Studio to spotlight panels or lines of code, speed up slow waits, and add captions from that single capture.
 
@@ -8,9 +8,13 @@ A scene is a small Playwright script that drives your running app (or VS Code) t
 
 ## 1. Install Cut Studio
 
-Cut Studio requires **Node 24 LTS** (Node 22.18+ minimum for native `.ts` config loading), **Playwright** (`playwright-core` + Chromium), and **FFmpeg** on your `PATH` for MP4 encoding and export.
+Install the standalone native **`cut-studio`** binary (zero Node or FFmpeg required for Studio, validation, stage management, or MP4 export), plus the project-local Capture SDK (`cut-studio` + `playwright-core` on **Node 24 LTS** / `>= 22.18.0`) in repositories that record scenes:
 
 ```sh
+# Install the native CLI once
+brew install wycats/tap/cut-studio
+
+# Add the Capture SDK to the repo you want to record
 pnpm add -D cut-studio playwright-core
 pnpm exec playwright-core install chromium --only-shell
 ```
@@ -25,47 +29,55 @@ npx skills add wycats/cut-studio
 
 Then ask your agent to set up and record the demo:
 
-> Use the `cut-studio` skill to add a `deploy-preview` scene in `cut-studio.config.ts` for our preview deployment flow, starting our dev server cleanly in `setup()`, tracking the key panels as regions, and recording a take.
+> Use the `cut-studio` skill to add a `deploy-preview` scene in `cut-studio.toml` and `scenes/deploy-preview.ts` for our preview deployment flow, starting our dev server cleanly in `setup()`, tracking the key panels as regions, and recording a take.
 
 If your editor or agent does not use `npx skills`, the skill also ships inside `node_modules/cut-studio/skills/cut-studio/SKILL.md` alongside Cut Studio's TypeScript types and README, so you can point your agent straight at that file.
 
 ## 3. Read and tweak what the agent writes
 
-Cut Studio's scene API reads like the demo script itself: short, typed, and easy to edit by hand. Click any symbol below to inspect its exact type or jump to its definition:
+Static project configuration lives in `cut-studio.toml`, while the scene module itself reads like the demo script — short, typed, and easy to edit by hand:
+
+```toml
+# cut-studio.toml
+root = "./.demo-takes"
+default_cut = "launch"
+
+[producer]
+name = "acme-demo"
+version = "1.0.0"
+
+[scenes.deploy-preview]
+file = "./scenes/deploy-preview.ts"
+```
+
+Click any symbol below to inspect its exact type or jump to its definition:
 
 ```ts twoslash
+// scenes/deploy-preview.ts
 import { monaco, web } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
 
-export default defineConfig({
-  root: './.demo-takes',
-  defaultCut: 'launch',
-  producer: { name: 'acme-demo', version: '1.0.0' },
-  scenes: {
-    'deploy-preview': web.scene({
-      url: 'http://localhost:3000',
-      viewport: { width: 1280, height: 720 },
-      regions: {
-        pipeline: '#pipeline',
-        approval: '.approval-card',
-      },
-      code: monaco({ file: 'src/deploy.ts' }),
-      async run({ button, text, click, idle, realtime, hold, mark }) {
-        const approve = button('Approve release');
+export default web.scene({
+  url: 'http://localhost:3000',
+  viewport: { width: 1280, height: 720 },
+  regions: {
+    pipeline: '#pipeline',
+    approval: '.approval-card',
+  },
+  code: monaco({ file: 'src/deploy.ts' }),
+  async run({ button, text, click, idle, realtime, hold, mark }) {
+    const approve = button('Approve release');
 
-        await hold(150);
-        await click(button('Run checks'));
-        await idle('verification').waitFor(approve, 'enabled');
+    await hold(150);
+    await click(button('Run checks'));
+    await idle('verification').waitFor(approve, 'enabled');
 
-        const approval = realtime('approval');
-        await approval.hold(500);
-        await approval.click(approve);
-        await approval.waitFor(text('Published'));
-        await approval.hold(500);
+    const approval = realtime('approval');
+    await approval.hold(500);
+    await approval.click(approve);
+    await approval.waitFor(text('Published'));
+    await approval.hold(500);
 
-        mark('published', 'Published');
-      },
-    }),
+    mark('published', 'Published');
   },
 });
 ```
@@ -75,7 +87,7 @@ Notice how readable the script stays: `button('Approve release')` and `click(...
 ## 4. Record the take
 
 ```sh
-pnpm exec cut-studio record deploy-preview
+cut-studio record deploy-preview
 ```
 
 Cut Studio saves each recording as an immutable take under `.demo-takes/takes/deploy-preview/<id>/`:

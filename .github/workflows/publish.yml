@@ -46,7 +46,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.106
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg (test verification only)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
@@ -61,10 +61,11 @@ jobs:
         run: |
           pnpm run build:wasm
           pnpm run build
+          cargo build -p cut-studio-cli
           pnpm run typecheck
           pnpm run test
 
-      - name: Run Chromium and FFmpeg render smoke tests
+      - name: Run Studio UI and native CLI smoke tests
         run: pnpm run test:render
 
       - name: Verify release tag matches package.json version

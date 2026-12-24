@@ -5,7 +5,7 @@ category: Guides
 
 # Studio editor and deterministic export
 
-Both the live Studio browser editor and the offline FFmpeg exporter evaluate the exact same pure `Composition` and `renderOverlay` functions from `cut-studio`. What you inspect frame-by-frame in Studio is bit-for-bit aligned with the exported MP4.
+Both the live Studio browser editor and the built-in native exporter evaluate the exact same Rust `cut-studio-core` composition and `OverlayScene` layout engine (compiled to WebAssembly for Studio and natively for `cut-studio export`). What you inspect frame-by-frame in Studio is bit-for-bit aligned with the exported MP4.
 
 ![Cut Studio browser editor showing the live 16:9 stage, sequence filmstrip, timeline tracks, and canvas controls](../media/studio-editor-overview.png)
 
@@ -26,4 +26,4 @@ cut-studio validate launch
 cut-studio export launch --out ./launch.mp4
 ```
 
-`exportCut` renders every SVG overlay frame through headless Chromium, composites it with the source video or still capture in FFmpeg (`libx264`, `yuv420p`, `-movflags +faststart`), and writes a synchronized `launch.vtt` WebVTT sidecar alongside the MP4.
+`cut-studio export` rasterizes every `OverlayScene` directly in memory using `tiny-skia`, `parley`, and the embedded variable Geist font, scales and composites frames with SIMD Lanczos3, encodes H.264 through OS-native hardware encoders (`VideoToolbox` on macOS, `Media Foundation` on Windows) or bundled `openh264` on Linux/CI, muxes a fast-start MP4 (`ftyp → moov → mdat`), and writes a synchronized `launch.vtt` WebVTT sidecar alongside the MP4 — with zero external `ffmpeg` or Chromium dependencies.

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmod, copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -9,20 +9,24 @@ const run = promisify(execFile);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, 'dist');
 const studioDist = join(dist, 'studio');
+const wasmDist = join(dist, 'wasm');
 const uiDir = join(root, 'src', 'studio-ui');
-const wasmBin = join(root, 'src', 'wasm', 'cut_studio_wasm_bg.wasm');
+const wasmSrcDir = join(root, 'src', 'wasm');
+const wasmBin = join(wasmSrcDir, 'cut_studio_wasm_bg.wasm');
 const tsc = join(root, 'node_modules', '.bin', 'tsc');
-const geist = fileURLToPath(
-  new URL(import.meta.resolve('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2')),
-);
+const geist = join(root, 'crates', 'cut-studio-core', 'assets', 'geist-latin-wght-normal.woff2');
 
 await rm(dist, { recursive: true, force: true });
 
 await run(tsc, ['-p', join(root, 'tsconfig.build.json')], { cwd: root });
-await chmod(join(dist, 'cli.js'), 0o755);
 
-await mkdir(studioDist, { recursive: true });
 await Promise.all([
+  mkdir(studioDist, { recursive: true }),
+  mkdir(wasmDist, { recursive: true }),
+]);
+
+await Promise.all([
+  cp(wasmSrcDir, wasmDist, { recursive: true }),
   build({
     entryPoints: [join(uiDir, 'main.ts')],
     outfile: join(studioDist, 'studio.js'),
@@ -41,4 +45,4 @@ await Promise.all([
   copyFile(wasmBin, join(studioDist, 'cut_studio_wasm_bg.wasm')),
 ]);
 
-console.log('Built cut-studio into dist/');
+console.log('Built cut-studio Capture SDK and Studio UI into dist/');

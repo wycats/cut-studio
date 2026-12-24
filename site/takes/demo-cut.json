@@ -112,7 +112,7 @@
         {
           "startMs": 0,
           "endMs": 2000,
-          "text": "One pure Composition engine drives both browser preview and FFmpeg export."
+          "text": "One shared Composition engine drives both browser preview and native MP4 export."
         },
         {
           "startMs": 2100,

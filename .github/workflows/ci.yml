@@ -39,7 +39,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.106
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg (test verification only)
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -52,31 +52,38 @@ jobs:
       - name: Install Playwright Chromium shell
         run: pnpm exec playwright-core install chromium --only-shell --with-deps
 
-      - name: Build WASM, Studio UI, and TypeScript packages
+      - name: Build WASM, Studio UI, and Capture SDK
         run: |
           pnpm run build:wasm
           pnpm run build
 
-      - name: Lint and test Rust workspace
+      - name: Lint, build, and test Rust workspace
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+          cargo build -p cut-studio-cli
 
       - name: Typecheck and run unit tests
         run: |
           pnpm run typecheck
           pnpm run test
 
-      - name: Run Chromium and FFmpeg render smoke tests
+      - name: Run Studio UI and native CLI smoke tests
         run: pnpm run test:render
 
-      - name: Verify packed tarball consumer install and CLI
+      - name: Verify packed Capture SDK tarball and native CLI interoperability
         run: |
           set -euo pipefail
           WORK="$(mktemp -d)"
           trap 'rm -rf "$WORK"' EXIT
+          TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | node -e "const d = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(d.target_directory);")"
+          CUT_STUDIO_BIN="$TARGET_DIR/debug/cut-studio"
           TARBALL="$(pnpm pack --pack-destination "$WORK" | tail -n 1)"
+          if tar -tzf "$TARBALL" | grep -E '^package/dist/(node|studio|cli\.js)'; then
+            echo "Unexpected retired node/cli/studio artifact in Capture SDK tarball"
+            exit 1
+          fi
           cd "$WORK"
           node -e "
             const fs = require('node:fs');
@@ -96,19 +103,40 @@ jobs:
                 noEmit: true,
                 skipLibCheck: true,
               },
-              include: ['check.ts'],
+              include: ['check.ts', 'snap.ts'],
             }, null, 2));
-            fs.writeFileSync('check.ts', [
-              \"import { compose, parseTarget, renderOverlay } from 'cut-studio';\",
-              \"import { exportCut, openProject, startStudio } from 'cut-studio/node';\",
-              \"import { cdpCapture, recordTake, trustedClick } from 'cut-studio/capture';\",
-              \"import { createMacStage, extractMonacoCodeMap, workbenchCapture } from 'cut-studio/vscode';\",
-              'void [compose, parseTarget, renderOverlay, exportCut, openProject, startStudio, cdpCapture, recordTake, trustedClick, createMacStage, extractMonacoCodeMap, workbenchCapture];',
-            ].join('\\n') + '\\n');
           " "$TARBALL"
+          cat <<'EOF' > check.ts
+          import { compose, parseTarget, renderOverlay } from 'cut-studio';
+          import { cdpCapture, monaco, trustedClick, web } from 'cut-studio/capture';
+          import { copilotChat, extractMonacoCodeMap, vscode, workbenchCapture, workbenchSmokeScene } from 'cut-studio/vscode';
+          import { initSync } from 'cut-studio/wasm';
+          void [compose, parseTarget, renderOverlay, cdpCapture, monaco, trustedClick, web, copilotChat, extractMonacoCodeMap, vscode, workbenchCapture, workbenchSmokeScene, initSync];
+          EOF
+          cat <<'EOF' > snap.ts
+          import { web } from 'cut-studio/capture';
+          export default web.snapshot({
+            durationMs: 500,
+            async setup({ page }) {
+              await page.setContent('<div data-cut-region="card" style="width:200px;height:100px;background:#234">Packed</div>');
+            },
+          });
+          EOF
+          cat <<'EOF' > cut-studio.toml
+          root = "./.takes"
+          default_cut = "packed"
+
+          [scenes.packed-snap]
+          file = "./snap.ts"
+          EOF
           pnpm install --no-frozen-lockfile
           ./node_modules/.bin/tsc -p tsconfig.json
-          ./node_modules/.bin/cut-studio validate example
-          ./node_modules/.bin/cut-studio export example --out "$WORK/out.mp4"
-          test -s "$WORK/out.mp4"
-          test -s "$WORK/out.vtt"
+          "$CUT_STUDIO_BIN" validate example
+          "$CUT_STUDIO_BIN" export example --out "$WORK/example.mp4"
+          test -s "$WORK/example.mp4"
+          test -s "$WORK/example.vtt"
+          "$CUT_STUDIO_BIN" record packed-snap
+          "$CUT_STUDIO_BIN" cut init
+          "$CUT_STUDIO_BIN" export --out "$WORK/packed.mp4"
+          test -s "$WORK/packed.mp4"
+          test -s "$WORK/packed.vtt"

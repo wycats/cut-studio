@@ -1,42 +1,50 @@
 ---
 name: cut-studio
-description: Set up Cut Studio, author or update web and VS Code demo scenes in cut-studio.config.ts, record reproducible takes, initialize or edit cuts, and validate or export demos.
+description: Set up Cut Studio, author or update web and VS Code demo scenes with cut-studio.toml, record reproducible takes, initialize or edit cuts, and validate or export demos.
 ---
 
 # Cut Studio Workflow
 
-Use this skill when setting up Cut Studio in a repository, writing or revising scenes in `cut-studio.config.ts`, recording takes, shaping cuts, or verifying MP4/WebVTT exports.
+Use this skill when setting up Cut Studio in a repository, writing or revising `cut-studio.toml` and scene modules, recording takes, shaping cuts, or verifying MP4/WebVTT exports.
 
 Cut Studio separates **immutable recorded takes** (`capture.mp4` or `capture.png`, `events.jsonl`, `bounds.jsonl`, optional `code.json`) from **non-destructive cuts** (`<root>/cuts/<name>.json`). Record clean evidence once so captions, spotlights, punch-ins, press rings, and 4× speed adjustments can all be tuned afterward without re-recording.
 
 ## 1. Orient in the project first
 
 Before editing anything, inspect:
-- Existing `cut-studio.config.*` (or `package.json` scripts and dev server entrypoints if setting up fresh).
-- If a config already exists, inspect configured scenes and existing takes with `pnpm exec cut-studio scenes` and `pnpm exec cut-studio takes` (or `npx cut-studio ...`).
-- Prerequisites when recording or exporting: Node.js 24 LTS (`>= 22.18.0`), `ffmpeg` / `ffprobe` on `PATH`, and Playwright Chromium (`npx playwright-core install chromium --only-shell`).
+- Existing `cut-studio.toml` (or `package.json` scripts and dev server entrypoints if setting up fresh).
+- If a config already exists, inspect configured scenes and existing takes with `cut-studio scenes` and `cut-studio takes`.
+- Prerequisites:
+  - The native `cut-studio` binary (`brew install wycats/tap/cut-studio` or `cargo-dist` installer) — handles `studio`, `validate`, `takes`, `cut init`, `stage`, and `export` with zero Node or FFmpeg dependencies.
+  - For `cut-studio record`: Node.js 24 LTS (`>= 22.18.0`), project-local `cut-studio` and `playwright-core` packages, and Playwright Chromium (`pnpm exec playwright-core install chromium --only-shell`).
 
-## 2. Choose the right scene primitive
+## 2. Declare `cut-studio.toml` and scene modules
 
-Export `defineConfig` from `cut-studio/node` as the default export of `cut-studio.config.ts`:
+Put static project metadata, stage profiles, policies, `rehearse`, and default `fixture` names in `cut-studio.toml`, and export each executable scene as the default export of its own `.ts` module:
+
+```toml
+# cut-studio.toml
+root = "./.demo-takes"
+default_cut = "launch"
+
+[producer]
+name = "my-app-demo"
+version = "1.0.0"
+
+[scenes.my-flow]
+file = "./scenes/my-flow.ts"
+```
 
 ```ts
+// scenes/my-flow.ts
 import { web } from 'cut-studio/capture';
-import { defineConfig } from 'cut-studio/node';
 
-export default defineConfig({
-  root: './.demo-takes',
-  defaultCut: 'launch',
-  producer: { name: 'my-app-demo', version: '1.0.0' },
-  scenes: {
-    'my-flow': web.scene({ /* setup, regions, preflight, run */ }),
-  },
-});
+export default web.scene({ /* setup, regions, preflight, run */ });
 ```
 
 - **`web.scene`** (`cut-studio/capture`): interactive browser flows captured at 30 fps (defaults to `1280×720` at `2×` Retina).
 - **`web.snapshot`** (`cut-studio/capture`): single Retina PNG still for diagrams, architecture views, or editor states (`durationMs` stays editable later in Studio).
-- **`vscode.scene` / `vscode.snapshot`** (`cut-studio/vscode`): isolated VS Code recordings paired with `defineVscodeStage` (and `use: [copilotChat(...)]` when driving Copilot Chat).
+- **`vscode.scene` / `vscode.snapshot`** (`cut-studio/vscode`): isolated VS Code recordings paired with `[stage.vscode.profiles.<name>]` in `cut-studio.toml` (and `use: [copilotChat(...)]` when driving Copilot Chat).
 
 ## 3. Structure `setup`, `preflight`, and `run`
 
@@ -67,24 +75,24 @@ Your script records the **default pacing** and **honest intent** for Studio:
 
 When working with `vscode.scene`:
 - Check `cut-studio stage status` before opening a profile (`cut-studio stage open <profile> <workspace>`), and close isolated stages with `cut-studio stage close <profile>` when done.
-- For scenes with `supportsRehearse: true`, run `cut-studio record <scene> --rehearse` first to verify selectors and timing before capturing a live take.
+- For scenes with `rehearse = true` in `cut-studio.toml`, run `cut-studio record <scene> --rehearse` first to verify selectors and timing before capturing a live take.
 
 ## 7. Verify evidence, seed the cut, and hand off
 
 1. Record the take:
    ```sh
-   pnpm exec cut-studio record <scene>
+   cut-studio record <scene>
    ```
 2. Verify the recorded artifacts under `<root>/takes/<scene>/<id>/`:
    - Confirm `take.json` has the expected dimensions/scale (`2560×1440` at `2×` by default for `1280×720`).
    - Spot-check `events.jsonl` (markers, trusted presses, uninterrupted `wait` windows, coalesced `protect` windows) and `bounds.jsonl` (all declared regions captured when visible).
 3. Choose the right handoff:
-   - **Interactive editing in Studio:** tell the user to run `pnpm exec cut-studio studio`. When `<root>/cuts/<defaultCut>.json` does not exist yet, Studio opens with the latest recorded take per scene already loaded in memory and writes the cut file on Save.
+   - **Interactive editing in Studio:** tell the user to run `cut-studio studio`. When `<root>/cuts/<default_cut>.json` does not exist yet, Studio opens with the latest recorded take per scene already loaded in memory and writes the cut file on Save.
    - **Headless validation, CI, or scripted cut edits:** initialize the cut file on disk first, then validate or export:
      ```sh
-     pnpm exec cut-studio cut init
-     pnpm exec cut-studio validate
-     pnpm exec cut-studio export --out ./demo.mp4
+     cut-studio cut init
+     cut-studio validate
+     cut-studio export --out ./demo.mp4
      ```
    - When the user asks you to draft captions, spotlights, or punch-ins directly, edit `<root>/cuts/<name>.json` after `cut init` using exact region names from `bounds.jsonl` and timestamps from `events.jsonl`, then verify with `cut-studio validate`.
-4. **Repository hygiene (`.gitignore`):** Keep `cut-studio.config.ts` (and optionally `<root>/cuts/*.json` if the team tracks editorial cuts in git) committed, and gitignore large recorded media and exports (`<root>/takes/`, `<root>/exports/`).
+4. **Repository hygiene (`.gitignore`):** Keep `cut-studio.toml`, your scene modules, and optionally `<root>/cuts/*.json` committed, and gitignore large recorded media and exports (`<root>/takes/`, `<root>/exports/`).

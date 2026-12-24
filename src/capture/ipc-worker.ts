@@ -1,7 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { SceneDefinition, SceneRuntimeContext } from '../node/config.ts';
-import type { DemoStage, StageHandle, VscodeStageDefinition } from '../vscode/stage.ts';
+import type { StageHandle, StageHandleContext } from '../vscode/stage.ts';
 import { connectWorkbench } from '../vscode/workbench.ts';
 import {
   IpcClient,
@@ -10,6 +9,7 @@ import {
   withIpcRecordSink,
   type StageHandleConfig,
 } from './ipc-client.ts';
+import type { SceneDefinition, SceneRuntimeContext } from './scene-types.ts';
 
 function readSdkVersion(): string {
   try {
@@ -22,7 +22,7 @@ function readSdkVersion(): string {
   }
 }
 
-function createLockFreeStageFacade(cfg: StageHandleConfig): VscodeStageDefinition<string> {
+function createLockFreeStageContext(cfg: StageHandleConfig): StageHandleContext<string> {
   const handle: StageHandle<string> = {
     profile: cfg.profile,
     workspace: cfg.workspace,
@@ -35,51 +35,20 @@ function createLockFreeStageFacade(cfg: StageHandleConfig): VscodeStageDefinitio
     ...(cfg.bundledExtensions !== undefined ? { bundledExtensions: cfg.bundledExtensions } : {}),
   };
 
-  const demoStage: DemoStage<string> = {
-    profiles: [cfg.profile],
-    async open() {
-      throw new Error('Stage lifecycle is owned by the native cut-studio supervisor.');
-    },
-    async status<K extends string>(profile: K) {
-      return (profile === cfg.profile ? handle : undefined) as StageHandle<K> | undefined;
-    },
-    async close() {
-      throw new Error('Stage lifecycle is owned by the native cut-studio supervisor.');
-    },
-    async attach(cdpUrl: string) {
-      if (cdpUrl !== cfg.cdpUrl) {
-        throw new Error(`Wrong stage endpoint (expected ${cfg.cdpUrl}, got ${cdpUrl})`);
-      }
+  return {
+    kind: 'vscode',
+    handle,
+    appContentsPath: cfg.appContentsPath,
+    buildScope: cfg.buildScope,
+    settings: cfg.settings,
+    async attach() {
       // Rust supervisor already owns `<storageRoot>/<profile>/.busy`; attach lock-free.
       return connectWorkbench(cfg.cdpUrl, cfg.browserPath);
     },
   };
-
-  const profilePort = Number(cfg.cdpUrl.split(':').at(-1) ?? 9322);
-  return {
-    kind: 'vscode',
-    appContentsPath: cfg.appContentsPath,
-    settings: cfg.settings,
-    profiles: {
-      [cfg.profile]: {
-        defaultPort: profilePort,
-        buildScope: cfg.buildScope,
-        settings: cfg.settings,
-      },
-    },
-    validateVsix() {},
-    create: () => demoStage,
-    openProfile: async () => {
-      throw new Error('Stage lifecycle is owned by the native cut-studio supervisor.');
-    },
-    statusProfile: async profile => (profile === cfg.profile ? { cdpUrl: handle.cdpUrl, pid: handle.pid } : undefined),
-    closeProfile: async () => {
-      throw new Error('Stage lifecycle is owned by the native cut-studio supervisor.');
-    },
-  };
 }
 
-function isSceneDefinition(value: unknown): value is SceneDefinition<any, any> {
+function isSceneDefinition(value: unknown): value is SceneDefinition<any> {
   return Boolean(
     value
     && typeof value === 'object'
@@ -117,13 +86,14 @@ export async function runIpcWorker(ipcPath: string): Promise<void> {
       root: config.root,
       fixturesDir: config.fixturesDir,
       rehearse: config.rehearse,
+      ...(config.profile !== undefined ? { profile: config.profile } : {}),
       ...(config.cdp !== undefined ? { cdp: config.cdp } : {}),
       ...(config.fixtureOverride !== undefined
         ? { fixtureOverride: config.fixtureOverride }
         : config.fixtureDefault !== undefined
           ? { fixtureOverride: config.fixtureDefault }
           : {}),
-      ...(config.stageHandle ? { stage: createLockFreeStageFacade(config.stageHandle) } : {}),
+      ...(config.stageHandle ? { stage: createLockFreeStageContext(config.stageHandle) } : {}),
     };
 
     const sink = createIpcRecordSink(client, config.rehearse);

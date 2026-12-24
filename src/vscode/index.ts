@@ -1,6 +1,7 @@
 /**
- * macOS VS Code stage automation: isolated profiles, declarative VSIX checks,
- * presentation policies, Chat helpers, and split-pane editor snapshots.
+ * VS Code scene authoring SDK: `vscode.scene`, `vscode.snapshot`, built-in
+ * workbench regions, composable Copilot Chat helpers, and split-pane Monaco
+ * code observers. Stage lifecycle is managed natively by `cut-studio stage`.
  *
  * @packageDocumentation
  * @category Packages

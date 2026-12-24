@@ -20,11 +20,10 @@ import {
   validateCut,
   webVtt,
 } from '../src/core/index.ts';
-import { openProject } from '../src/node/index.ts';
+import { loadSampleProject } from './helpers.ts';
 
 async function fixture() {
-  const { project } = await openProject(import.meta.dirname, 'test');
-  const { cut, takes } = project;
+  const { cut, takes } = await loadSampleProject('test');
   const take = takeFor(takes, 'studio@example');
   const clip = cut.clips[0];
   requireValue(clip, 'Missing example clip');
