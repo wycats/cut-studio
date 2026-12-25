@@ -59,6 +59,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
   const stage = mountStage(store, client.mediaUrl);
 
   const stopKeymap = setupKeymap({
+    root,
     store,
     scrub: ruler.scrub,
     togglePlayback: transport.togglePlayback,
