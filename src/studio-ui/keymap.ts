@@ -1,8 +1,10 @@
 import { fps } from './core.ts';
+import type { StudioDomRoot } from './dom.ts';
 import type { Mode } from './state/mode.ts';
 import type { StudioStore } from './state/store.ts';
 
 export interface KeymapContext {
+  root?: StudioDomRoot;
   store: StudioStore;
   scrub: HTMLInputElement;
   togglePlayback: () => void;
@@ -20,6 +22,30 @@ function isTextInput(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && ['text', 'number'].includes(target.type);
 }
 
+function isOutsideEmbeddedStudio(target: EventTarget | null, root: StudioDomRoot): boolean {
+  if (!(root instanceof ShadowRoot)) return false;
+  if (!(target instanceof Element)) return false;
+  if (target === document.body || target === document.documentElement || target === root.host) {
+    return false;
+  }
+  return !root.contains(target);
+}
+
+function hasOpenTopLayerOverlay(target: EventTarget | null, root: StudioDomRoot): boolean {
+  const selector = ':popover-open, dialog[open]';
+  try {
+    if (target instanceof Element && target.closest(selector)) return true;
+    if (document.querySelector(selector)) return true;
+    if (root instanceof ShadowRoot && root.querySelector(selector)) return true;
+  } catch {
+    // Non-browser DOM shims without :popover-open support fall back to dialog[open].
+    if (target instanceof Element && target.closest('dialog[open]')) return true;
+    if (document.querySelector('dialog[open]')) return true;
+    if (root instanceof ShadowRoot && root.querySelector('dialog[open]')) return true;
+  }
+  return false;
+}
+
 function focusedFilmstripClip(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof HTMLElement)) return null;
   const clipButton = target.closest<HTMLElement>('#clips .clip > button.clip-select');
@@ -27,6 +53,7 @@ function focusedFilmstripClip(target: EventTarget | null): HTMLElement | null {
 }
 
 export function setupKeymap(ctx: KeymapContext): () => void {
+  const root = ctx.root ?? document;
   const bindings: KeyBinding[] = [
     {
       match: event => event.key === 'Escape' && !event.repeat,
@@ -102,6 +129,7 @@ export function setupKeymap(ctx: KeymapContext): () => void {
     if (event.defaultPrevented || event.isComposing || event.altKey) return;
 
     const target = event.composedPath()[0] ?? event.target;
+    if (isOutsideEmbeddedStudio(target, root) || hasOpenTopLayerOverlay(target, root)) return;
     const mode = ctx.store.session.mode;
     for (const binding of bindings) {
       if (binding.match(event) && binding.when(mode, target, ctx)) {
