@@ -177,16 +177,16 @@
   .cs-rate-badge[data-rate='4'] {
     background: #ff91ae24;
     border-color: #ff91ae;
-    color: #e11d48;
+    color: #be123c;
   }
 
   :root[data-theme='dark'] .cs-rate-badge[data-rate='4'] {
-    color: #ff91ae;
+    color: #ffa8bf;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) .cs-rate-badge[data-rate='4'] {
-      color: #ff91ae;
+      color: #ffa8bf;
     }
   }
 

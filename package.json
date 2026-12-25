@@ -66,7 +66,7 @@
   "devDependencies": {
     "@types/node": "25.0.10",
     "esbuild": "0.27.3",
-    "typebook-docs": "0.1.0-alpha.9",
+    "typebook-docs": "0.1.0-alpha.10",
     "typescript": "5.9.3",
     "vitest": "5.0.1"
   }
