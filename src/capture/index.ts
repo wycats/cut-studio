@@ -18,5 +18,13 @@ export type {
   SnapshotCaptureResult,
 } from './record.ts';
 export * from './fixtures.ts';
-export * from './web-scene.ts';
+export type {
+  PageCodeObserver,
+  WebSceneContext,
+  WebSceneDefinition,
+  WebSceneRunOverrides,
+  WebSceneSetupResult,
+  WebSnapshotDefinition,
+  WebSnapshotRunOverrides,
+} from './web-scene.ts';
 export * from './scene-api.ts';

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator, Page } from 'playwright-core';
-import { trustedClick, type EvidenceRecorder, type Selectors } from '../capture/index.ts';
+import { trustedClick, type EvidenceRecorder } from '../capture/index.ts';
 import { readBundledExtensionVersion } from './extensions.ts';
 import type { StageHandle } from './stage.ts';
 
@@ -253,15 +253,5 @@ export function createChatWorkbench(
       );
       await card.waitFor({ state: 'hidden' });
     },
-  };
-}
-
-export function mergeChatSelectors(
-  overrides?: ChatSelectorOverrides,
-  extra?: Selectors,
-): Selectors {
-  return {
-    ...resolveChatSelectors(overrides),
-    ...(extra ?? {}),
   };
 }

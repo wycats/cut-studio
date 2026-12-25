@@ -4,8 +4,8 @@ import { cdpCapture, type CaptureHost, type Selectors } from './cdp.ts';
 import type { CodeObserver } from './code.ts';
 import { assertDomProbes, loadFixture, type FixtureSpec } from './fixtures.ts';
 import {
-  recordSnapshot,
-  recordTake,
+  runSnapshotRecording,
+  runVideoRecording,
   type EvidenceRecorder,
   type SnapshotCaptureResult,
 } from './record.ts';
@@ -250,7 +250,7 @@ export function defineWebScene<F = undefined>(config: WebSceneConfig<F>): WebSce
             extraBounds: config.extraBounds,
             disabledRegions: config.disabledRegions,
           });
-          return await recordTake({
+          return await runVideoRecording(runtime, {
             root: runtime.root,
             scene: runtime.sceneId,
             host,
@@ -353,7 +353,7 @@ export function defineWebSnapshot<F = undefined>(
             })
           : undefined;
 
-        return recordSnapshot({
+        return runSnapshotRecording(runtime, {
           root: runtime.root,
           scene: runtime.sceneId,
           capture: overrides.capture,
@@ -441,7 +441,7 @@ export function defineWebSnapshot<F = undefined>(
           ? await config.metadata({ fixture, url: resolvedUrl, root: runtime.root })
           : undefined;
 
-        return await recordSnapshot({
+        return await runSnapshotRecording(runtime, {
           root: runtime.root,
           scene: runtime.sceneId,
           page,

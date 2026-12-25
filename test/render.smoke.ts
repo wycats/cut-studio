@@ -1261,7 +1261,7 @@ test('generic web recording example records valid v2 evidence with code map and 
   assert.match(vtt, /Triggering preview check\./);
 });
 
-test('defineWebScene runs setup before navigation, checks fixture DOM probes, extracts Monaco from capture, and tags rehearse', async t => {
+test('web.scene runs setup before navigation, checks fixture DOM probes, extracts Monaco from capture, and tags rehearse', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-web-scene-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -1277,19 +1277,19 @@ test('defineWebScene runs setup before navigation, checks fixture DOM probes, ex
   await writeFile(scenePath, `
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { baseFixtureSchema, defineWebScene, extractMonacoCodeMap, trustedClick } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
+import { baseFixtureSchema, monaco, web } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
 
-export default defineWebScene({
+export default web.scene({
   deviceScaleFactor: 1,
   fixture: {
     schema: baseFixtureSchema,
     requires: ['idle'],
   },
-  selectors: {
+  regions: {
     controls: '#controls',
     confirm: '#confirm-card',
   },
-  codeObserver: page => extractMonacoCodeMap(page, { file: 'deploy.ts' }),
+  code: monaco({ file: 'deploy.ts' }),
   async setup() {
     const html = await readFile(${JSON.stringify(join(repoRoot, 'examples', 'web', 'fixture.html'))}, 'utf8');
     const server = createServer((_req, res) => {
@@ -1307,10 +1307,10 @@ export default defineWebScene({
       },
     };
   },
-  async run({ page, recorder }) {
-    await trustedClick(page.locator('#run-build'), recorder);
-    await page.locator('#confirm-card').waitFor({ state: 'visible' });
-    recorder.mark('ready', 'Ready');
+  async run({ button, region, click, waitFor, mark }) {
+    await click(button('Run preview check'));
+    await waitFor(region('confirm'), 'visible');
+    mark('ready', 'Ready');
   },
 });
 `);
@@ -1343,15 +1343,15 @@ export default defineWebScene({
   assert.ok(take.events.some(event => event.kind === 'marker' && event.name === 'ready'));
 });
 
-test('defineWebSnapshot captures 2x Retina PNG with HTML and SVG [data-cut-region] bounds and exports edited still duration', async t => {
+test('web.snapshot captures 2x Retina PNG with HTML and SVG [data-cut-region] bounds and exports edited still duration', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-web-snapshot-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const scenePath = join(root, 'diagram.ts');
   await writeFile(scenePath, `
-import { defineWebSnapshot } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
+import { web } from ${JSON.stringify(join(repoRoot, 'src', 'capture', 'index.ts'))};
 
-export default defineWebSnapshot({
+export default web.snapshot({
   durationMs: 4000,
   async setup({ page }) {
     await page.setContent(\`

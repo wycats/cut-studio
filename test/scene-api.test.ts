@@ -15,7 +15,6 @@ import {
   type SceneDefinition,
   type SceneRuntimeContext,
 } from '../src/capture/index.ts';
-import { withIpcRecordSink } from '../src/capture/ipc-client.ts';
 import {
   copilotChat,
   sampleVscodeEditorGroupBounds,
@@ -24,7 +23,7 @@ import {
   type StageHandleContext,
   type StageSession,
 } from '../src/vscode/index.ts';
-import { createMemoryRecordSink } from './helpers.ts';
+import { createMemoryRecordTransport } from './helpers.ts';
 
 function fakePng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(24);
@@ -103,17 +102,18 @@ async function runInMemory<O extends object>(
     overrides?: O;
   } = {},
 ) {
-  const { sink, takes } = createMemoryRecordSink();
+  const { transport, takes } = createMemoryRecordTransport({ sceneId });
   const root = options.root ?? join(tempDir, 'takes');
   const runtime: SceneRuntimeContext = {
     sceneId,
     root,
     fixturesDir: join(root, 'fixtures'),
     rehearse: false,
+    transport,
     ...(options.profile !== undefined ? { profile: options.profile } : {}),
     ...(options.stage !== undefined ? { stage: options.stage } : {}),
   };
-  const pin = await withIpcRecordSink(sink, () => scene.execute(runtime, options.overrides));
+  const pin = await scene.execute(runtime, options.overrides);
   return { pin, take: takes.get(pin)!.take };
 }
 

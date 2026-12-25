@@ -13,5 +13,16 @@ export * from './stage.ts';
 export * from './chat.ts';
 export * from './regions.ts';
 export * from './copilot.ts';
-export * from './scene.ts';
+export {
+  baseChatFixtureSchema,
+  baseVscodeFixtureSchema,
+  expectedWindowTitle,
+  type BaseChatFixture,
+  type BaseVscodeFixture,
+  type VscodeSceneDefinition,
+  type VscodeSceneMetadataContext,
+  type VscodeSceneRunOverrides,
+  type VscodeSnapshotDefinition,
+  type VscodeSnapshotRunOverrides,
+} from './scene.ts';
 export * from './api.ts';

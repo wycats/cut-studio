@@ -244,4 +244,4 @@ Passing `use: [deployConsole]` merges its `regions`, runs its `preflight` before
 
 ---
 
-*Need direct access to `EvidenceRecorder` or custom capture hosts? The lower-level primitives `defineWebScene`, `defineWebSnapshot`, `defineVscodeScene`, `defineVscodeSnapshot`, `cdpCapture`, and `trustedClick` remain fully exported from `cut-studio/capture` and `cut-studio/vscode`.*
+*Need direct access to `EvidenceRecorder`, Playwright `page` / `context`, or custom capture helpers? Every `web.scene` and `vscode.scene` `run(...)` callback exposes `page`, `context`, and `recorder` alongside `cdpCapture` and `trustedClick` from `cut-studio/capture`.*

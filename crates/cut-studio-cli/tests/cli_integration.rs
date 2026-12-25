@@ -1320,13 +1320,13 @@ async fn real_node_worker_records_snapshot_scene_over_local_ipc() {
         format!(
             r##"import {{ readFileSync }} from 'node:fs';
 import {{ resolveFixturePath }} from {fixtures_js:?};
-import {{ recordSnapshot }} from {record_js:?};
+import {{ runSnapshotRecording }} from {record_js:?};
 export default {{
   kind: 'web:snapshot',
   async execute(runtime) {{
     const fixturePath = resolveFixturePath(runtime.fixturesDir, runtime.fixtureOverride);
     const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
-    return recordSnapshot({{
+    return runSnapshotRecording(runtime, {{
       root: runtime.root,
       scene: runtime.sceneId,
       durationMs: 3500,
