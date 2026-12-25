@@ -1364,13 +1364,14 @@ file = "./snap-scene.mjs"
 
     // Create a fixture override in a nested subdirectory and invoke `record` from that subdirectory
     // so relative `--fixture ./alt.json` must resolve against `options.cwd` rather than `config_dir`.
-    let sub_dir = tmp.path().join("nested/caller");
+    let sub_dir = tmp.path().join("nested").join("caller");
     fs::create_dir_all(&sub_dir).unwrap();
     fs::write(sub_dir.join("alt.json"), r#"{"tag":"from-subdir"}"#).unwrap();
 
     // Link node_modules/cut-studio to the repo root so resolve_worker_script finds dist/capture/ipc-worker.js naturally.
-    fs::create_dir_all(tmp.path().join("node_modules")).unwrap();
-    let link_target = tmp.path().join("node_modules/cut-studio");
+    let node_modules = tmp.path().join("node_modules");
+    fs::create_dir_all(&node_modules).unwrap();
+    let link_target = node_modules.join("cut-studio");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&repo_root, &link_target).unwrap();
     #[cfg(windows)]
