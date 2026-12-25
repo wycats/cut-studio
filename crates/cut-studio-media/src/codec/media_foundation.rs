@@ -1,7 +1,7 @@
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_CMSH264EncoderMFT, IMFTransform, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
-    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE,
-    MF_MT_VIDEO_PRIMARIES, MF_MT_VIDEO_TRANSFER_FUNCTION, MF_MT_YUV_MATRIX, MF_VERSION,
+    CLSID_MSH264EncoderMFT, IMFTransform, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_VERSION,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
     MFNominalRange_16_235, MFSTARTUP_NOSOCKET, MFStartup, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
@@ -38,7 +38,7 @@ impl MediaFoundationEncoder {
             })?;
 
             let mft: IMFTransform =
-                CoCreateInstance(&CLSID_CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER).map_err(
+                CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER).map_err(
                     |e| MediaError::Codec(format!("failed to create H.264 MFT encoder: {e}")),
                 )?;
 
@@ -54,10 +54,7 @@ impl MediaFoundationEncoder {
             out_type.SetUINT64(&MF_MT_FRAME_SIZE, frame_size)?;
             out_type.SetUINT64(&MF_MT_FRAME_RATE, frame_rate)?;
             out_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
-            out_type.SetUINT32(
-                &MF_MT_VIDEO_TRANSFER_FUNCTION,
-                MFVideoTransFunc_709.0 as u32,
-            )?;
+            out_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
             out_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
             out_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
             mft.SetOutputType(0, &out_type, 0)
@@ -71,10 +68,7 @@ impl MediaFoundationEncoder {
             in_type.SetUINT64(&MF_MT_FRAME_SIZE, frame_size)?;
             in_type.SetUINT64(&MF_MT_FRAME_RATE, frame_rate)?;
             in_type.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
-            in_type.SetUINT32(
-                &MF_MT_VIDEO_TRANSFER_FUNCTION,
-                MFVideoTransFunc_709.0 as u32,
-            )?;
+            in_type.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
             in_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
             in_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
             mft.SetInputType(0, &in_type, 0)
