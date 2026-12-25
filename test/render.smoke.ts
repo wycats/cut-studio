@@ -8,14 +8,14 @@ import { promisify } from 'node:util';
 import { chromium, type Page } from 'playwright-core';
 import { expect } from '../src/expect.ts';
 import {
-  ClipSchema,
-  CutManifestSchema,
   canvas,
   compose,
+  parseClip,
+  parseCut,
   previewLabel,
   type CutManifest,
   type Rect,
-} from '../src/core/index.ts';
+} from '../src/core/node.ts';
 import { extractMonacoCodeMap } from '../src/capture/index.ts';
 import {
   loadTakeFromRoot,
@@ -26,7 +26,7 @@ import {
 } from './helpers.ts';
 
 async function readSavedCut(root: string, name: string): Promise<CutManifest> {
-  return CutManifestSchema.parse(JSON.parse(await readFile(join(root, 'cuts', `${name}.json`), 'utf8')));
+  return parseCut(JSON.parse(await readFile(join(root, 'cuts', `${name}.json`), 'utf8')));
 }
 
 async function writeSavedCut(root: string, name: string, cut: CutManifest): Promise<void> {
@@ -69,7 +69,7 @@ async function inStudio(
       schemaVersion: 1,
       inset: 0.9,
       clips: [
-        ClipSchema.parse({
+        parseClip({
           take: 'studio@preview',
           tint: 'preview',
           boundary: previewLabel,
@@ -762,7 +762,7 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
   }, null, 2));
   await writeFile(join(shortDir, 'events.jsonl'), '');
 
-  cut.clips = cut.clips.map(({ chapter }) => ClipSchema.parse({
+  cut.clips = cut.clips.map(({ chapter }) => parseClip({
     take: 'studio@short',
     chapter: { ...chapter, durationMs: 200 },
   }));

@@ -6,12 +6,12 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  CutManifestSchema,
   compose,
+  parseCut,
   parseTakeFiles,
   type CutManifest,
   type Take,
-} from '../../src/core/index.ts';
+} from '../../src/core/node.ts';
 
 const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -256,7 +256,7 @@ try {
   const protectEnd = deployTake.events.find(e => e.kind === 'protect-end')?.at ?? protectStart + 1000;
   const deployEnd = Math.floor((deployTake.media.kind === 'video' ? (deployTake.media.frameCount / deployTake.media.fps) * 1000 : deployTake.media.durationMs) - 30);
 
-  const demoCut: CutManifest = CutManifestSchema.parse({
+  const demoCut: CutManifest = parseCut({
     schemaVersion: 1,
     inset: 0.9,
     clips: [
@@ -326,10 +326,11 @@ try {
     ],
   });
 
-  compose(demoCut, {
+  const validatedComposition = compose(demoCut, {
     'deploy-preview@demo': deployTake,
     'evidence-split@demo': splitTake,
   });
+  validatedComposition.free();
 
   const demoCutPath = join(trackedTakesRoot, 'demo-cut.json');
   await writeFile(demoCutPath, `${JSON.stringify(demoCut, null, 2)}\n`, 'utf8');

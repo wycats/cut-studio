@@ -107,11 +107,19 @@ jobs:
             }, null, 2));
           " "$TARBALL"
           cat <<'EOF' > check.ts
-          import { compose, parseTarget, renderOverlay } from 'cut-studio';
+          import assert from 'node:assert/strict';
+          import { compose, isCoreInitialized, parseCut, parseTarget, renderOverlay } from 'cut-studio';
           import { cdpCapture, monaco, trustedClick, web } from 'cut-studio/capture';
           import { copilotChat, extractMonacoCodeMap, vscode, workbenchCapture, workbenchSmokeScene } from 'cut-studio/vscode';
           import { initSync } from 'cut-studio/wasm';
-          void [compose, parseTarget, renderOverlay, cdpCapture, monaco, trustedClick, web, copilotChat, extractMonacoCodeMap, vscode, workbenchCapture, workbenchSmokeScene, initSync];
+          assert.equal(isCoreInitialized(), true);
+          assert.deepEqual(parseTarget('lines:10-12'), {
+            kind: 'code',
+            start: { line: 10 },
+            end: { line: 12 },
+          });
+          assert.equal(parseCut({ schemaVersion: 1, clips: [{ take: 'studio@example' }] }).inset, 0.88);
+          void [compose, renderOverlay, cdpCapture, monaco, trustedClick, web, copilotChat, extractMonacoCodeMap, vscode, workbenchCapture, workbenchSmokeScene, initSync];
           EOF
           cat <<'EOF' > snap.ts
           import { web } from 'cut-studio/capture';
@@ -131,6 +139,7 @@ jobs:
           EOF
           pnpm install --no-frozen-lockfile
           ./node_modules/.bin/tsc -p tsconfig.json
+          node check.ts
           "$CUT_STUDIO_BIN" validate example
           "$CUT_STUDIO_BIN" export example --out "$WORK/example.mp4"
           test -s "$WORK/example.mp4"

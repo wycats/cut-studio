@@ -1,5 +1,6 @@
 import {
-  CutManifestSchema,
+  initCore,
+  parseCut,
   parseTakeFiles,
   summarizeTakeManifest,
   type CutManifest,
@@ -67,12 +68,13 @@ let cachedBundle: Promise<DemoBundle> | undefined;
 
 export function loadDemoBundle(): Promise<DemoBundle> {
   cachedBundle ??= (async () => {
-    const [cutText, manifestText] = await Promise.all([
+    const [, cutText, manifestText] = await Promise.all([
+      initCore(resolveSitePath('_wasm/cut_studio_wasm_bg.wasm')),
       fetchText('_takes/demo-cut.json'),
       fetchText('_takes/media-manifest.json'),
     ]);
 
-    const defaultCut = CutManifestSchema.parse(JSON.parse(cutText));
+    const defaultCut = parseCut(JSON.parse(cutText));
     const mediaManifest = JSON.parse(manifestText) as MediaManifest;
 
     const takes: Record<string, Take> = {};

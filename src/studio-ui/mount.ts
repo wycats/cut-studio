@@ -1,5 +1,5 @@
 import { httpStudioClient, type StudioClient } from './client.ts';
-import { initStudioWasm } from './core.ts';
+import { initCore } from '../core/index.ts';
 import { setStudioDomRoot, type StudioDomRoot } from './dom.ts';
 import { setupKeymap } from './keymap.ts';
 import { setupPersistence } from './state/persistence.ts';
@@ -38,7 +38,7 @@ export function extractBodyMarkup(html: string): string {
 }
 
 export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions): Promise<MountedStudio> {
-  await initStudioWasm(wasmUrl);
+  await initCore(wasmUrl);
   setStudioDomRoot(root);
 
   const loaded = await client.loadProject();
@@ -87,6 +87,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
       unsubscribe();
       stopKeymap();
       persistence.dispose();
+      store.dispose();
     },
   };
 }

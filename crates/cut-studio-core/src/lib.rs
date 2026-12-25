@@ -19,11 +19,11 @@ pub mod time;
 pub use captions::{format_webvtt, webvtt};
 pub use clips::{initial_clip, scene_title};
 pub use composition::{
-    CaptionCue, ChapterItem, ChapterState, Composition, CompositionDiagnostic, FramePlan, FrameRun,
+    CaptionCue, ChapterItem, ChapterState, Composition, CompositionDiagnostic,
     MixedBuildDiagnostic, OutputSpec, PresentationEditable, PressRingState,
     RealtimeOverrideDiagnostic, ResolvedClip, ResolvedPresentation, SourcePosition,
-    TimelineFrameState, chapter_outline, compose, evaluate_cut_at, layout, plan_frames,
-    resolve_presentation, take_for, validate_cut,
+    TimelineFrameState, chapter_outline, compose, evaluate_cut_at, layout, resolve_presentation,
+    take_for, validate_cut,
 };
 pub use constants::{
     CANVAS_HEIGHT, CANVAS_WIDTH, COMPRESSION_RATE, FPS, TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION,

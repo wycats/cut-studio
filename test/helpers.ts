@@ -5,13 +5,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  NameSchema,
-  StillMediaSchema,
-  TakeManifestV2Schema,
-  TakeSchema,
   fps,
   initialClip,
+  parseTake,
   parseTakeFiles,
+  parseTakeManifest,
   type BoundFrame,
   type CodeMap,
   type CutManifest,
@@ -21,7 +19,8 @@ import {
   type StudioProject,
   type Take,
   type Takes,
-} from '../src/core/index.ts';
+} from '../src/core/node.ts';
+import { NameSchema } from '../src/capture/fixtures.ts';
 import type {
   CommitMessage,
   EvidenceMessage,
@@ -190,22 +189,22 @@ export function createMemoryRecordTransport(options: {
           })()
         : (() => {
             if (!snapshot) throw new Error('Commit without Snapshot');
-            return StillMediaSchema.parse({
-              kind: 'still',
+            return {
+              kind: 'still' as const,
               file: snapshot.header.file,
               width: snapshot.header.width,
               height: snapshot.header.height,
               scale: snapshot.header.scale,
               durationMs: snapshot.header.durationMs,
-            });
+            };
           })();
 
-      const manifest = TakeManifestV2Schema.parse({
+      const manifest = parseTakeManifest({
         schemaVersion: 2,
         media,
         provenance,
       });
-      const take = TakeSchema.parse({
+      const take = parseTake({
         ...manifest,
         events,
         bounds,

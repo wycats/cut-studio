@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BrowserContext, Locator, Page } from 'playwright-core';
-import { NameSchema, type BoundFrame, type JsonValue } from '../core/index.ts';
+import type { BoundFrame, JsonValue } from '../core/index.ts';
 import type { Selectors } from './cdp.ts';
 import { trustedClick } from './dom.ts';
-import type { FixtureSpec } from './fixtures.ts';
+import { NameSchema, type FixtureSpec } from './fixtures.ts';
 import { extractMonacoCodeMap, type MonacoCodeMapOptions } from './monaco.ts';
 import type { EvidenceRecorder } from './record.ts';
 import {

@@ -7,10 +7,9 @@ import {
   type CutManifest,
   type ResolvedClip,
   type ResolvedPresentation,
-  type StudioComposition,
   type Take,
   type TimelineFrameState,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
 import type { Edge, Selection } from './history.ts';
 import { activeTool, type Mode } from './mode.ts';
@@ -65,29 +64,43 @@ export interface DerivedState {
   canRedo: boolean;
 }
 
-let cachedCut: CutManifest | undefined;
-let cachedTakes: Record<string, Take> | undefined;
-let cachedTakesCount = -1;
-let cachedComposition: StudioComposition | undefined;
+/**
+ * Per-store cache owning the live `WasmComposition` handle so multiple mounted
+ * `StudioStore` instances stay isolated and release WASM memory cleanly on `dispose()`.
+ */
+export class CompositionCache {
+  private cachedCut: CutManifest | undefined;
+  private cachedTakes: Record<string, Take> | undefined;
+  private cachedTakesCount = -1;
+  private cachedComposition: Composition | undefined;
 
-function getComposition(cut: CutManifest, takes: Record<string, Take>): Composition {
-  const takesCount = Object.keys(takes).length;
-  if (
-    cachedComposition &&
-    cachedCut === cut &&
-    cachedTakes === takes &&
-    cachedTakesCount === takesCount
-  ) {
-    return cachedComposition;
+  get(cut: CutManifest, takes: Record<string, Take>): Composition {
+    const takesCount = Object.keys(takes).length;
+    if (
+      this.cachedComposition
+      && this.cachedCut === cut
+      && this.cachedTakes === takes
+      && this.cachedTakesCount === takesCount
+    ) {
+      return this.cachedComposition;
+    }
+
+    const next = compose(cut, takes);
+    this.cachedComposition?.free();
+    this.cachedCut = cut;
+    this.cachedTakes = takes;
+    this.cachedTakesCount = takesCount;
+    this.cachedComposition = next;
+    return this.cachedComposition;
   }
 
-  const next = compose(cut, takes);
-  cachedComposition?.free();
-  cachedCut = cut;
-  cachedTakes = takes;
-  cachedTakesCount = takesCount;
-  cachedComposition = next;
-  return cachedComposition;
+  dispose(): void {
+    this.cachedComposition?.free();
+    this.cachedComposition = undefined;
+    this.cachedCut = undefined;
+    this.cachedTakes = undefined;
+    this.cachedTakesCount = -1;
+  }
 }
 
 export function frameFieldFor(field: StageField): 'caption' | 'chapter' | 'chapterSubtitle' | 'boundary' {
@@ -105,8 +118,9 @@ export function derive(
   doc: DocumentState,
   session: SessionState,
   history: { canUndo: boolean; canRedo: boolean; inTransaction: boolean },
+  cache: CompositionCache,
 ): DerivedState {
-  const composition = getComposition(doc.cut, doc.takes);
+  const composition = cache.get(doc.cut, doc.takes);
   const timeline = { clips: composition.clips, durationMs: composition.durationMs };
   const clampedMs = Math.max(0, Math.min(timeline.durationMs, session.outputMs));
   const frame = composition.frameAt(clampedMs);

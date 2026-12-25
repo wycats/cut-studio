@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { expect as requireValue } from '../src/expect.ts';
 import { loadSampleProject } from './helpers.ts';
 import {
-  CutManifestSchema,
   availableLatency,
   compose,
   describeTarget,
@@ -12,6 +11,7 @@ import {
   hitTestCodeCursor,
   initialClip,
   intervalAtPlayhead,
+  parseCut,
   parseTakeFiles,
   parseTarget,
   previewLabel,
@@ -22,7 +22,7 @@ import {
   takeFor,
   takeMarkers,
   webVtt,
-} from '../src/core/index.ts';
+} from '../src/core/node.ts';
 
 describe('core composition and targets', () => {
   it('parses, formats, describes, and hit-tests targets through one canonical codec', async () => {
@@ -167,15 +167,16 @@ describe('core composition and targets', () => {
       { startMs: 0, endMs: 900, rate: 4 },
       { startMs: 1000, endMs: 3000, rate: 4 },
     ];
-    const cleanComp = compose(CutManifestSchema.parse({ schemaVersion: 1, clips: [seeded] }), {
+    const cleanComp = compose(parseCut({ schemaVersion: 1, clips: [seeded] }), {
       'deploy@take1': take,
     });
     expect(cleanComp.diagnostics).toEqual([]);
     expect(renderOverlay(cleanComp.frameAt(100))).toContain('4×');
+    cleanComp.free();
 
     // Compressing across sequential realtime beats succeeds in advisory mode with a structured diagnostic.
     seeded.compression = [{ startMs: 3400, endMs: 5000, rate: 4 }];
-    const overrideComp = compose(CutManifestSchema.parse({ schemaVersion: 1, clips: [seeded] }), {
+    const overrideComp = compose(parseCut({ schemaVersion: 1, clips: [seeded] }), {
       'deploy@take1': take,
     });
     expect(overrideComp.diagnostics).toHaveLength(1);
@@ -186,6 +187,7 @@ describe('core composition and targets', () => {
       span: { startMs: 3400, endMs: 5000 },
       reasons: ['approval', 'verification'],
     });
+    overrideComp.free();
   });
 
   it('translates legacy v1 takes read-only into Evidence v2 preserving policy, build scope, and protection', () => {
@@ -249,11 +251,12 @@ describe('core composition and targets', () => {
     };
     take.events = [];
 
-    const cut = CutManifestSchema.parse({
+    const cut = parseCut({
       schemaVersion: 1,
       clips: Array.from({ length: 101 }, () => ({ take: 'short@one' })),
     });
     const comp = compose(cut, { 'short@one': take });
     expect(comp.output.frameCount).toBe(1010);
+    comp.free();
   });
 });

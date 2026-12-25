@@ -19,7 +19,7 @@ import {
   textLimits,
   type Clip,
   type Take,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { activeElement, button, element, input, seconds, time, toolHost } from '../dom.ts';
 import { trackNames } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';

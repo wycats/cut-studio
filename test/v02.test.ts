@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  CodeMapSchema,
-  CutManifestSchema,
   addTarget,
   clipSourceDurationMs,
   codePanes,
@@ -17,6 +14,8 @@ import {
   formatLineTarget,
   formatTarget,
   hitTestCodePanes,
+  parseCodeMap,
+  parseCut,
   parseLineTarget,
   parseTarget,
   removeTarget,
@@ -30,12 +29,11 @@ import {
   webVtt,
   type CodeMap,
   type MultiCodeMap,
-} from '../src/core/index.ts';
+} from '../src/core/node.ts';
 import {
   orderAndKeyPanes,
   web,
 } from '../src/capture/index.ts';
-import { initStudioWasmSync } from '../src/studio-ui/core.ts';
 import { StudioStore } from '../src/studio-ui/state/store.ts';
 import {
   vscode,
@@ -43,10 +41,6 @@ import {
   type StageSession,
 } from '../src/vscode/index.ts';
 import { createMemoryRecordTransport, loadSampleProject } from './helpers.ts';
-
-beforeAll(() => {
-  initStudioWasmSync(readFileSync(new URL('../src/wasm/cut_studio_wasm_bg.wasm', import.meta.url)));
-});
 
 function fakePng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(24);
@@ -209,8 +203,8 @@ describe('still clip durationMs override and safe resizing', () => {
 
 describe('multi-pane CodeMap and pane-prefixed targets', () => {
   it('parses, formats, describes, and hit-tests pane-prefixed targets while preserving static single-pane compatibility', async () => {
-    expect(CodeMapSchema.parse(splitCode)).toEqual(splitCode);
-    expect(() => CodeMapSchema.parse({ mode: 'multi', panes: {} })).toThrow();
+    expect(parseCodeMap(splitCode)).toEqual(splitCode);
+    expect(() => parseCodeMap({ mode: 'multi', panes: {} })).toThrow();
 
     expect(parseLineTarget('left:lines:10-12')).toEqual({ pane: 'left', startLine: 10, endLine: 12 });
     expect(parseLineTarget('right:lines:40:4-42:18')).toEqual({
@@ -327,7 +321,7 @@ describe('simultaneous multi-target spotlights and punches', () => {
       endMs: 2000,
       target: ['left:lines:10-12', 'right:lines:40-42'],
     }];
-    expect(CutManifestSchema.parse(cut)).toBeTruthy();
+    expect(parseCut(cut)).toBeTruthy();
     validateCut(cut, takes);
 
     const resolved = resolveTarget(take, ['left:lines:10-12', 'right:lines:40-42'], 500);
@@ -355,7 +349,7 @@ describe('simultaneous multi-target spotlights and punches', () => {
 
     // Schema rejects empty target arrays.
     clip.spotlights = [{ startMs: 100, endMs: 2000, target: [] }];
-    expect(CutManifestSchema.safeParse(cut).success).toBe(false);
+    expect(() => parseCut(cut)).toThrow();
   });
 });
 

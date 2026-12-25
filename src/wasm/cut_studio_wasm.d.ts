@@ -12,7 +12,6 @@ export class WasmComposition {
   sourceAtJson(output_time_ms: number): string;
   diagnosticsJson(): string;
   outputSpecJson(): string;
-  planFramesJson(): string;
   renderOverlayAt(output_time_ms: number, wash_id?: string | null, clip_id?: string | null): string;
   frameAtIndexJson(index: number): string;
   overlaySceneAtJson(output_time_ms: number): string;
@@ -63,7 +62,13 @@ export function overriddenRealtimeReasonsJson(span_json: string, windows_json: s
 
 export function parseBoundFrameJson(raw: string): string;
 
+export function parseClipJson(raw: string): string;
+
+export function parseCodeMapJson(raw: string): string;
+
 export function parseCutJson(raw: string): string;
+
+export function parseEvidenceEventJson(raw: string): string;
 
 export function parseLineTargetJson(raw: string): string;
 
@@ -72,6 +77,8 @@ export function parseProjectJson(raw: string): string;
 export function parseTakeFilesJson(raw: string): string;
 
 export function parseTakeJson(raw: string): string;
+
+export function parseTakeManifestJson(raw: string): string;
 
 export function parseTakeSummariesJson(raw: string): string;
 
@@ -82,6 +89,8 @@ export function projectOverlaySvgJson(scene_json: string, wash_id?: string | nul
 export function projectRectJson(rect_json: string, take_json: string, view_json: string): string;
 
 export function protectedWindowsJson(events_json: string, take_duration_ms?: number | null): string;
+
+export function renderOverlayWithLayoutJson(frame_json: string, wash_id?: string | null, clip_id?: string | null): string;
 
 export function resizeStillClipJson(clip_json: string, duration_ms: number): string;
 
@@ -127,16 +136,21 @@ export interface InitOutput {
   readonly overlayLayoutJson: (a: number, b: number, c: number) => void;
   readonly overriddenRealtimeReasonsJson: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly parseBoundFrameJson: (a: number, b: number, c: number) => void;
+  readonly parseClipJson: (a: number, b: number, c: number) => void;
+  readonly parseCodeMapJson: (a: number, b: number, c: number) => void;
   readonly parseCutJson: (a: number, b: number, c: number) => void;
+  readonly parseEvidenceEventJson: (a: number, b: number, c: number) => void;
   readonly parseLineTargetJson: (a: number, b: number, c: number) => void;
   readonly parseProjectJson: (a: number, b: number, c: number) => void;
   readonly parseTakeFilesJson: (a: number, b: number, c: number) => void;
   readonly parseTakeJson: (a: number, b: number, c: number) => void;
+  readonly parseTakeManifestJson: (a: number, b: number, c: number) => void;
   readonly parseTakeSummariesJson: (a: number, b: number, c: number) => void;
   readonly parseTargetJson: (a: number, b: number, c: number) => void;
   readonly projectOverlaySvgJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
   readonly projectRectJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
   readonly protectedWindowsJson: (a: number, b: number, c: number, d: number, e: number) => void;
+  readonly renderOverlayWithLayoutJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
   readonly resizeStillClipJson: (a: number, b: number, c: number, d: number) => void;
   readonly resolvePresentationJson: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly resolveTargetJson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -157,7 +171,6 @@ export interface InitOutput {
   readonly wasmcomposition_outputAt: (a: number, b: number, c: number, d: number) => void;
   readonly wasmcomposition_outputSpecJson: (a: number, b: number) => void;
   readonly wasmcomposition_overlaySceneAtJson: (a: number, b: number, c: number) => void;
-  readonly wasmcomposition_planFramesJson: (a: number, b: number) => void;
   readonly wasmcomposition_renderOverlayAt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
   readonly wasmcomposition_sourceAtJson: (a: number, b: number, c: number) => void;
   readonly wasmcomposition_webVtt: (a: number, b: number) => void;

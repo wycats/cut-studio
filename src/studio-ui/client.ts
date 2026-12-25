@@ -7,7 +7,7 @@ import {
   type StudioProject,
   type Take,
   type TakeSummary,
-} from './core.ts';
+} from '../core/index.ts';
 
 export interface ProjectSnapshot {
   project: StudioProject;

@@ -3,7 +3,6 @@ import {
   canvas,
   compose,
   fps,
-  overlayLayout,
   renderOverlay,
   webVtt,
   type Clip,
@@ -169,7 +168,9 @@ let composition: Composition = compose(deriveCut(), bundle.takes);
 function rebuildComposition(preserveRatio = false) {
   const prevDuration = composition.durationMs || 1;
   const ratio = outputMs / prevDuration;
-  composition = compose(deriveCut(), bundle.takes);
+  const next = compose(deriveCut(), bundle.takes);
+  composition.free();
+  composition = next;
 
   const uncompressed = compose(
     {
@@ -178,7 +179,12 @@ function rebuildComposition(preserveRatio = false) {
     },
     bundle.takes,
   );
-  const savedMs = Math.max(0, uncompressed.durationMs - composition.durationMs);
+  let savedMs = 0;
+  try {
+    savedMs = Math.max(0, uncompressed.durationMs - composition.durationMs);
+  } finally {
+    uncompressed.free();
+  }
   savingsEl.textContent = savedMs > 0 ? `−${(savedMs / 1000).toFixed(2)}s` : 'off';
 
   scrubInput.max = String(Math.round(composition.durationMs));
@@ -319,8 +325,7 @@ function render() {
     }
   }
 
-  const labels = overlayLayout(frame);
-  const nextSvg = renderOverlay(frame, labels);
+  const nextSvg = renderOverlay(frame);
   if (nextSvg !== lastSvg) {
     lastSvg = nextSvg;
     overlayEl.innerHTML = nextSvg;

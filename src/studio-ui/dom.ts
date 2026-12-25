@@ -1,5 +1,5 @@
 import { expect } from '../expect.ts';
-import type { Rect } from './core.ts';
+import type { Rect } from '../core/index.ts';
 
 export type StudioDomRoot = Document | ShadowRoot;
 

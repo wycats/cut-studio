@@ -1,4 +1,4 @@
-import { CutManifestSchema, type CutManifest, type StudioProject } from '../src/core/index.ts';
+import { parseCut, type CutManifest, type StudioProject } from '../src/core/index.ts';
 import type { ProjectSnapshot, SaveCutResult, StudioClient } from '../src/studio-ui/client.ts';
 import { loadDemoBundle, type DemoBundle } from './demo-data.ts';
 
@@ -95,7 +95,7 @@ export async function createPlaygroundClient(): Promise<StudioClient> {
     const stored = await storage.read();
     if (!stored) return structuredClone(bundle.defaultCut);
     try {
-      const parsed = CutManifestSchema.parse(JSON.parse(stored));
+      const parsed = parseCut(JSON.parse(stored));
       const validTakes = parsed.clips.every(clip => Boolean(bundle.takes[clip.take]));
       return validTakes ? parsed : structuredClone(bundle.defaultCut);
     } catch {
@@ -117,7 +117,7 @@ export async function createPlaygroundClient(): Promise<StudioClient> {
     },
 
     async saveCut(cut: CutManifest): Promise<SaveCutResult> {
-      const validated = CutManifestSchema.parse(cut);
+      const validated = parseCut(cut);
       await storage.write(JSON.stringify(validated, null, 2));
       const revision = await revisionFor(validated);
       return { kind: 'saved', cut: validated, revision };
