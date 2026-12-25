@@ -498,24 +498,7 @@ impl FastStartMp4Writer {
         let output_path = output_path.as_ref();
         let bytes = self.finish_bytes()?;
         let len = bytes.len();
-
-        if let Some(parent) = output_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-
-        let tmp_name = format!(
-            ".{}.{}.tmp",
-            output_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("output.mp4"),
-            std::process::id()
-        );
-        let tmp_path = output_path.with_file_name(tmp_name);
-        fs::write(&tmp_path, &bytes)?;
-        fs::rename(&tmp_path, output_path)?;
+        crate::atomic::write_file_atomic(output_path, &bytes)?;
         Ok(len)
     }
 }

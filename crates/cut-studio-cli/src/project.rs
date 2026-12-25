@@ -320,31 +320,9 @@ pub fn select_default_take_pins(root: &Path, scene_order: &[String]) -> Result<V
 }
 
 pub fn write_cut_atomic(path: &Path, cut: &CutManifest) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp_path = path.with_file_name(format!("{}.tmp", Uuid::new_v4()));
     let mut body = serde_json::to_string_pretty(cut)?;
     body.push('\n');
-
-    let write_res = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .and_then(|mut file| {
-            use std::io::Write;
-            file.write_all(body.as_bytes())
-        });
-
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
+    cut_studio_media::write_file_atomic(path, body.as_bytes())?;
     Ok(())
 }
 

@@ -1,12 +1,15 @@
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MSH264EncoderMFT, IMFTransform, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    CLSID_MSH264EncoderMFT, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
     MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_VERSION,
     MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
-    MFNominalRange_16_235, MFSTARTUP_NOSOCKET, MFStartup, MFT_MESSAGE_COMMAND_DRAIN,
+    MFNominalRange_16_235, MFSTARTUP_NOSOCKET, MFShutdown, MFStartup, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_INFO, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-    MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709,
+    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_INFO,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+    MFVideoTransferMatrix_BT709,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -16,16 +19,28 @@ use crate::codec::{EncodedPacket, EncoderConfig, H264Encoder, annex_b_contains_i
 use crate::color::rgba_to_yuv420p_bt709;
 use crate::error::{MediaError, Result};
 
+struct MfStartupGuard;
+
+impl Drop for MfStartupGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = MFShutdown();
+        }
+    }
+}
+
 /// Windows Media Foundation H.264 MFT encoder with explicit ITU-R BT.709 colorimetry.
 ///
 /// When hardware/system MFT creation fails (for example on minimal headless Windows runners),
 /// `create_encoder(EncoderBackend::Auto)` falls back cleanly to `OpenH264Encoder`.
 pub struct MediaFoundationEncoder {
     mft: IMFTransform,
+    _mf_guard: MfStartupGuard,
     width: u32,
     height: u32,
     fps: u32,
     output_buf_size: u32,
+    provides_samples: bool,
     next_output_index: u64,
 }
 
@@ -36,6 +51,7 @@ impl MediaFoundationEncoder {
             MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(|e| {
                 MediaError::Codec(format!("Media Foundation MFStartup failed: {e}"))
             })?;
+            let mf_guard = MfStartupGuard;
 
             let mft: IMFTransform =
                 CoCreateInstance(&CLSID_MSH264EncoderMFT, None, CLSCTX_INPROC_SERVER).map_err(
@@ -74,51 +90,95 @@ impl MediaFoundationEncoder {
             mft.SetInputType(0, &in_type, 0)
                 .map_err(|e| MediaError::Codec(format!("MFT SetInputType failed: {e}")))?;
 
-            let stream_info: MFT_OUTPUT_STREAM_INFO = mft
-                .GetOutputStreamInfo(0)
-                .map_err(|e| MediaError::Codec(format!("MFT GetOutputStreamInfo failed: {e}")))?;
-            let output_buf_size = stream_info
-                .cbSize
-                .max((config.width * config.height * 3) / 2);
+            let (output_buf_size, provides_samples) =
+                Self::query_output_stream_info(&mft, config.width, config.height)?;
 
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
 
             Ok(Self {
                 mft,
+                _mf_guard: mf_guard,
                 width: config.width,
                 height: config.height,
                 fps: config.fps,
                 output_buf_size,
+                provides_samples,
                 next_output_index: 0,
             })
         }
+    }
+
+    unsafe fn query_output_stream_info(
+        mft: &IMFTransform,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, bool)> {
+        let stream_info: MFT_OUTPUT_STREAM_INFO = unsafe { mft.GetOutputStreamInfo(0) }
+            .map_err(|e| MediaError::Codec(format!("MFT GetOutputStreamInfo failed: {e}")))?;
+        let provides_mask = (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32)
+            | (MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32);
+        let provides_samples = (stream_info.dwFlags & provides_mask) != 0;
+        let output_buf_size = stream_info.cbSize.max((width * height * 3) / 2);
+        Ok((output_buf_size, provides_samples))
     }
 
     fn drain_output(&mut self) -> Result<Vec<EncodedPacket>> {
         let mut packets = Vec::new();
         loop {
             unsafe {
-                let sample = MFCreateSample()
-                    .map_err(|e| MediaError::Codec(format!("MFCreateSample failed: {e}")))?;
-                let buffer = MFCreateMemoryBuffer(self.output_buf_size)
-                    .map_err(|e| MediaError::Codec(format!("MFCreateMemoryBuffer failed: {e}")))?;
-                sample.AddBuffer(&buffer)?;
+                let initial_sample = if self.provides_samples {
+                    None
+                } else {
+                    let sample = MFCreateSample()
+                        .map_err(|e| MediaError::Codec(format!("MFCreateSample failed: {e}")))?;
+                    let buffer = MFCreateMemoryBuffer(self.output_buf_size).map_err(|e| {
+                        MediaError::Codec(format!("MFCreateMemoryBuffer failed: {e}"))
+                    })?;
+                    sample.AddBuffer(&buffer)?;
+                    Some(sample)
+                };
 
                 let mut out_buf = [MFT_OUTPUT_DATA_BUFFER {
                     dwStreamID: 0,
-                    pSample: std::mem::ManuallyDrop::new(Some(sample.clone())),
+                    pSample: std::mem::ManuallyDrop::new(initial_sample),
                     dwStatus: 0,
                     pEvents: std::mem::ManuallyDrop::new(None),
                 }];
                 let mut status = 0u32;
                 let res = self.mft.ProcessOutput(0, &mut out_buf, &mut status);
-                std::mem::ManuallyDrop::drop(&mut out_buf[0].pSample);
-                std::mem::ManuallyDrop::drop(&mut out_buf[0].pEvents);
+                let out_sample = std::mem::ManuallyDrop::take(&mut out_buf[0].pSample);
+                let _out_events = std::mem::ManuallyDrop::take(&mut out_buf[0].pEvents);
 
-                if res.is_err() {
-                    break;
+                if let Err(err) = res {
+                    if err.code() == MF_E_TRANSFORM_NEED_MORE_INPUT {
+                        break;
+                    }
+                    if err.code() == MF_E_TRANSFORM_STREAM_CHANGE {
+                        let new_out_type = self.mft.GetOutputAvailableType(0, 0).map_err(|e| {
+                            MediaError::Codec(format!(
+                                "MFT GetOutputAvailableType after stream change failed: {e}"
+                            ))
+                        })?;
+                        self.mft.SetOutputType(0, &new_out_type, 0).map_err(|e| {
+                            MediaError::Codec(format!(
+                                "MFT SetOutputType after stream change failed: {e}"
+                            ))
+                        })?;
+                        let (buf_size, provides) =
+                            Self::query_output_stream_info(&self.mft, self.width, self.height)?;
+                        self.output_buf_size = buf_size;
+                        self.provides_samples = provides;
+                        continue;
+                    }
+                    return Err(MediaError::Codec(format!(
+                        "MFT ProcessOutput failed: {err}"
+                    )));
                 }
+
+                let Some(sample) = out_sample else {
+                    continue;
+                };
 
                 let contiguous = sample.ConvertToContiguousBuffer()?;
                 let mut ptr = std::ptr::null_mut();

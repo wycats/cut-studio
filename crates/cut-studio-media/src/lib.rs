@@ -5,6 +5,7 @@
 //! SIMD Lanczos3 scaling, static still rasterization without `fontconfig`, and native
 //! `OverlayScene` rendering via `tiny-skia` + `parley` + `swash`.
 
+pub mod atomic;
 pub mod codec;
 pub mod color;
 pub mod error;
@@ -13,6 +14,8 @@ pub mod ingest;
 pub mod mp4;
 pub mod raster;
 pub mod scale;
+
+pub use atomic::{write_file_atomic, write_file_atomic_with_mode};
 
 pub use codec::{
     AvccConfig, DecodedFrame, EncodeMode, EncodedPacket, EncoderBackend, EncoderConfig,

@@ -412,6 +412,7 @@ dependencies = [
  "swash",
  "thiserror",
  "tiny-skia",
+ "uuid",
  "windows",
 ]
 

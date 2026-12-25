@@ -646,10 +646,24 @@ fn export_composition_across_backends_with_psnr_and_ffprobe() {
     let mut ref_frame0 = RgbaImage::solid(1280, 720, [0x10, 0x11, 0x14, 255]).unwrap();
     cut_studio_media::composite_premul_over_opaque(&mut ref_frame0.data, ref_pm0.data()).unwrap();
 
-    for (label, backend) in [
-        ("auto", EncoderBackend::Auto),
-        ("openh264", EncoderBackend::OpenH264),
-    ] {
+    let mut backends = vec![
+        ("auto", EncoderBackend::Auto, None),
+        ("openh264", EncoderBackend::OpenH264, Some("openh264")),
+    ];
+    #[cfg(target_os = "macos")]
+    backends.push((
+        "videotoolbox",
+        EncoderBackend::VideoToolbox,
+        Some("videotoolbox"),
+    ));
+    #[cfg(target_os = "windows")]
+    backends.push((
+        "media-foundation",
+        EncoderBackend::MediaFoundation,
+        Some("media-foundation"),
+    ));
+
+    for (label, backend, expected_backend_name) in backends {
         let out_mp4 = dir.join(format!("out-{label}.mp4"));
         let out_vtt = dir.join(format!("out-{label}.vtt"));
 
@@ -663,6 +677,10 @@ fn export_composition_across_backends_with_psnr_and_ffprobe() {
             },
         )
         .unwrap();
+
+        if let Some(expected_name) = expected_backend_name {
+            assert_eq!(res.encoder_backend, expected_name);
+        }
 
         assert_eq!(res.width, 1280);
         assert_eq!(res.height, 720);
