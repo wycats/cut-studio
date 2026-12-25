@@ -13,10 +13,10 @@ Cut Studio separates **immutable recorded evidence** (video or still capture, ti
 brew install wycats/tap/cut-studio
 
 # Shell installer (macOS / Linux)
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-installer.sh | sh
 
 # PowerShell installer (Windows)
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-installer.ps1 | iex"
 ```
 
 ### Project-local Capture SDK (required only in repos that `record` scenes)

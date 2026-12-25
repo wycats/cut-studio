@@ -62,7 +62,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
-          cargo build -p cut-studio-cli
+          cargo build -p cut-studio
 
       - name: Typecheck and run unit tests
         run: |

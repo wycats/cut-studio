@@ -9,8 +9,10 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell", "homebrew"]
-# A GitHub repo to push Homebrew formulas to (enable `publish-jobs = ["homebrew"]` once the tap repo & HOMEBREW_TAP_TOKEN exist)
+# A GitHub repo to push Homebrew formulas to
 tap = "wycats/homebrew-tap"
+# Publish Homebrew formula to wycats/homebrew-tap on release (requires HOMEBREW_TAP_TOKEN secret)
+publish-jobs = ["homebrew"]
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = [
   "aarch64-apple-darwin",
@@ -21,7 +23,7 @@ targets = [
 ]
 # Which actions to run on pull requests
 pr-run-mode = "plan"
-# Build Studio UI assets into dist/studio/ before compiling cut-studio-cli
+# Build Studio UI assets into dist/studio/ before compiling cut-studio
 github-build-setup = "../build-setup.yml"
 # Whether to install an updater program
 install-updater = false

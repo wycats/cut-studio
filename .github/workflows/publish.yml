@@ -62,7 +62,7 @@ jobs:
         run: |
           pnpm run build:wasm
           pnpm run build
-          cargo build -p cut-studio-cli
+          cargo build -p cut-studio
           pnpm run typecheck
           pnpm run test
 

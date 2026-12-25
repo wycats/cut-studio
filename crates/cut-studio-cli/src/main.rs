@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use cut_studio_cli::{Cli, run_cli};
+use cut_studio::{Cli, run_cli};
 
 #[tokio::main]
 async fn main() -> ExitCode {
