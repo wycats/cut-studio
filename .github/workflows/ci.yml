@@ -140,3 +140,38 @@ jobs:
           "$CUT_STUDIO_BIN" export --out "$WORK/packed.mp4"
           test -s "$WORK/packed.mp4"
           test -s "$WORK/packed.vtt"
+
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.21.0"
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Studio UI and Capture SDK
+        shell: bash
+        run: pnpm run build
+
+      - name: Lint and test Rust workspace on Windows
+        shell: bash
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
