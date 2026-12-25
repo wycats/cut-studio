@@ -202,7 +202,7 @@ pub fn export_composition(
     let bytes_written = muxer.write_to_path(&output_mp4)?;
 
     if let Some(vtt_path) = &options.vtt_output {
-        write_file_atomic(vtt_path, webvtt(composition).as_bytes())?;
+        crate::atomic::write_file_atomic(vtt_path, webvtt(composition).as_bytes())?;
     }
 
     Ok(ExportResult {
@@ -214,23 +214,4 @@ pub fn export_composition(
         encoder_backend: backend_name,
         overlay_renders,
     })
-}
-
-fn write_file_atomic(path: &Path, content: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp_name = format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("sidecar"),
-        std::process::id()
-    );
-    let tmp_path = path.with_file_name(tmp_name);
-    fs::write(&tmp_path, content)?;
-    fs::rename(&tmp_path, path)?;
-    Ok(())
 }

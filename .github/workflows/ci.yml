@@ -184,3 +184,4 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+          cargo test -p cut-studio-media --test media_pipeline export_composition_across_backends_with_psnr_and_ffprobe -- --nocapture

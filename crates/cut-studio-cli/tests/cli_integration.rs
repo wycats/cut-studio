@@ -1594,3 +1594,84 @@ async fn http_get_loopback_handles_keepalive_content_length_and_chunked_without_
     ch_server.await.unwrap();
     assert_eq!(ch_bytes, br#"{"ok":true}"#);
 }
+
+#[tokio::test]
+async fn native_stage_host_inspects_bundled_extensions() {
+    use cut_studio_cli::stage::{NativeStageHost, read_bundled_extensions};
+    use indexmap::IndexMap;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let app_contents = tmp.path().join("Visual Studio Code.app/Contents");
+    let app_resources = app_contents.join("Resources/app");
+    let bundled_root = app_resources.join("extensions");
+    let profile_exts = tmp.path().join("profile-extensions");
+
+    fs::create_dir_all(bundled_root.join("copilot")).unwrap();
+    fs::create_dir_all(bundled_root.join("git")).unwrap();
+    fs::create_dir_all(bundled_root.join("legacy-ext")).unwrap();
+    fs::create_dir_all(bundled_root.join("node_modules/helper")).unwrap();
+    fs::create_dir_all(bundled_root.join("no-package")).unwrap();
+    fs::create_dir_all(&profile_exts).unwrap();
+
+    fs::write(
+        app_resources.join("package.json"),
+        r#"{"name":"code-oss","version":"1.150.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        bundled_root.join("copilot/package.json"),
+        r#"{"name":"copilot-chat","publisher":"GitHub","version":"0.79.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        bundled_root.join("git/package.json"),
+        r#"{"name":"git","publisher":"vscode","version":"10.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        bundled_root.join("legacy-ext/package.json"),
+        r#"{"name":"custom-bundled","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    fs::write(
+        bundled_root.join("node_modules/helper/package.json"),
+        r#"{"name":"helper","publisher":"ignored","version":"0.1.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        profile_exts.join("extensions.json"),
+        r#"[{"identifier":{"id":"acme.demo"},"version":"2.0.0"}]"#,
+    )
+    .unwrap();
+
+    let bundled = read_bundled_extensions(&app_resources).unwrap();
+    assert_eq!(
+        bundled,
+        vec![
+            InstalledExtension {
+                id: "custom-bundled".into(),
+                version: "1.2.3".into(),
+            },
+            InstalledExtension {
+                id: "GitHub.copilot-chat".into(),
+                version: "0.79.0".into(),
+            },
+            InstalledExtension {
+                id: "vscode.git".into(),
+                version: "10.0.0".into(),
+            },
+        ]
+    );
+
+    let host = NativeStageHost::new(app_contents, IndexMap::new(), BTreeMap::new());
+    let inspected = host.inspect(&profile_exts).await.unwrap();
+    assert_eq!(inspected.vscode_version, "1.150.0");
+    assert_eq!(
+        inspected.extensions,
+        vec![InstalledExtension {
+            id: "acme.demo".into(),
+            version: "2.0.0".into(),
+        }]
+    );
+    assert_eq!(inspected.bundled_extensions, Some(bundled));
+}
