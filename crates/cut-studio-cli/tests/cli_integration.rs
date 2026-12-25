@@ -1289,7 +1289,7 @@ async fn record_ipc_protocol_mismatch_video_snapshot_and_abort_cleanup() {
 }
 
 #[tokio::test]
-async fn real_node_worker_records_snapshot_scene_over_unix_ipc() {
+async fn real_node_worker_records_snapshot_scene_over_local_ipc() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -1302,9 +1302,18 @@ async fn real_node_worker_records_snapshot_scene_over_unix_ipc() {
         return;
     }
 
+    let to_file_url = |path: &Path| {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        if normalized.starts_with('/') {
+            format!("file://{normalized}")
+        } else {
+            format!("file:///{normalized}")
+        }
+    };
+
     let tmp = TempDir::new().unwrap();
-    let record_js = repo_root.join("dist/capture/record.js");
-    let fixtures_js = repo_root.join("dist/capture/fixtures.js");
+    let record_js = to_file_url(&repo_root.join("dist/capture/record.js"));
+    let fixtures_js = to_file_url(&repo_root.join("dist/capture/fixtures.js"));
     let scene_file = tmp.path().join("snap-scene.mjs");
     fs::write(
         &scene_file,
@@ -1359,10 +1368,24 @@ file = "./snap-scene.mjs"
     fs::create_dir_all(&sub_dir).unwrap();
     fs::write(sub_dir.join("alt.json"), r#"{"tag":"from-subdir"}"#).unwrap();
 
-    // Symlink node_modules/cut-studio to the repo root so resolve_worker_script finds dist/capture/ipc-worker.js naturally.
+    // Link node_modules/cut-studio to the repo root so resolve_worker_script finds dist/capture/ipc-worker.js naturally.
     fs::create_dir_all(tmp.path().join("node_modules")).unwrap();
+    let link_target = tmp.path().join("node_modules/cut-studio");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&repo_root, tmp.path().join("node_modules/cut-studio")).unwrap();
+    std::os::unix::fs::symlink(&repo_root, &link_target).unwrap();
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link_target)
+            .arg(&repo_root)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "failed to create directory junction for test"
+        );
+    }
 
     let loaded = load_project_config_with_env(None, &sub_dir, &EnvOverrides::default()).unwrap();
     let cfg = loaded.config.clone().unwrap();
