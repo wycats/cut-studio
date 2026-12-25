@@ -1,6 +1,5 @@
 import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import {
@@ -8,8 +7,6 @@ import {
   baseFixtureSchema,
   loadFixture,
   monacoCodeObserver,
-  toCodeObserver,
-  trustedClick,
   type CaptureHost,
   type EvidenceRecorder,
   type FixtureSpec,
@@ -19,15 +16,10 @@ import {
   type Selectors,
   type SnapshotCaptureResult,
 } from '../capture/index.ts';
-import { recordSnapshot, recordTake } from '../capture/record.ts';
+import { runSnapshotRecording, runVideoRecording } from '../capture/record.ts';
+import { toCodeObserver } from '../capture/web-scene.ts';
 import type { BoundFrame, JsonValue } from '../core/index.ts';
-import {
-  createChatWorkbench,
-  mergeChatSelectors,
-  readCopilotVersion,
-  type ChatSceneOptions,
-  type ChatWorkbench,
-} from './chat.ts';
+import { readCopilotVersion } from './chat.ts';
 import {
   defaultStageSettings,
   type StageHandle,
@@ -48,21 +40,19 @@ export const baseChatFixtureSchema = baseVscodeFixtureSchema.extend({
 
 export type BaseChatFixture = z.infer<typeof baseChatFixtureSchema>;
 
-export interface VscodeScenePreflightContext<F, Chat> {
+export interface VscodeScenePreflightContext<F> {
   readonly page: Page;
   readonly session: StageSession;
   readonly handle: StageHandle;
   readonly profile: string;
   readonly fixture: F;
-  readonly chat: Chat;
   readonly rehearse: boolean;
   readonly root: string;
   readonly appContentsPath?: string | undefined;
   readonly copilotVersion?: string | undefined;
 }
 
-export interface VscodeSceneRunContext<F, Chat>
-  extends VscodeScenePreflightContext<F, Chat> {
+export interface VscodeSceneRunContext<F> extends VscodeScenePreflightContext<F> {
   readonly recorder: EvidenceRecorder;
 }
 
@@ -80,12 +70,8 @@ export interface VscodeSceneRunOverrides {
   readonly session?: StageSession | undefined;
 }
 
-export interface VscodeSceneConfig<
-  F = undefined,
-  C extends boolean | ChatSceneOptions | undefined = false,
-> {
+export interface VscodeSceneConfig<F = undefined> {
   readonly requireVsix?: boolean | undefined;
-  readonly chat?: C;
   readonly fixture?: FixtureSpec<F> | undefined;
   readonly selectors?: Selectors | undefined;
   readonly dataRegions?: boolean | undefined;
@@ -95,12 +81,8 @@ export interface VscodeSceneConfig<
   readonly metadata?: (
     ctx: VscodeSceneMetadataContext<F>,
   ) => Record<string, JsonValue> | Promise<Record<string, JsonValue>>;
-  readonly preflight?: (
-    ctx: VscodeScenePreflightContext<F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
-  ) => Promise<void>;
-  run(
-    ctx: VscodeSceneRunContext<F, C extends true | ChatSceneOptions ? ChatWorkbench : undefined>,
-  ): Promise<void>;
+  readonly preflight?: (ctx: VscodeScenePreflightContext<F>) => Promise<void>;
+  run(ctx: VscodeSceneRunContext<F>): Promise<void>;
 }
 
 export type VscodeSceneDefinition = SceneDefinition<VscodeSceneRunOverrides>;
@@ -130,11 +112,8 @@ export function expectedWindowTitle(workspace: string): string {
     : basename(workspace);
 }
 
-export function defineVscodeScene<
-  F = undefined,
-  const C extends boolean | ChatSceneOptions | undefined = false,
->(
-  config: VscodeSceneConfig<F, C>,
+export function defineVscodeScene<F = undefined>(
+  config: VscodeSceneConfig<F>,
 ): VscodeSceneDefinition {
   return {
     kind: 'vscode',
@@ -157,13 +136,7 @@ export function defineVscodeScene<
         throw new Error(`Scene "${runtime.sceneId}" requires a stage-installed VSIX`);
       }
 
-      const chatEnabled = Boolean(config.chat);
-      const chatOptions: ChatSceneOptions | undefined = typeof config.chat === 'object' ? config.chat : undefined;
       const copilotVersion = await readCopilotVersion(handle, stageCtx.appContentsPath);
-      if (chatEnabled && !copilotVersion) {
-        throw new Error('Install Copilot and reopen the stage');
-      }
-
       const loadedFixture = config.fixture
         ? await loadFixture(config.fixture, runtime.fixturesDir, runtime.fixtureOverride)
         : undefined;
@@ -192,24 +165,12 @@ export function defineVscodeScene<
           }
         }
 
-        const chat = (chatEnabled
-          ? createChatWorkbench(session.page, chatOptions?.selectors)
-          : undefined) as C extends true | ChatSceneOptions ? ChatWorkbench : undefined;
-
-        const selectors: Selectors = chatEnabled
-          ? mergeChatSelectors(chatOptions?.selectors, config.selectors)
-          : (config.selectors ?? {});
-
-        const sceneCtx: VscodeScenePreflightContext<
-          F,
-          C extends true | ChatSceneOptions ? ChatWorkbench : undefined
-        > = {
+        const sceneCtx: VscodeScenePreflightContext<F> = {
           page: session.page,
           session,
           handle,
           profile,
           fixture,
-          chat,
           rehearse: runtime.rehearse,
           root: runtime.root,
           ...(stageCtx.appContentsPath !== undefined ? { appContentsPath: stageCtx.appContentsPath } : {}),
@@ -247,7 +208,7 @@ export function defineVscodeScene<
               ? monacoCodeObserver(session.page)
               : undefined;
 
-        return await recordTake({
+        return await runVideoRecording(runtime, {
           root: runtime.root,
           scene: runtime.sceneId,
           host: overrides?.host ?? workbenchCapture(session, {
@@ -255,32 +216,8 @@ export function defineVscodeScene<
             ...(config.extraBounds ? { extraBounds: config.extraBounds } : {}),
             ...(config.disabledRegions ? { disabledRegions: config.disabledRegions } : {}),
           }),
-          selectors,
+          selectors: config.selectors ?? {},
           async preflight() {
-            if (chatEnabled && liveWorkbench && chat) {
-              const fixtureModelLabel = fixture && typeof fixture === 'object' && 'modelLabel' in fixture
-                && typeof (fixture as { modelLabel?: unknown }).modelLabel === 'string'
-                ? (fixture as { modelLabel: string }).modelLabel
-                : undefined;
-
-              const expectedModel = chatOptions?.modelLabel !== undefined
-                ? chatOptions.modelLabel
-                : fixtureModelLabel;
-
-              if (expectedModel === undefined) {
-                throw new Error(
-                  `Chat scene "${runtime.sceneId}" must specify modelLabel via fixture.modelLabel or chat.modelLabel (or pass modelLabel: false to opt out).`,
-                );
-              }
-
-              await (chat as ChatWorkbench).assertReady({
-                modelLabel: expectedModel,
-                requireDefaultPermissions: chatOptions?.requireDefaultPermissions,
-                requireEmptyDraft: chatOptions?.requireEmptyDraft,
-                requireNoPendingConfirmations: chatOptions?.requireNoPendingConfirmations,
-              });
-            }
-
             if (liveWorkbench) {
               await assertDomProbes(session.page, fixture, config.fixture?.requires);
             }
@@ -307,51 +244,6 @@ export function defineVscodeScene<
       }
     },
   };
-}
-
-const commandSelector = '.command-center :is([aria-label="Open Quick Access"], .command-center-quick-pick)';
-const quickSelector = '.quick-input-widget';
-
-export function workbenchSmokeScene(options: {
-  readonly selectors?: Selectors | undefined;
-} = {}): VscodeSceneDefinition {
-  return defineVscodeScene({
-    selectors: {
-      command: commandSelector,
-      quick: quickSelector,
-      ...(options.selectors ?? {}),
-    },
-    async preflight({ page }) {
-      await page.locator(commandSelector).filter({ visible: true }).waitFor();
-      if (await page.locator(quickSelector).isVisible()) {
-        throw new Error('Dismiss Quick Input before recording');
-      }
-    },
-    async run({ page, recorder }) {
-      const open = page.locator(commandSelector).filter({ visible: true });
-      await delay(350);
-      await trustedClick(open, recorder);
-
-      const input = page.locator(`${quickSelector} input:visible`);
-      await input.waitFor();
-      recorder.mark('state-change');
-
-      try {
-        await input.fill('>View: Toggle');
-        await page.locator(`${quickSelector} .monaco-list-row`)
-          .filter({ hasText: 'View: Toggle' })
-          .first()
-          .waitFor();
-        await delay(750);
-      } finally {
-        await page.keyboard.press('Escape');
-      }
-
-      await page.locator(quickSelector).waitFor({ state: 'hidden' });
-      recorder.mark('verified', 'Verified');
-      await delay(350);
-    },
-  });
 }
 
 export interface VscodeSnapshotContext<F> {
@@ -490,7 +382,7 @@ export function defineVscodeSnapshot<F = undefined>(
               })
               : undefined;
 
-        return await recordSnapshot({
+        return await runSnapshotRecording(runtime, {
           root: runtime.root,
           scene: runtime.sceneId,
           page: liveWorkbench ? session.page : undefined,

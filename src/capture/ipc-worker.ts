@@ -5,8 +5,6 @@ import { connectWorkbench } from '../vscode/workbench.ts';
 import {
   IpcClient,
   PROTOCOL_VERSION,
-  createIpcRecordSink,
-  withIpcRecordSink,
   type StageHandleConfig,
 } from './ipc-client.ts';
 import type { SceneDefinition, SceneRuntimeContext } from './scene-types.ts';
@@ -86,6 +84,7 @@ export async function runIpcWorker(ipcPath: string): Promise<void> {
       root: config.root,
       fixturesDir: config.fixturesDir,
       rehearse: config.rehearse,
+      transport: client,
       ...(config.profile !== undefined ? { profile: config.profile } : {}),
       ...(config.cdp !== undefined ? { cdp: config.cdp } : {}),
       ...(config.fixtureOverride !== undefined
@@ -96,8 +95,7 @@ export async function runIpcWorker(ipcPath: string): Promise<void> {
       ...(config.stageHandle ? { stage: createLockFreeStageContext(config.stageHandle) } : {}),
     };
 
-    const sink = createIpcRecordSink(client, config.rehearse);
-    await withIpcRecordSink(sink, () => scene.execute(runtime));
+    await scene.execute(runtime);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await client.sendAbort(message);

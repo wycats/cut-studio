@@ -133,4 +133,4 @@ export default vscode.scene({
 
 Any CLI flag (`--root`, `--config`) or environment variable (`CUT_STUDIO_ROOT`, `CUT_STUDIO_CUT`, `CUT_STUDIO_CONFIG`) overrides the discovered configuration on a per-invocation basis.
 
-For full details on targets, waiting, pacing handles, built-in VS Code regions, and custom capabilities, see **Interacting with the screen**. Upgrading from `0.2.0`? See **Migrating from 0.2 to 0.3**. The lower-level `defineWebScene`, `defineWebSnapshot`, `defineVscodeScene`, and `defineVscodeSnapshot` constructors remain exported for custom capture integrations.
+For full details on targets, waiting, pacing handles, built-in VS Code regions, and custom capabilities, see **Interacting with the screen**. Upgrading from `0.2.0`? See **Migrating from 0.2 to 0.3**.

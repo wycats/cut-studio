@@ -9,7 +9,10 @@ import {
   loadFixture,
   resolveFixturePath,
   web,
+  type CaptureHost,
 } from '../src/capture/index.ts';
+import { runVideoRecording } from '../src/capture/record.ts';
+import { createMemoryRecordTransport } from './helpers.ts';
 
 let tempDir: string;
 
@@ -20,6 +23,26 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
+
+class FakeCompositor implements CaptureHost {
+  time = 1000;
+  emitFrame: ((png: Buffer, timestamp: number) => Promise<void>) | undefined;
+
+  now() {
+    return this.time;
+  }
+
+  async start(frame: (png: Buffer, timestamp: number) => Promise<void>) {
+    this.emitFrame = frame;
+    await frame(Buffer.from('frame-0'), this.time);
+  }
+
+  async stop() {}
+
+  async sample() {
+    return { boxes: {}, scale: 1, width: 200, height: 100 };
+  }
+}
 
 describe('capture SDK helpers', () => {
   it('infers top-level symbols from extracted code lines', () => {
@@ -76,5 +99,67 @@ describe('capture SDK helpers', () => {
         }),
       },
     )).rejects.toThrow(/cut-studio record/);
+  });
+
+  it('clamps small backwards compositor jitter and rejects large backward jumps or clock skew over RecordTransport', async () => {
+    const jitterHost = new FakeCompositor();
+    const jitterRec = createMemoryRecordTransport({ sceneId: 'jitter' });
+    const pin = await runVideoRecording(
+      { transport: jitterRec.transport, rehearse: false },
+      {
+        root: tempDir,
+        scene: 'jitter',
+        host: jitterHost,
+        selectors: {},
+        provenance: {},
+        async perform(recorder) {
+          jitterHost.time = 1100;
+          await jitterHost.emitFrame?.(Buffer.from('frame-1'), 1100);
+          // 120ms backward jitter is within the 500ms tolerance and clamps monotonically.
+          await jitterHost.emitFrame?.(Buffer.from('frame-2'), 980);
+          jitterHost.time = 1160;
+          await jitterHost.emitFrame?.(Buffer.from('frame-3'), 1160);
+          recorder.mark('verified');
+          jitterHost.time = 1190;
+        },
+      },
+    );
+    const recorded = jitterRec.takes.get(pin)!;
+    expect(recorded.frames.map(f => f.elapsedMs)).toEqual([0, 100, 100, 160]);
+    expect(recorded.take.events.map(e => e.kind)).toEqual(['marker']);
+
+    const backwardHost = new FakeCompositor();
+    const backwardRec = createMemoryRecordTransport({ sceneId: 'backward' });
+    await expect(runVideoRecording(
+      { transport: backwardRec.transport, rehearse: false },
+      {
+        root: tempDir,
+        scene: 'backward',
+        host: backwardHost,
+        selectors: {},
+        provenance: {},
+        async perform() {
+          backwardHost.time = 1600;
+          await backwardHost.emitFrame?.(Buffer.from('frame-1'), 1600);
+          await backwardHost.emitFrame?.(Buffer.from('frame-2'), 1050);
+        },
+      },
+    )).rejects.toThrow(/Compositor clock moved backwards/);
+
+    const skewHost = new FakeCompositor();
+    const skewRec = createMemoryRecordTransport({ sceneId: 'skew' });
+    await expect(runVideoRecording(
+      { transport: skewRec.transport, rehearse: false },
+      {
+        root: tempDir,
+        scene: 'skew',
+        host: skewHost,
+        selectors: {},
+        provenance: {},
+        async perform() {
+          await skewHost.emitFrame?.(Buffer.from('frame-1'), skewHost.now() + 15_000);
+        },
+      },
+    )).rejects.toThrow(/Compositor clock out of sync/);
   });
 });

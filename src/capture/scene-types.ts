@@ -1,3 +1,5 @@
+import type { RecordTransport } from './ipc-client.ts';
+
 export interface ProducerConfig {
   readonly name: string;
   readonly version?: string | undefined;
@@ -14,6 +16,7 @@ export interface SceneRuntimeContext {
   readonly cdp?: string | undefined;
   readonly rehearse: boolean;
   readonly fixtureOverride?: string | undefined;
+  readonly transport?: RecordTransport | undefined;
 }
 
 export interface SceneDefinition<

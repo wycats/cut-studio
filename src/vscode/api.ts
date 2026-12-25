@@ -15,6 +15,7 @@ import {
   type PrepareScene,
   type RegionInput,
   type Scene,
+  type Selectors,
 } from '../capture/index.ts';
 import type { JsonValue } from '../core/index.ts';
 import {
@@ -178,7 +179,7 @@ export const vscode = {
       ? false
       : resolveCodeSpec(config.code, true);
 
-    return defineVscodeScene<F, false>({
+    return defineVscodeScene<F>({
       requireVsix: config.requireVsix,
       fixture: config.fixture,
       selectors: resolved.selectors,
@@ -313,3 +314,52 @@ export const vscode = {
     });
   },
 } as const;
+
+const smokeCommandSelector = '.command-center :is([aria-label="Open Quick Access"], .command-center-quick-pick)';
+const smokeQuickSelector = '.quick-input-widget';
+
+/**
+ * Reusable VS Code workbench smoke scene (open Quick Input, filter a built-in
+ * command, and dismiss it) built on {@link vscode.scene}.
+ */
+export function workbenchSmokeScene(options: {
+  readonly selectors?: Selectors | undefined;
+} = {}): VscodeSceneDefinition {
+  return vscode.scene({
+    regions: {
+      command: smokeCommandSelector,
+      quick: smokeQuickSelector,
+      ...(options.selectors ?? {}),
+    },
+    async preflight({ css, waitFor }) {
+      await waitFor(css(smokeCommandSelector).filter({ visible: true }), 'visible');
+      if (await css(smokeQuickSelector).isVisible()) {
+        throw new Error('Dismiss Quick Input before recording');
+      }
+    },
+    async run({ css, click, fill, key, hold, mark, waitFor }) {
+      const open = css(smokeCommandSelector).filter({ visible: true });
+      await hold(350);
+      await click(open);
+
+      const input = css(`${smokeQuickSelector} input:visible`);
+      await waitFor(input, 'visible');
+      mark('state-change');
+
+      try {
+        await fill(input, '>View: Toggle');
+        await waitFor(
+          css(`${smokeQuickSelector} .monaco-list-row`).filter({ hasText: 'View: Toggle' }).first(),
+          'visible',
+        );
+        await hold(750);
+      } finally {
+        await key('Escape');
+      }
+
+      await waitFor(css(smokeQuickSelector), 'hidden');
+      mark('verified', 'Verified');
+      await hold(350);
+    },
+  });
+}
