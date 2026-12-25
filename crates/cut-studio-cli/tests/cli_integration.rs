@@ -5,28 +5,28 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cut_studio_cli::config::{
+use cut_studio::config::{
     EnvOverrides, VscodeProfileConfig, VscodeStageConfig, VsixRequirement, find_config_file,
     load_project_config_with_env, resolve_project_paths_with_env,
 };
-use cut_studio_cli::ipc::{
+use cut_studio::ipc::{
     AbortMessage, CommitMessage, EvidenceMessage, FrameMessage, HelloMessage, IpcMessage,
     PROTOCOL_VERSION, ResultMessage, SnapshotHeader, SnapshotMessage, StageHandleConfig,
     VideoStartMessage, read_ipc_message, write_ipc_message,
 };
-use cut_studio_cli::project::{
+use cut_studio::project::{
     ProjectStore, init_cut, list_takes_in_root, load_take_from_root, select_default_take_pins,
 };
-use cut_studio_cli::record::{
+use cut_studio::record::{
     RecordCommandOptions, RecordSupervisionContext, run_record_command, supervise_record_connection,
 };
-use cut_studio_cli::stage::{
+use cut_studio::stage::{
     BoxFuture, BusyLock, InstalledExtension, StageHandle, StageHost, StageInspection, StageManager,
     StageOpenOptions, assert_user_data_socket_path, configure_settings, default_stage_settings,
     hash_vsix, read_vsix_package_json, stage_environment, validate_vsix_manifest,
     warm_do_not_disturb_cdp,
 };
-use cut_studio_cli::studio::start_studio;
+use cut_studio::studio::start_studio;
 use cut_studio_core::{
     BoundFrame, DisclosurePolicy, EvidenceEvent, Media, MediaScale, PacingPolicy, PaletteId,
     PresentationPolicy, ProducerInfo, Rect, StillFile,
@@ -671,7 +671,7 @@ impl StageHost for FakeStageHost {
         _profile: &'a str,
         _args: &'a [String],
         vsix_path: &'a Path,
-    ) -> BoxFuture<'a, cut_studio_cli::error::Result<()>> {
+    ) -> BoxFuture<'a, cut_studio::error::Result<()>> {
         Box::pin(async move {
             if let Some(ref req) = self.vsix_req {
                 let manifest = read_vsix_package_json(vsix_path)?;
@@ -686,7 +686,7 @@ impl StageHost for FakeStageHost {
         &'a self,
         _args: &'a [String],
         _port: u16,
-    ) -> BoxFuture<'a, cut_studio_cli::error::Result<u32>> {
+    ) -> BoxFuture<'a, cut_studio::error::Result<u32>> {
         Box::pin(async move {
             self.running_pids.lock().unwrap().push(4242);
             Ok(4242)
@@ -697,7 +697,7 @@ impl StageHost for FakeStageHost {
         &'a self,
         pid: u32,
         _user_data: &'a Path,
-    ) -> BoxFuture<'a, cut_studio_cli::error::Result<bool>> {
+    ) -> BoxFuture<'a, cut_studio::error::Result<bool>> {
         Box::pin(async move { Ok(self.running_pids.lock().unwrap().contains(&pid)) })
     }
 
@@ -705,17 +705,14 @@ impl StageHost for FakeStageHost {
         Box::pin(async move { self.browser_path.lock().unwrap().clone() })
     }
 
-    fn stop<'a>(&'a self, pid: u32) -> BoxFuture<'a, cut_studio_cli::error::Result<()>> {
+    fn stop<'a>(&'a self, pid: u32) -> BoxFuture<'a, cut_studio::error::Result<()>> {
         Box::pin(async move {
             self.running_pids.lock().unwrap().retain(|&p| p != pid);
             Ok(())
         })
     }
 
-    fn warm<'a>(
-        &'a self,
-        handle: &'a StageHandle,
-    ) -> BoxFuture<'a, cut_studio_cli::error::Result<()>> {
+    fn warm<'a>(&'a self, handle: &'a StageHandle) -> BoxFuture<'a, cut_studio::error::Result<()>> {
         Box::pin(async move {
             self.warmed.lock().unwrap().push(handle.profile.clone());
             Ok(())
@@ -725,7 +722,7 @@ impl StageHost for FakeStageHost {
     fn inspect<'a>(
         &'a self,
         _extensions_dir: &'a Path,
-    ) -> BoxFuture<'a, cut_studio_cli::error::Result<StageInspection>> {
+    ) -> BoxFuture<'a, cut_studio::error::Result<StageInspection>> {
         Box::pin(async move {
             Ok(StageInspection {
                 vscode_version: "1.100.0".into(),
@@ -1168,7 +1165,7 @@ async fn record_ipc_protocol_mismatch_video_snapshot_and_abort_cleanup() {
         assert_eq!(video.width, 64);
         assert_eq!(video.height, 48);
         assert!(video.frame_count >= 15);
-        if let cut_studio_cli::project::TakeMedia::File { path, .. } = media {
+        if let cut_studio::project::TakeMedia::File { path, .. } = media {
             let mp4 = Mp4Source::open(&path).unwrap();
             mp4.verify_against(&path, video).unwrap();
         } else {
@@ -1519,7 +1516,7 @@ fn validate_reports_realtime_override_warnings_and_enforces_strict_pacing() {
 
 #[tokio::test]
 async fn http_get_loopback_handles_keepalive_content_length_and_chunked_without_eof() {
-    use cut_studio_cli::stage::http_get_loopback;
+    use cut_studio::stage::http_get_loopback;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -1597,7 +1594,7 @@ async fn http_get_loopback_handles_keepalive_content_length_and_chunked_without_
 
 #[tokio::test]
 async fn native_stage_host_inspects_bundled_extensions() {
-    use cut_studio_cli::stage::{NativeStageHost, read_bundled_extensions};
+    use cut_studio::stage::{NativeStageHost, read_bundled_extensions};
     use indexmap::IndexMap;
 
     let tmp = tempfile::tempdir().unwrap();

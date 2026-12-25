@@ -1,6 +1,6 @@
 {
   "name": "cut-studio",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Reproducible demo recording Capture SDK and core timeline/schema library for the native cut-studio CLI.",
   "license": "MIT",
   "repository": {
@@ -52,10 +52,10 @@
     "build": "node scripts/build.ts",
     "build:wasm": "node scripts/build-wasm.ts",
     "prepack": "pnpm run build",
-    "studio": "cargo run -p cut-studio-cli -- studio",
-    "export": "cargo run -p cut-studio-cli -- export",
-    "validate": "cargo run -p cut-studio-cli -- validate",
-    "takes": "cargo run -p cut-studio-cli -- takes",
+    "studio": "cargo run -p cut-studio -- studio",
+    "export": "cargo run -p cut-studio -- export",
+    "validate": "cargo run -p cut-studio -- validate",
+    "takes": "cargo run -p cut-studio -- takes",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir test",
     "test:render": "node --test test/render.smoke.ts",

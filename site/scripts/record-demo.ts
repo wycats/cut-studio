@@ -86,7 +86,7 @@ async function resolveCutStudioBinary(): Promise<string> {
     // Fall back to building debug binary.
   }
 
-  await execFileAsync('cargo', ['build', '-p', 'cut-studio-cli'], { cwd: repoRoot });
+  await execFileAsync('cargo', ['build', '-p', 'cut-studio'], { cwd: repoRoot });
   return join(targetDirectory, 'debug', `cut-studio${ext}`);
 }
 

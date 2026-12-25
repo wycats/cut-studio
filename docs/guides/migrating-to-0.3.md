@@ -16,10 +16,10 @@ Install the native CLI once on your machine (or in CI) — no Node runtime, `ffm
 brew install wycats/tap/cut-studio
 
 # Or shell installer (macOS / Linux)
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-installer.sh | sh
 
 # Or PowerShell installer (Windows)
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-cli-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/wycats/cut-studio/releases/latest/download/cut-studio-installer.ps1 | iex"
 ```
 
 Keep the project-local `cut-studio` (`^0.3.0`) and `playwright-core` packages in repositories that author and `record` scenes.

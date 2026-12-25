@@ -1,5 +1,5 @@
 [package]
-name = "cut-studio-cli"
+name = "cut-studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

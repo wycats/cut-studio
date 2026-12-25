@@ -251,7 +251,7 @@ export function resolveCutStudioBin(): Promise<string> {
       // Build debug binary if not present yet.
     }
 
-    await execFileAsync('cargo', ['build', '-p', 'cut-studio-cli'], { cwd: repoRoot });
+    await execFileAsync('cargo', ['build', '-p', 'cut-studio'], { cwd: repoRoot });
     return debugBin;
   })();
 
