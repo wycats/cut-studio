@@ -1,12 +1,12 @@
 import type { Page } from 'playwright-core';
 import type { CodeObserver } from './code.ts';
+import { NameSchema } from './fixtures.ts';
 import {
-  CodeMapSchema,
-  NameSchema,
+  parseCodeMap,
   type CodeMap,
   type CodeSurface,
   type CodeSymbol,
-} from '../core/index.ts';
+} from '../core/node.ts';
 
 export interface MonacoCodeMapOptions {
   /** Override the displayed file path for single-pane captures; defaults to the active editor tab label. */
@@ -312,7 +312,7 @@ export async function extractMonacoCodeMap(
   if (rawPanes.length === 1 && !paneNames?.length) {
     const sole = rawPanes[0]!;
     const symbols = options.symbols ?? (includeSymbols ? inferSymbolsFromLines(sole.lines) : []);
-    return CodeMapSchema.parse({
+    return parseCodeMap({
       mode: 'static',
       file: sole.file,
       x: sole.x,
@@ -340,10 +340,22 @@ export async function extractMonacoCodeMap(
     };
   }
 
-  return CodeMapSchema.parse({
+  const parsed = parseCodeMap({
     mode: 'multi',
     panes,
   });
+  if (parsed.mode !== 'multi') return parsed;
+
+  // Preserve visual left-to-right pane key order (Rust BTreeMap sorts keys alphabetically).
+  const orderedPanes: Record<string, CodeSurface> = {};
+  for (const { id } of keyed) {
+    const surface = parsed.panes[id];
+    if (surface) orderedPanes[id] = surface;
+  }
+  return {
+    mode: 'multi',
+    panes: orderedPanes,
+  };
 }
 
 export function monacoCodeObserver(page: Page, options: MonacoCodeMapOptions = {}): CodeObserver {

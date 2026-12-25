@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NameSchema } from '../core/index.ts';
+import { NameSchema } from '../capture/fixtures.ts';
 import { InstalledExtensionSchema, type InstalledExtension } from './extensions.ts';
 import { loopbackEndpointSchema, type StageSession } from './workbench.ts';
 

@@ -1,18 +1,19 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use cut_studio_core::{
     BoundFrame, Clip, CodeMap, CodeSurface, Composition, CutManifest, EvidenceEvent, GeistMetrics,
-    Interval, LineRangeTarget, NormalizedRect, OverlayScene, ProjectionView, ProtectedWindow,
-    SingleCodeMap, StudioProject, SvgProjectionOptions, Take, TakeSummary, Takes, Target,
-    TargetValue, TrackKey, available_latency, box_at, build_overlay_scene, chapter_outline,
-    code_lines_box, code_range_boxes, compose, describe_target, editable_trim_limits,
-    evaluate_cut_at, format_line_target, format_target, hit_test_code_cursor, hit_test_code_panes,
-    initial_clip, latency_windows, layout, output_to_source, overlay_layout,
-    overridden_realtime_reasons, parse_line_target, parse_take_files, parse_target, plan_frames,
-    project, project_overlay_svg, protected_windows, render_overlay, resize_still_clip,
-    resolve_presentation, resolve_target, source_to_output, still_duration_floor_ms,
-    summarize_take_manifest, take_markers, target_box_at, validate_cut, webvtt,
+    Interval, LineRangeTarget, NormalizedRect, OverlayLayoutMetrics, OverlayScene, ProjectionView,
+    ProtectedWindow, SingleCodeMap, StudioProject, SvgProjectionOptions, Take, TakeManifestV2,
+    TakeSummary, Takes, Target, TargetValue, TrackKey, available_latency, box_at,
+    build_overlay_scene, chapter_outline, code_lines_box, code_range_boxes, compose,
+    describe_target, editable_trim_limits, evaluate_cut_at, format_line_target, format_target,
+    hit_test_code_cursor, hit_test_code_panes, initial_clip, latency_windows, layout,
+    output_to_source, overlay_layout, overridden_realtime_reasons, parse_line_target,
+    parse_take_files, parse_target, project, project_overlay_svg, protected_windows,
+    render_overlay, resize_still_clip, resolve_presentation, resolve_target, source_to_output,
+    still_duration_floor_ms, summarize_take_manifest, take_markers, target_box_at, validate_cut,
+    webvtt,
 };
 
 fn to_js_err(err: impl std::fmt::Display) -> JsValue {
@@ -111,12 +112,6 @@ impl WasmComposition {
         webvtt(&self.inner)
     }
 
-    #[wasm_bindgen(js_name = planFramesJson)]
-    pub fn plan_frames_json(&self) -> Result<String, JsValue> {
-        let plan = plan_frames(&self.inner).map_err(to_js_err)?;
-        to_json(&plan)
-    }
-
     #[wasm_bindgen(js_name = overlaySceneAtJson)]
     pub fn overlay_scene_at_json(&self, output_time_ms: f64) -> Result<String, JsValue> {
         let frame = self.inner.frame_at(output_time_ms).map_err(to_js_err)?;
@@ -145,6 +140,34 @@ pub fn parse_cut_json(raw: &str) -> Result<String, JsValue> {
     let mut cut: CutManifest = from_json(raw)?;
     cut.normalize().map_err(to_js_err)?;
     to_json(&cut)
+}
+
+#[wasm_bindgen(js_name = parseClipJson)]
+pub fn parse_clip_json(raw: &str) -> Result<String, JsValue> {
+    let mut clip: Clip = from_json(raw)?;
+    clip.normalize().map_err(to_js_err)?;
+    to_json(&clip)
+}
+
+#[wasm_bindgen(js_name = parseTakeManifestJson)]
+pub fn parse_take_manifest_json(raw: &str) -> Result<String, JsValue> {
+    let mut manifest: TakeManifestV2 = from_json(raw)?;
+    manifest.normalize().map_err(to_js_err)?;
+    to_json(&manifest)
+}
+
+#[wasm_bindgen(js_name = parseEvidenceEventJson)]
+pub fn parse_evidence_event_json(raw: &str) -> Result<String, JsValue> {
+    let mut event: EvidenceEvent = from_json(raw)?;
+    event.normalize().map_err(to_js_err)?;
+    to_json(&event)
+}
+
+#[wasm_bindgen(js_name = parseCodeMapJson)]
+pub fn parse_code_map_json(raw: &str) -> Result<String, JsValue> {
+    let mut code: CodeMap = from_json(raw)?;
+    code.normalize().map_err(to_js_err)?;
+    to_json(&code)
 }
 
 #[wasm_bindgen(js_name = parseTakeJson)]
@@ -257,6 +280,33 @@ pub fn build_overlay_scene_json(frame_json: &str) -> Result<String, JsValue> {
 pub fn overlay_layout_json(frame_json: &str) -> Result<String, JsValue> {
     let frame = from_json(frame_json)?;
     to_json(&overlay_layout(&frame))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderedOverlayWithLayout {
+    svg: String,
+    layout: OverlayLayoutMetrics,
+}
+
+#[wasm_bindgen(js_name = renderOverlayWithLayoutJson)]
+pub fn render_overlay_with_layout_json(
+    frame_json: &str,
+    wash_id: Option<String>,
+    clip_id: Option<String>,
+) -> Result<String, JsValue> {
+    let frame = from_json(frame_json)?;
+    let scene = build_overlay_scene(&frame);
+    let defaults = SvgProjectionOptions::default();
+    let options = SvgProjectionOptions {
+        wash_id: wash_id.unwrap_or(defaults.wash_id),
+        clip_id: clip_id.unwrap_or(defaults.clip_id),
+    };
+    let svg = project_overlay_svg(&scene, &options);
+    to_json(&RenderedOverlayWithLayout {
+        svg,
+        layout: scene.layout_metrics,
+    })
 }
 
 #[wasm_bindgen(js_name = projectOverlaySvgJson)]

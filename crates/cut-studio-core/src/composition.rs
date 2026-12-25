@@ -161,24 +161,6 @@ pub struct TimelineFrameState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FrameRun {
-    pub take: String,
-    pub start_frame: u64,
-    pub frames: u64,
-    pub stride: u32,
-    pub crop: Rect,
-    pub viewport: Rect,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FramePlan {
-    pub count: u64,
-    pub runs: Vec<FrameRun>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutSummary {
     pub clips: Vec<ResolvedClip>,
@@ -716,57 +698,4 @@ pub fn evaluate_cut_at(
 ) -> Result<TimelineFrameState> {
     let (clips, _, duration_ms, _) = resolve_clips(cut, takes)?;
     evaluate_resolved(cut, &clips, duration_ms, output_time_ms)
-}
-
-fn same_rect(a: Rect, b: Rect) -> bool {
-    a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
-}
-
-pub fn plan_frames(composition: &Composition) -> Result<FramePlan> {
-    let count = composition.output.frame_count;
-    let mut runs: Vec<FrameRun> = Vec::new();
-
-    for i in 0..count {
-        let state = composition.frame_at_index(i)?;
-        let take = take_for(&composition.takes, &state.take)?;
-        let raw_frame = ((state.source_ms * (FPS as f64)) / 1000.0 + 1e-8).floor() as u64;
-        let max_frame = match &take.media {
-            crate::evidence::Media::Video(v) => v.frame_count.saturating_sub(1),
-            crate::evidence::Media::Still(_) => raw_frame,
-        };
-        let start_frame = raw_frame.min(max_frame);
-        let stride = if state.chapter.is_some() {
-            0
-        } else {
-            state.rate
-        };
-
-        let merged = if let Some(prev) = runs.last_mut() {
-            if prev.take == state.take
-                && prev.stride == stride
-                && prev.start_frame + prev.frames * (stride as u64) == start_frame
-                && same_rect(prev.crop, state.crop)
-            {
-                prev.frames += 1;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        if !merged {
-            runs.push(FrameRun {
-                take: state.take,
-                start_frame,
-                frames: 1,
-                stride,
-                crop: state.crop,
-                viewport: state.viewport,
-            });
-        }
-    }
-
-    Ok(FramePlan { count, runs })
 }

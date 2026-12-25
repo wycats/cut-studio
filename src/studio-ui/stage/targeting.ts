@@ -8,7 +8,7 @@ import {
   project,
   type Interval,
   type Rect,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { element, place } from '../dom.ts';
 import { trackNames } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';

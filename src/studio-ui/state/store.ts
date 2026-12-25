@@ -12,9 +12,10 @@ import {
   type Interval,
   type StudioProject,
   type Take,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { fieldMaxLength, isStageFieldEditable, type StageField } from '../policy.ts';
 import {
+  CompositionCache,
   derive,
   frameFieldFor,
   previewTimeFor,
@@ -39,6 +40,7 @@ export class StudioStore {
   readonly session: SessionState;
   private readonly history = new HistoryStack(100);
   private readonly listeners = new Set<StoreListener>();
+  private readonly compositionCache = new CompositionCache();
   private transaction: ActiveTransaction | null = null;
   private currentDerived: DerivedState;
 
@@ -82,12 +84,22 @@ export class StudioStore {
     };
   }
 
+  dispose(): void {
+    this.listeners.clear();
+    this.compositionCache.dispose();
+  }
+
   private compute(): DerivedState {
-    return derive(this.doc, this.session, {
-      canUndo: this.history.canUndo,
-      canRedo: this.history.canRedo,
-      inTransaction: this.transaction !== null,
-    });
+    return derive(
+      this.doc,
+      this.session,
+      {
+        canUndo: this.history.canUndo,
+        canRedo: this.history.canRedo,
+        inTransaction: this.transaction !== null,
+      },
+      this.compositionCache,
+    );
   }
 
   private notify(): void {

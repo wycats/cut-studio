@@ -1,25 +1,25 @@
 import { expect as requireValue } from '../src/expect.ts';
 import { describe, expect, it } from 'vitest';
 import {
-  BoundFrameSchema,
-  CutManifestSchema,
-  EvidenceEventSchema,
-  LegacyTakeEventSchema,
-  TakeManifestV2Schema,
-  TakeSchema,
   boxAt,
   codeRangeBoxes,
   compose,
   evaluateCutAt,
   layout,
+  parseBoundFrame,
+  parseCut,
+  parseEvidenceEvent,
   parseLineTarget,
+  parseTake,
+  parseTakeFiles,
+  parseTakeManifest,
   previewLabel,
   renderOverlay,
   sourceToOutput,
   takeFor,
   validateCut,
   webVtt,
-} from '../src/core/index.ts';
+} from '../src/core/node.ts';
 import { loadSampleProject } from './helpers.ts';
 
 async function fixture() {
@@ -49,9 +49,29 @@ describe('versioned evidence', () => {
       },
     };
 
-    expect(TakeManifestV2Schema.parse(manifest)).toEqual(manifest);
-    expect(TakeManifestV2Schema.safeParse({ ...manifest, captions: [] }).success).toBe(false);
-    expect(LegacyTakeEventSchema.safeParse({ schemaVersion: 2, event: 'verified', tMs: 1 }).success).toBe(false);
+    expect(parseTakeManifest(manifest)).toEqual(manifest);
+    expect(() => parseTakeManifest({ ...manifest, captions: [] })).toThrow();
+    expect(() =>
+      parseTakeFiles({
+        manifest: {
+          schemaVersion: 1,
+          buildTarget: 'marketplace',
+          vsixSha256: 'a'.repeat(64),
+          vscodeVersion: '1.150.0',
+          copilotVersion: '0.78',
+          modelId: 'example-model',
+          media: 'capture.mp4',
+          width: 1280,
+          height: 720,
+          deviceScaleFactor: 1,
+          durationMs: 1000,
+          fps: 30,
+        },
+        events: [{ schemaVersion: 2, event: 'verified', tMs: 1 }],
+        bounds: [],
+        recordedAt: '2026-01-01T00:00:00.000Z',
+      }),
+    ).toThrow();
   });
 
   it('rejects unbounded rectangles, unordered frames and invalid time tracks', async () => {
@@ -60,12 +80,12 @@ describe('versioned evidence', () => {
     requireValue(frame, 'Missing example bounds');
     const badBox = { x: 0.9, width: 0.2, y: 0, height: 1 };
 
-    expect(() => BoundFrameSchema.parse({ ...frame, boxes: { button: badBox } })).toThrow();
-    expect(() => TakeSchema.parse({ ...take, bounds: [frame, frame] })).toThrow();
-    expect(CutManifestSchema.parse({ ...cut, clips: [clip, clip] }).clips).toHaveLength(2);
+    expect(() => parseBoundFrame({ ...frame, boxes: { button: badBox } })).toThrow();
+    expect(() => parseTake({ ...take, bounds: [frame, frame] })).toThrow();
+    expect(parseCut({ ...cut, clips: [clip, clip] }).clips).toHaveLength(2);
 
     clip.compression.push({ startMs: 2500, endMs: 3000, rate: 4 });
-    expect(() => CutManifestSchema.parse(cut)).toThrow(/disjoint/);
+    expect(() => parseCut(cut)).toThrow(/disjoint/);
   });
 
   it('advises on realtime overrides by default and enforces latency evidence under strict pacing', async () => {
@@ -86,13 +106,14 @@ describe('versioned evidence', () => {
         reasons: ['approval'],
       }),
     ]);
+    advisory.free();
 
     // Strict pacing policy restores the hard evidence gate.
     take.policy = { pacing: 'strict' };
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
 
     clip.compression = [{ startMs: 900, endMs: 2000, rate: 4 }];
-    take.events.splice(2, 0, EvidenceEventSchema.parse({ kind: 'marker', name: 'retry', at: 1700 }));
+    take.events.splice(2, 0, parseEvidenceEvent({ kind: 'marker', name: 'retry', at: 1700 }));
     expect(() => validateCut(cut, takes)).toThrow(/latency/);
   });
 });
@@ -242,11 +263,11 @@ describe('deterministic timeline', () => {
     const { clip, cut } = await fixture();
     const chapter = { title: 'Intro', durationMs: 600, subtitle: ` ${'a'.repeat(120)} ` };
     clip.chapter = chapter;
-    expect(CutManifestSchema.parse(cut).clips[0]?.chapter?.subtitle).toBe('a'.repeat(120));
+    expect(parseCut(cut).clips[0]?.chapter?.subtitle).toBe('a'.repeat(120));
 
     for (const subtitle of ['  ', 'two\nlines', 'a'.repeat(121)]) {
       chapter.subtitle = subtitle;
-      expect(CutManifestSchema.safeParse(cut).success).toBe(false);
+      expect(() => parseCut(cut)).toThrow();
     }
   });
 
@@ -388,7 +409,6 @@ describe('deterministic timeline', () => {
     });
 
     const partial = codeRangeBoxes({
-      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,
@@ -406,7 +426,6 @@ describe('deterministic timeline', () => {
 
     // Without charWidth, column selections fall back to whole-line boxes.
     const noCharWidth = codeRangeBoxes({
-      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,
@@ -421,7 +440,6 @@ describe('deterministic timeline', () => {
 
     // Without text, charWidth still resolves safely on explicit columns.
     const noText = codeRangeBoxes({
-      mode: 'static',
       file: 'src/a.ts',
       x: 0.2,
       width: 0.6,

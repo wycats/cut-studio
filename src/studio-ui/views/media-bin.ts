@@ -1,4 +1,4 @@
-import { initialClip, sceneTitle, type TakeSummary } from '../core.ts';
+import { initialClip, sceneTitle, type TakeSummary } from '../../core/index.ts';
 import { httpStudioClient, type StudioClient } from '../client.ts';
 import { button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';

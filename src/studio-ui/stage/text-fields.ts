@@ -3,7 +3,7 @@ import {
   clipSourceDurationMs,
   subtitleLeading,
   type OverlayLayoutMetrics,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { activeElement, element, focusStagePart } from '../dom.ts';
 import { fieldMaxLength, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';

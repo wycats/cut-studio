@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { NameSchema } from '../core/index.ts';
 import { expect } from '../expect.ts';
+
+export const NameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 
 export const domProbeSchema = z.strictObject({
   selector: z.string().trim().min(1).max(160),

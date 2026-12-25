@@ -12,10 +12,10 @@ use cut_studio_core::{
     code_panes, code_range_boxes, code_surface_for, compact_targets, compose, describe_target,
     editable_trim_limits, evaluate_cut_at, format_line_target, format_target, hit_test_code_cursor,
     hit_test_code_panes, initial_clip, interval_at_playhead, layout, parse_line_target,
-    parse_take_files, parse_target, plan_frames, project_overlay_svg, protected_windows,
-    remove_target, render_overlay, resize_still_clip, resolve_presentation, resolve_target,
-    settled_opening_time, source_to_output, still_duration_floor_ms, take_for, take_markers,
-    target_list, validate_cut, webvtt,
+    parse_take_files, parse_target, project_overlay_svg, protected_windows, remove_target,
+    render_overlay, resize_still_clip, resolve_presentation, resolve_target, settled_opening_time,
+    source_to_output, still_duration_floor_ms, take_for, take_markers, target_list, validate_cut,
+    webvtt,
 };
 use serde_json::json;
 
@@ -271,7 +271,7 @@ fn composition_diagnostics_exact_ticks_and_webvtt() {
         clips,
     };
     let short_comp = compose(&short_cut, &short_takes).unwrap();
-    assert_eq!(plan_frames(&short_comp).unwrap().count, 1010);
+    assert_eq!(short_comp.output.frame_count, 1010);
 }
 
 #[test]

@@ -14,8 +14,14 @@
   "packageManager": "pnpm@12.21.0",
   "exports": {
     ".": {
-      "types": "./dist/core/index.d.ts",
-      "import": "./dist/core/index.js"
+      "node": {
+        "types": "./dist/core/index.d.ts",
+        "import": "./dist/core/node.js"
+      },
+      "default": {
+        "types": "./dist/core/index.d.ts",
+        "import": "./dist/core/index.js"
+      }
     },
     "./capture": {
       "types": "./dist/capture/index.d.ts",

@@ -1,13 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
 import {
-  MediaScaleSchema,
-  VideoMediaSchema,
   fps,
   type BoundFrame,
   type CodeMap,
   type EvidenceEvent,
   type JsonValue,
+  type MediaScale,
   type Provenance,
 } from '../core/index.ts';
 import { expect } from '../expect.ts';
@@ -107,6 +106,20 @@ function sanitizeWorkerMetadata(
   return Object.keys(cleaned).length ? cleaned : undefined;
 }
 
+function parseMediaScale(scale: number): MediaScale {
+  if (scale !== 1 && scale !== 2) {
+    throw new Error(`Invalid capture scale ${scale} (expected 1 or 2)`);
+  }
+  return scale;
+}
+
+function parseMediaDimension(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 2 || value > 16384) {
+    throw new Error(`Invalid capture ${label}: ${value} (expected integer in 2..=16384)`);
+  }
+  return value;
+}
+
 /**
  * Execute a video capture session over an active supervisor {@link RecordTransport}:
  * manages `CaptureClock`, arrival-time sync and 500 ms jitter guards, 30 Hz DOM region
@@ -121,9 +134,9 @@ export async function runVideoRecording(
 
   const initial = await options.host.sample(options.selectors);
   const { width, height, scale } = initial;
-  const deviceScaleFactor = MediaScaleSchema.parse(scale);
-  const nativeWidth = VideoMediaSchema.shape.width.parse(width * scale);
-  const nativeHeight = VideoMediaSchema.shape.height.parse(height * scale);
+  const deviceScaleFactor = parseMediaScale(scale);
+  const nativeWidth = parseMediaDimension(width * scale, 'width');
+  const nativeHeight = parseMediaDimension(height * scale, 'height');
 
   await transport.sendVideoStart({
     width: nativeWidth,
@@ -328,7 +341,7 @@ export async function runSnapshotRecording(
     file = captured.file ?? 'capture.png';
     width = captured.width;
     height = captured.height;
-    scale = MediaScaleSchema.parse(captured.scale);
+    scale = parseMediaScale(captured.scale);
     boxes = captured.boxes ?? {};
   } else {
     const page = options.page!;
@@ -340,7 +353,7 @@ export async function runSnapshotRecording(
     });
     image = await page.screenshot({ type: 'png' });
     file = 'capture.png';
-    scale = MediaScaleSchema.parse(sampled.scale);
+    scale = parseMediaScale(sampled.scale);
     const dims = readPngDimensions(image);
     width = dims?.width ?? Math.round(sampled.width * scale);
     height = dims?.height ?? Math.round(sampled.height * scale);

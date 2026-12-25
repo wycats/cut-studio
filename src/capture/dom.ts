@@ -1,7 +1,8 @@
 import type { Locator, Page } from 'playwright-core';
-import { NameSchema, type BoundFrame } from '../core/index.ts';
+import type { BoundFrame } from '../core/index.ts';
 import { expect } from '../expect.ts';
 import type { CaptureClock, CaptureSample, Selectors } from './cdp.ts';
+import { NameSchema } from './fixtures.ts';
 
 export interface PressTarget extends CaptureClock {
   press(x: number, y: number, at: number): void;

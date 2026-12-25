@@ -6,7 +6,7 @@ import {
   latencyWindows,
   overriddenRealtimeReasons,
   type Interval,
-} from '../../core.ts';
+} from '../../../core/index.ts';
 import { button, element, time } from '../../dom.ts';
 import { trackNames, type Track } from '../../policy.ts';
 import type { DerivedState } from '../../state/derive.ts';

@@ -1,12 +1,11 @@
 import { expect } from '../../expect.ts';
 import {
-  buildOverlayScene,
   canvas,
   palettes,
-  projectOverlaySvg,
+  renderOverlayWithLayout,
   settledOpeningTime,
   type Rect,
-} from '../core.ts';
+} from '../../core/index.ts';
 import { activeElement, element, focusStagePart, place, stagePartKey } from '../dom.ts';
 import { isStageFieldEditable, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
@@ -119,9 +118,7 @@ export function mountStage(
 
   function update(derived: DerivedState) {
     const view = derived.stageView;
-    const scene = buildOverlayScene(view);
-    const labels = scene.layoutMetrics;
-    const nextSvg = projectOverlaySvg(scene);
+    const { svg: nextSvg, layout: labels } = renderOverlayWithLayout(view);
 
     const mode = store.session.mode;
     const interactiveKey = `${activeTool(mode) ?? ''}|${isPlaying(mode)}|${store.session.textDraft?.field ?? ''}|${derived.presentation.editable.boundary}|${derived.frame.clipIndex}`;
