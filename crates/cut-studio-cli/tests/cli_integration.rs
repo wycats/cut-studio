@@ -1492,3 +1492,81 @@ fn validate_reports_realtime_override_warnings_and_enforces_strict_pacing() {
         "expected strict cut to fail validation"
     );
 }
+
+#[tokio::test]
+async fn http_get_loopback_handles_keepalive_content_length_and_chunked_without_eof() {
+    use cut_studio_cli::stage::http_get_loopback;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    // 1. Keep-alive server sending Content-Length across split writes and holding the socket open
+    //    (mirroring Chromium/Electron DevTools net::HttpServer ignoring Connection: close).
+    let cl_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cl_port = cl_listener.local_addr().unwrap().port();
+    let (cl_release_tx, cl_release_rx) = tokio::sync::oneshot::channel::<()>();
+    let cl_server = tokio::spawn(async move {
+        let (mut socket, _) = cl_listener.accept().await.unwrap();
+        let mut req = [0u8; 1024];
+        let _ = socket.read(&mut req).await.unwrap();
+        let body = br#"{"webSocketDebuggerUrl":"ws://127.0.0.1:19322/devtools/browser/abc"}"#;
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(headers.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        socket.write_all(&body[..20]).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        socket.write_all(&body[20..]).await.unwrap();
+        socket.flush().await.unwrap();
+        // Keep the connection open until the test completes.
+        let _ = cl_release_rx.await;
+    });
+
+    let cl_bytes = http_get_loopback(
+        &format!("http://127.0.0.1:{cl_port}"),
+        "/json/version",
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    let _ = cl_release_tx.send(());
+    cl_server.await.unwrap();
+    let cl_json: Value = serde_json::from_slice(&cl_bytes).unwrap();
+    assert_eq!(
+        cl_json["webSocketDebuggerUrl"],
+        "ws://127.0.0.1:19322/devtools/browser/abc"
+    );
+
+    // 2. Keep-alive server sending Transfer-Encoding: chunked without closing the socket.
+    let ch_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ch_port = ch_listener.local_addr().unwrap().port();
+    let (ch_release_tx, ch_release_rx) = tokio::sync::oneshot::channel::<()>();
+    let ch_server = tokio::spawn(async move {
+        let (mut socket, _) = ch_listener.accept().await.unwrap();
+        let mut req = [0u8; 1024];
+        let _ = socket.read(&mut req).await.unwrap();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"ok\":t\r\n")
+            .await
+            .unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        socket.write_all(b"4\r\nrue}\r\n0\r\n\r\n").await.unwrap();
+        socket.flush().await.unwrap();
+        let _ = ch_release_rx.await;
+    });
+
+    let ch_bytes = http_get_loopback(
+        &format!("http://127.0.0.1:{ch_port}"),
+        "/json/list",
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    let _ = ch_release_tx.send(());
+    ch_server.await.unwrap();
+    assert_eq!(ch_bytes, br#"{"ok":true}"#);
+}

@@ -596,6 +596,10 @@ impl NativeStageHost {
 }
 
 /// Minimal raw HTTP/1.1 GET client restricted strictly to loopback (`127.0.0.1:<port>`).
+///
+/// Chromium's DevTools HTTP server (`net::HttpServer`) ignores `Connection: close` and keeps the
+/// TCP connection open after sending `Content-Length` bytes, so this reader parses headers
+/// incrementally and stops as soon as the declared `Content-Length` (or terminating chunk) arrives.
 pub async fn http_get_loopback(url: &str, path: &str, req_timeout: Duration) -> Result<Vec<u8>> {
     let port = validate_loopback_endpoint(url)?;
     let addr = format!("127.0.0.1:{port}");
@@ -609,12 +613,20 @@ pub async fn http_get_loopback(url: &str, path: &str, req_timeout: Duration) -> 
         stream.flush().await?;
 
         let mut raw = Vec::new();
-        stream.read_to_end(&mut raw).await?;
+        let mut buf = [0u8; 4096];
+        let header_end = loop {
+            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+            let n = stream.read(&mut buf).await?;
+            if n == 0 {
+                return Err(CliError::Stage(
+                    "Malformed HTTP response from loopback endpoint".into(),
+                ));
+            }
+            raw.extend_from_slice(&buf[..n]);
+        };
 
-        let header_end = raw
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .ok_or_else(|| CliError::Stage("Malformed HTTP response from loopback endpoint".into()))?;
         let header_text = std::str::from_utf8(&raw[..header_end])
             .map_err(|_| CliError::Stage("Non-UTF8 HTTP headers from loopback endpoint".into()))?;
         let status_line = header_text.lines().next().unwrap_or("");
@@ -629,26 +641,57 @@ pub async fn http_get_loopback(url: &str, path: &str, req_timeout: Duration) -> 
             )));
         }
 
-        let is_chunked = header_text.lines().any(|line| {
-            line.to_ascii_lowercase()
-                .starts_with("transfer-encoding:")
-                && line.to_ascii_lowercase().contains("chunked")
-        });
-
-        let body_bytes = &raw[header_end + 4..];
-        if !is_chunked {
-            return Ok(body_bytes.to_vec());
+        let mut content_length: Option<usize> = None;
+        let mut is_chunked = false;
+        for line in header_text.lines().skip(1) {
+            let lower = line.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("content-length:") {
+                content_length = rest.trim().parse::<usize>().ok();
+            } else if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+                is_chunked = true;
+            }
         }
 
-        decode_chunked_body(body_bytes)
+        let body_start = header_end + 4;
+        if is_chunked {
+            loop {
+                if let Some(decoded) = try_decode_chunked_body(&raw[body_start..])? {
+                    return Ok(decoded);
+                }
+                let n = stream.read(&mut buf).await?;
+                if n == 0 {
+                    return Err(CliError::Stage("Truncated chunked HTTP body".into()));
+                }
+                raw.extend_from_slice(&buf[..n]);
+            }
+        }
+
+        if let Some(expected_len) = content_length {
+            while raw.len() - body_start < expected_len {
+                let n = stream.read(&mut buf).await?;
+                if n == 0 {
+                    return Err(CliError::Stage(
+                        "Truncated HTTP body from loopback endpoint".into(),
+                    ));
+                }
+                raw.extend_from_slice(&buf[..n]);
+            }
+            return Ok(raw[body_start..body_start + expected_len].to_vec());
+        }
+
+        stream.read_to_end(&mut raw).await?;
+        Ok(raw[body_start..].to_vec())
     })
     .await
     .map_err(|_| CliError::Stage(format!("Timed out fetching {url}{path}")))?
 }
 
-fn decode_chunked_body(mut input: &[u8]) -> Result<Vec<u8>> {
+fn try_decode_chunked_body(mut input: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut out = Vec::new();
-    while let Some(crlf) = input.windows(2).position(|w| w == b"\r\n") {
+    loop {
+        let Some(crlf) = input.windows(2).position(|w| w == b"\r\n") else {
+            return Ok(None);
+        };
         let size_line = std::str::from_utf8(&input[..crlf])
             .map_err(|_| CliError::Stage("Invalid chunked size line".into()))?;
         let size_hex = size_line.split(';').next().unwrap_or("").trim();
@@ -656,15 +699,21 @@ fn decode_chunked_body(mut input: &[u8]) -> Result<Vec<u8>> {
             .map_err(|_| CliError::Stage("Invalid hex chunk size".into()))?;
         input = &input[crlf + 2..];
         if size == 0 {
-            break;
+            // Wait for the terminating CRLF (or trailer CRLFCRLF).
+            if input.starts_with(b"\r\n") || input.windows(4).any(|w| w == b"\r\n\r\n") {
+                return Ok(Some(out));
+            }
+            return Ok(None);
         }
         if input.len() < size + 2 {
-            return Err(CliError::Stage("Truncated chunked HTTP body".into()));
+            return Ok(None);
+        }
+        if &input[size..size + 2] != b"\r\n" {
+            return Err(CliError::Stage("Malformed chunked HTTP terminator".into()));
         }
         out.extend_from_slice(&input[..size]);
         input = &input[size + 2..];
     }
-    Ok(out)
 }
 
 struct CdpClient {
@@ -1136,6 +1185,7 @@ pub struct StageManager {
     pub profiles: IndexMap<String, VscodeProfileConfig>,
     host: Arc<dyn StageHost>,
     startup_timeout: Duration,
+    stop_timeout: Duration,
     poll_interval: Duration,
 }
 
@@ -1179,6 +1229,7 @@ impl StageManager {
             profiles: cfg.profiles.clone(),
             host,
             startup_timeout: Duration::from_secs(45),
+            stop_timeout: Duration::from_secs(30),
             poll_interval: Duration::from_millis(250),
         })
     }
@@ -1288,11 +1339,26 @@ impl StageManager {
         }
 
         self.host.stop(pid).await?;
-        for _ in 0..50 {
+        let started = Instant::now();
+        let deadline = started + self.stop_timeout;
+        let retry_at = started + self.stop_timeout / 3;
+        let mut retried = false;
+
+        while Instant::now() < deadline {
             if !self.host.running(pid, &user_data).await? {
                 return Ok(());
             }
-            sleep(Duration::from_millis(200)).await;
+            if !retried && Instant::now() >= retry_at {
+                retried = true;
+                // Electron on macOS can defer or drop an early SIGTERM during startup/focus handoff;
+                // send one follow-up SIGTERM if the process is still alive after the initial grace window.
+                let _ = self.host.stop(pid).await;
+            }
+            sleep(self.poll_interval).await;
+        }
+
+        if !self.host.running(pid, &user_data).await? {
+            return Ok(());
         }
 
         Err(CliError::Stage(
