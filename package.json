@@ -1,6 +1,6 @@
 {
   "name": "cut-studio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Reproducible demo recording Capture SDK and core timeline/schema library for the native cut-studio CLI.",
   "license": "MIT",
   "repository": {

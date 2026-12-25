@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "cut-studio-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "clap",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "cut-studio-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "parley",
  "serde",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "cut-studio-media"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cut-studio-core",
  "fast_image_resize",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "cut-studio-wasm"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cut-studio-core",
  "serde",
