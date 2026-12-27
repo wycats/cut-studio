@@ -1,0 +1,160 @@
+name: Publish Homebrew Formula
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify GitHub App token and push access to wycats/homebrew-tap without modifying the tap"
+        type: boolean
+        default: true
+      tag:
+        description: "Release tag (e.g. v0.4.0) to publish *.rb from GitHub Releases when dry_run is false"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-homebrew-${{ github.event.workflow_run.head_branch || inputs.tag || 'dispatch' }}
+  cancel-in-progress: false
+
+jobs:
+  publish-homebrew-formula:
+    runs-on: "ubuntu-22.04"
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    steps:
+      - name: Resolve release tag and eligibility
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_TAG: ${{ github.event.workflow_run.head_branch }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          tag="$WORKFLOW_TAG"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$DISPATCH_TAG"
+          fi
+
+          if [ -z "$tag" ]; then
+            echo "Missing release tag (provide inputs.tag when running with dry_run=false)."
+            exit 1
+          fi
+
+          meta="$(gh release view "$tag" --repo "${{ github.repository }}" --json isDraft,isPrerelease,assets)"
+          is_draft="$(echo "$meta" | jq -r '.isDraft')"
+          is_prerelease="$(echo "$meta" | jq -r '.isPrerelease')"
+          has_formula="$(echo "$meta" | jq -r '[.assets[].name | endswith(".rb")] | any')"
+
+          if [ "$is_draft" = "true" ] || [ "$is_prerelease" = "true" ]; then
+            echo "Skipping Homebrew publish for draft/prerelease tag $tag."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$has_formula" != "true" ]; then
+            echo "Release $tag has no .rb formula asset; skipping."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          echo "dry_run=false" >> "$GITHUB_OUTPUT"
+
+      - name: Mint short-lived GitHub App token for wycats/homebrew-tap
+        id: app-token
+        if: ${{ steps.release.outputs.should_publish == 'true' || steps.release.outputs.dry_run == 'true' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.HOMEBREW_TAP_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: wycats
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - name: Checkout wycats/homebrew-tap
+        if: ${{ steps.release.outputs.should_publish == 'true' || steps.release.outputs.dry_run == 'true' }}
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: true
+          repository: "wycats/homebrew-tap"
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Verify GitHub App push permissions (dry-run)
+        if: ${{ steps.release.outputs.dry_run == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git push --dry-run origin HEAD:main
+          gh api repos/wycats/homebrew-tap --jq '{full_name, permissions}'
+          echo "Verified GitHub App token (${{ steps.app-token.outputs.app-slug }}) has write access to wycats/homebrew-tap."
+
+      - name: Download formula from GitHub Release and push to tap
+        if: ${{ steps.release.outputs.should_publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p Formula "$RUNNER_TEMP/formulae"
+          rm -rf "$RUNNER_TEMP/formulae"/*.rb
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "*.rb" --dir "$RUNNER_TEMP/formulae" --clobber
+
+          bot_id="$(GH_TOKEN="$APP_TOKEN" gh api "users/${APP_SLUG}[bot]" --jq .id 2>/dev/null || echo "")"
+          if [ -n "$bot_id" ]; then
+            git config --global user.name "${APP_SLUG}[bot]"
+            git config --global user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config --global user.name "github-actions[bot]"
+            git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
+
+          export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          brew update
+
+          version="${TAG#v}"
+          committed=0
+          for src in "$RUNNER_TEMP/formulae"/*.rb; do
+            [ -f "$src" ] || continue
+            filename="$(basename "$src")"
+            name="${filename%.rb}"
+            dest="Formula/${filename}"
+
+            cp "$src" "$dest"
+            # Avoid reformatting user-provided data such as the app description and homepage.
+            brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "$dest" || true
+
+            git add "$dest"
+            if ! git diff --cached --quiet; then
+              git commit -m "${name} ${version}"
+              committed=1
+            fi
+          done
+
+          if [ "$committed" -eq 1 ]; then
+            git push
+          else
+            echo "Formula files already up to date for ${TAG}; nothing to push."
+          fi

@@ -9,10 +9,9 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "powershell", "homebrew"]
-# A GitHub repo to push Homebrew formulas to
+# A GitHub repo to push Homebrew formulas to (published via .github/workflows/publish-homebrew.yml
+# using a zero-expiry GitHub App token after Release completes)
 tap = "wycats/homebrew-tap"
-# Publish Homebrew formula to wycats/homebrew-tap on release (requires HOMEBREW_TAP_TOKEN secret)
-publish-jobs = ["homebrew"]
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = [
   "aarch64-apple-darwin",
