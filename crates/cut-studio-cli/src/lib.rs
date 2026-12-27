@@ -13,11 +13,15 @@ pub mod studio;
 
 use std::env;
 use std::fs;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 use cut_studio_core::{CompositionDiagnostic, compose};
-use cut_studio_media::{ExportOptions, export_composition};
+use cut_studio_media::{ExportOptions, ExportProgress, export_composition};
 
 use crate::config::{
     EnvOverrides, load_project_config, require_config, resolve_cli_path, resolve_project_paths,
@@ -450,12 +454,74 @@ pub async fn run_cli_in(cli: Cli, cwd: &Path) -> Result<()> {
             print_diagnostics(&composition.diagnostics);
 
             let (media_paths, _temp_guards) = store.materialize_media_paths(&composition).await?;
+            let is_tty = std::io::stderr().is_terminal();
+            let cut_label = paths.default_cut.clone();
+            let last_milestone = Arc::new(AtomicU64::new(0));
+            let progress_cb = Arc::new(move |p: ExportProgress| {
+                let pct = (p.frames_done * 100)
+                    .checked_div(p.total_frames)
+                    .unwrap_or(100);
+                let secs = p.elapsed.as_secs_f64();
+                let fps = if secs > 0.05 {
+                    (p.frames_done as f64) / secs
+                } else {
+                    0.0
+                };
+                if is_tty {
+                    let eta_str = if fps > 0.5 && p.frames_done < p.total_frames {
+                        let rem = ((p.total_frames - p.frames_done) as f64 / fps).ceil() as u64;
+                        format!(", ETA {rem}s")
+                    } else {
+                        String::new()
+                    };
+                    let mut err = std::io::stderr().lock();
+                    let _ = write!(
+                        err,
+                        "\r\x1b[2KExporting {cut_label}: {}/{} frames ({pct}%, {:.0} fps{eta_str})",
+                        p.frames_done, p.total_frames, fps
+                    );
+                    let _ = err.flush();
+                } else {
+                    let milestone = (pct / 25) * 25;
+                    let prev = last_milestone.load(Ordering::Relaxed);
+                    if milestone > prev && milestone < 100 && p.total_frames >= 120 {
+                        last_milestone.store(milestone, Ordering::Relaxed);
+                        eprintln!(
+                            "Exporting {cut_label}: {}/{} frames ({pct}%, {:.0} fps)",
+                            p.frames_done, p.total_frames, fps
+                        );
+                    }
+                }
+            });
+
+            let started = Instant::now();
             let export_opts = ExportOptions {
                 vtt_output: Some(vtt_output),
+                on_progress: Some(progress_cb),
                 ..ExportOptions::default()
             };
-            export_composition(&composition, &media_paths, &output, &export_opts)?;
-            println!("Rendered {} and WebVTT sidecar", output.display());
+            let export_result =
+                export_composition(&composition, &media_paths, &output, &export_opts);
+            if is_tty {
+                let mut err = std::io::stderr().lock();
+                let _ = write!(err, "\r\x1b[2K");
+                let _ = err.flush();
+            }
+            let result = export_result?;
+            let elapsed = started.elapsed().as_secs_f64();
+            let avg_fps = if elapsed > 0.001 {
+                (result.frame_count as f64) / elapsed
+            } else {
+                0.0
+            };
+            println!(
+                "Rendered {} and WebVTT sidecar ({} frames in {:.1}s, {:.0} fps, {})",
+                output.display(),
+                result.frame_count,
+                elapsed,
+                avg_fps,
+                result.encoder_backend
+            );
             Ok(())
         }
 

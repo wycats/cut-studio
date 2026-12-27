@@ -10,6 +10,7 @@ import {
   resolveFixturePath,
   web,
   type CaptureHost,
+  type RecordTransport,
 } from '../src/capture/index.ts';
 import { runVideoRecording } from '../src/capture/record.ts';
 import { createMemoryRecordTransport } from './helpers.ts';
@@ -79,6 +80,12 @@ describe('capture SDK helpers', () => {
     await expect(loadFixture({ schema: fixtureSchema }, tempDir, undefined)).rejects.toThrow(
       /cut-studio\.toml/,
     );
+  });
+
+  it('exports RecordTransport from cut-studio/capture for downstream test harnesses', () => {
+    const { transport } = createMemoryRecordTransport({ sceneId: 'export-check' });
+    const typed: RecordTransport = transport;
+    expect(typeof typed.sendFrame).toBe('function');
   });
 
   it('requires an active native cut-studio IPC supervisor when executing a scene directly', async () => {

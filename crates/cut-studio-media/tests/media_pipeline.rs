@@ -674,6 +674,7 @@ fn export_composition_across_backends_with_psnr_and_ffprobe() {
             &ExportOptions {
                 backend,
                 vtt_output: Some(out_vtt.clone()),
+                ..ExportOptions::default()
             },
         )
         .unwrap();
@@ -1058,6 +1059,165 @@ fn mp4_source_rejects_non_30fps_drop_frame_rate() {
         err.to_string().contains("30 fps"),
         "unexpected error message: {err}"
     );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn compiled_overlay_matches_dense_compositor_and_nv12_handles_odd_dimensions() {
+    // 1. CompiledOverlay sparse runs must match dense premultiplied compositing byte-for-byte.
+    let mut base_dense = vec![0u8; 32 * 4];
+    for (idx, px) in base_dense.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *px = [(idx * 7) as u8, (idx * 13) as u8, (idx * 19) as u8, 255];
+    }
+    let mut base_compiled = base_dense.clone();
+
+    let mut overlay = vec![0u8; 32 * 4];
+    // Transparent run: 0..6, opaque run: 6..12, semi-transparent run: 12..20, transparent: 20..26, mixed: 26..32
+    for (idx, px) in overlay.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *px = match idx {
+            0..=5 | 20..=25 => [0, 0, 0, 0],
+            6..=11 | 28..=29 => [200, 100, 50, 255],
+            _ => {
+                let a = ((idx * 17) % 253 + 1) as u8;
+                [a / 2, a / 3, a / 4, a]
+            }
+        };
+    }
+
+    cut_studio_media::composite_premul_over_opaque(&mut base_dense, &overlay).unwrap();
+    let compiled = cut_studio_media::CompiledOverlay::from_premul_rgba(overlay).unwrap();
+    compiled.composite_over_opaque(&mut base_compiled).unwrap();
+    assert_eq!(base_compiled, base_dense);
+
+    // 2. Nv12Image::from_strided + convert_into must support padded strides and odd dimensions.
+    let w = 7u32;
+    let h = 5u32;
+    let y_stride = 16usize;
+    let uv_stride = 16usize;
+    let mut y_plane = vec![0u8; y_stride * (h as usize)];
+    let mut uv_plane = vec![128u8; uv_stride * (h as usize).div_ceil(2)];
+    for row in 0..(h as usize) {
+        for col in 0..(w as usize) {
+            y_plane[row * y_stride + col] = (32 + row * 30 + col * 10) as u8;
+        }
+    }
+    for crow in 0..(h as usize).div_ceil(2) {
+        for ccol in 0..(w as usize).div_ceil(2) {
+            uv_plane[crow * uv_stride + ccol * 2] = (90 + crow * 25 + ccol * 12) as u8;
+            uv_plane[crow * uv_stride + ccol * 2 + 1] = (170 - crow * 20 - ccol * 8) as u8;
+        }
+    }
+
+    for colorimetry in [Colorimetry::Bt709, Colorimetry::Bt601] {
+        let direct = cut_studio_media::nv12_to_rgba(
+            colorimetry,
+            &y_plane,
+            &uv_plane,
+            y_stride,
+            uv_stride,
+            w,
+            h,
+        )
+        .unwrap();
+        let nv12 = cut_studio_media::Nv12Image::from_strided(
+            colorimetry,
+            &y_plane,
+            &uv_plane,
+            y_stride,
+            uv_stride,
+            w,
+            h,
+        )
+        .unwrap();
+        let mut scratch = RgbaImage {
+            width: 0,
+            height: 0,
+            data: Vec::new(),
+        };
+        nv12.convert_into(&mut scratch).unwrap();
+        assert_eq!(scratch, direct);
+    }
+}
+
+#[test]
+fn pipelined_export_reports_monotonic_progress_and_matches_sequential_output() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = temp_dir("pipelined-progress");
+    let (sample_take, sample_svg) = load_sample_take();
+
+    let mut clip = initial_clip("studio@example", &sample_take, None).unwrap();
+    clip.compression.clear();
+    clip.spotlights.clear();
+    clip.punches.clear();
+    clip.captions = vec![CaptionSpan {
+        start_ms: 0,
+        end_ms: 800,
+        text: "Parallel frame pipeline check".to_string(),
+    }];
+    clip.duration_ms = Some(1000);
+
+    let mut takes = Takes::new();
+    takes.insert("studio@example".to_string(), sample_take);
+    let mut cut = CutManifest {
+        schema_version: 1,
+        inset: 0.88,
+        clips: vec![clip],
+    };
+    cut.normalize().unwrap();
+
+    let comp = compose(&cut, &takes).unwrap();
+    let media_paths = BTreeMap::from([("studio@example".to_string(), sample_svg)]);
+
+    let seq_mp4 = dir.join("seq.mp4");
+    let par_mp4 = dir.join("par.mp4");
+    let events: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_cb = Arc::clone(&events);
+
+    let seq_res = export_composition(
+        &comp,
+        &media_paths,
+        &seq_mp4,
+        &ExportOptions {
+            backend: EncoderBackend::OpenH264,
+            workers: Some(1),
+            ..ExportOptions::default()
+        },
+    )
+    .unwrap();
+
+    let par_res = export_composition(
+        &comp,
+        &media_paths,
+        &par_mp4,
+        &ExportOptions {
+            backend: EncoderBackend::OpenH264,
+            workers: Some(4),
+            on_progress: Some(Arc::new(move |p| {
+                events_cb
+                    .lock()
+                    .unwrap()
+                    .push((p.frames_done, p.total_frames));
+            })),
+            ..ExportOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(par_res.frame_count, seq_res.frame_count);
+    assert_eq!(par_res.overlay_renders, seq_res.overlay_renders);
+    assert_eq!(fs::read(&par_mp4).unwrap(), fs::read(&seq_mp4).unwrap());
+
+    let progress = events.lock().unwrap();
+    assert!(!progress.is_empty(), "expected progress callbacks");
+    assert_eq!(
+        progress.last().copied(),
+        Some((comp.output.frame_count, comp.output.frame_count))
+    );
+    for pair in progress.windows(2) {
+        assert!(pair[1].0 >= pair[0].0, "progress must be monotonic");
+    }
 
     let _ = fs::remove_dir_all(&dir);
 }

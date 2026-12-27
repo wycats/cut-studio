@@ -7,6 +7,14 @@
  * @category Packages
  */
 export * from './scene-types.ts';
+export type {
+  CommitMessage,
+  EvidenceMessage,
+  RecordTransport,
+  ResultMessage,
+  SnapshotHeader,
+  VideoStartMessage,
+} from './ipc-client.ts';
 export * from './cdp.ts';
 export * from './dom.ts';
 export * from './code.ts';

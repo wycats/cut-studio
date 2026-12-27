@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use cut_studio_core::{FPS, VideoMedia};
 use muxide::api::{Muxer, MuxerBuilder, VideoCodec};
 use re_mp4::{Mp4, TrackKind};
 
 use crate::codec::{
-    AvccConfig, DecodedFrame, EncodedPacket, H264Decoder, create_decoder,
+    AvccConfig, DecodedFrame, DecodedPicture, EncodedPacket, H264Decoder, create_decoder,
     extract_sps_pps_from_annex_b,
 };
 use crate::color::{Colorimetry, RgbaImage};
@@ -239,6 +240,7 @@ impl Mp4Source {
             reorder_buf: BTreeMap::new(),
             display_queue: VecDeque::new(),
             current: None,
+            current_rgba: None,
         })
     }
 }
@@ -251,9 +253,10 @@ pub struct Mp4FrameStream<'a> {
     sample_cursor: usize,
     flushed: bool,
     next_display_idx: usize,
-    reorder_buf: BTreeMap<i64, RgbaImage>,
-    display_queue: VecDeque<RgbaImage>,
-    current: Option<(usize, RgbaImage)>,
+    reorder_buf: BTreeMap<i64, DecodedPicture>,
+    display_queue: VecDeque<DecodedPicture>,
+    current: Option<(usize, Arc<DecodedPicture>)>,
+    current_rgba: Option<(usize, RgbaImage)>,
 }
 
 impl<'a> Mp4FrameStream<'a> {
@@ -261,6 +264,26 @@ impl<'a> Mp4FrameStream<'a> {
     /// (dropping skipped intermediate frames) or rewinding cleanly if `target_idx` precedes
     /// the current cursor.
     pub fn frame_at(&mut self, target_idx: usize) -> Result<&RgbaImage> {
+        self.advance_to(target_idx)?;
+        if let Some((idx, _)) = &self.current_rgba
+            && *idx == target_idx
+        {
+            return Ok(&self.current_rgba.as_ref().unwrap().1);
+        }
+        let rgba = self.current.as_ref().unwrap().1.to_rgba()?;
+        self.current_rgba = Some((target_idx, rgba));
+        Ok(&self.current_rgba.as_ref().unwrap().1)
+    }
+
+    /// Return the decoded picture (RGBA or compact NV12) at presentation index `target_idx` as a
+    /// shared [`Arc<DecodedPicture>`] so concurrent export workers can perform NV12 -> RGBA
+    /// conversion and scaling in parallel without copying.
+    pub fn picture_at_arc(&mut self, target_idx: usize) -> Result<Arc<DecodedPicture>> {
+        self.advance_to(target_idx)?;
+        Ok(Arc::clone(&self.current.as_ref().unwrap().1))
+    }
+
+    fn advance_to(&mut self, target_idx: usize) -> Result<()> {
         let total = self.sorted_cts.len();
         if target_idx >= total {
             return Err(MediaError::Mp4Demux(format!(
@@ -270,7 +293,7 @@ impl<'a> Mp4FrameStream<'a> {
 
         if let Some((cur_idx, _)) = &self.current {
             if *cur_idx == target_idx {
-                return Ok(&self.current.as_ref().unwrap().1);
+                return Ok(());
             }
             if *cur_idx > target_idx {
                 self.reset()?;
@@ -283,15 +306,16 @@ impl<'a> Mp4FrameStream<'a> {
             .is_none_or(|(cur_idx, _)| *cur_idx < target_idx)
         {
             let next_idx = self.next_display_idx;
-            let frame = self.next_display_frame()?.ok_or_else(|| {
+            let frame = self.next_display_picture()?.ok_or_else(|| {
                 MediaError::Mp4Demux(format!(
                     "video stream ended early at frame {next_idx} before target frame {target_idx}"
                 ))
             })?;
-            self.current = Some((next_idx, frame));
+            self.current = Some((next_idx, Arc::new(frame)));
+            self.current_rgba = None;
         }
 
-        Ok(&self.current.as_ref().unwrap().1)
+        Ok(())
     }
 
     fn reset(&mut self) -> Result<()> {
@@ -307,10 +331,11 @@ impl<'a> Mp4FrameStream<'a> {
         self.reorder_buf.clear();
         self.display_queue.clear();
         self.current = None;
+        self.current_rgba = None;
         Ok(())
     }
 
-    fn next_display_frame(&mut self) -> Result<Option<RgbaImage>> {
+    fn next_display_picture(&mut self) -> Result<Option<DecodedPicture>> {
         if self.next_display_idx >= self.sorted_cts.len() {
             return Ok(None);
         }
@@ -338,14 +363,14 @@ impl<'a> Mp4FrameStream<'a> {
                     })?;
                     let batch = self
                         .decoder
-                        .decode_avcc_sample(payload, sample.composition_timestamp)?;
+                        .decode_avcc_sample_pictures(payload, sample.composition_timestamp)?;
                     for f in batch {
-                        self.display_queue.push_back(f.rgba);
+                        self.display_queue.push_back(f.picture);
                     }
                 } else if !self.flushed {
                     self.flushed = true;
-                    for f in self.decoder.flush()? {
-                        self.display_queue.push_back(f.rgba);
+                    for f in self.decoder.flush_pictures()? {
+                        self.display_queue.push_back(f.picture);
                     }
                 } else {
                     return Ok(None);
@@ -380,14 +405,14 @@ impl<'a> Mp4FrameStream<'a> {
                 })?;
                 let batch = self
                     .decoder
-                    .decode_avcc_sample(payload, sample.composition_timestamp)?;
+                    .decode_avcc_sample_pictures(payload, sample.composition_timestamp)?;
                 for f in batch {
-                    self.reorder_buf.insert(f.pts, f.rgba);
+                    self.reorder_buf.insert(f.pts, f.picture);
                 }
             } else if !self.flushed {
                 self.flushed = true;
-                for f in self.decoder.flush()? {
-                    self.reorder_buf.insert(f.pts, f.rgba);
+                for f in self.decoder.flush_pictures()? {
+                    self.reorder_buf.insert(f.pts, f.picture);
                 }
             } else {
                 // Fallback if a non-standard stream had duplicate/shifted PTS values: emit earliest.
