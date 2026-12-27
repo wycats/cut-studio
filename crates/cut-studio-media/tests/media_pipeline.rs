@@ -1221,3 +1221,63 @@ fn pipelined_export_reports_monotonic_progress_and_matches_sequential_output() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn frame_scaler_preserves_alpha_aware_edges_for_transparent_png_inputs() {
+    // Left half: opaque pure white; right half: fully transparent pure red `[255, 0, 0, 0]`.
+    // Alpha-aware Lanczos3 premultiplies transparent pixels to 0 so red never bleeds into the
+    // visible white edge when downscaling.
+    let w = 64u32;
+    let h = 32u32;
+    let mut data = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..(h as usize) {
+        for x in 0..(w as usize) {
+            let p = (y * (w as usize) + x) * 4;
+            if x < (w as usize) / 2 {
+                data[p..p + 4].copy_from_slice(&[255, 255, 255, 255]);
+            } else {
+                data[p..p + 4].copy_from_slice(&[255, 0, 0, 0]);
+            }
+        }
+    }
+    let src = RgbaImage::new(w, h, data).unwrap();
+    let mut canvas = RgbaImage::solid(32, 16, [0, 0, 0, 255]).unwrap();
+    let mut scaler = cut_studio_media::FrameScaler::new();
+
+    scaler
+        .composite_viewport(
+            &src,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(w),
+                height: f64::from(h),
+            },
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 32.0,
+                height: 16.0,
+            },
+            1,
+            &mut canvas,
+        )
+        .unwrap();
+
+    // Every visible pixel (alpha > 0) along the boundary row must stay neutral white (R ≈ G ≈ B),
+    // never picking up a red fringe from the transparent pixels.
+    let row = 8usize;
+    for x in 0..32usize {
+        let p = (row * 32 + x) * 4;
+        if canvas.data[p + 3] > 0 {
+            let r = canvas.data[p];
+            let g = canvas.data[p + 1];
+            let b = canvas.data[p + 2];
+            assert!(
+                r.abs_diff(g) <= 2 && r.abs_diff(b) <= 2,
+                "transparent RGB bled into visible pixel x={x}: rgba={:?}",
+                &canvas.data[p..p + 4]
+            );
+        }
+    }
+}

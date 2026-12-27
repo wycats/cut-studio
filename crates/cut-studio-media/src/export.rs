@@ -67,7 +67,10 @@ pub struct ExportResult {
 }
 
 enum VerifiedTakeMedia {
-    Still(Arc<DecodedPicture>),
+    Still {
+        picture: Arc<DecodedPicture>,
+        opaque: bool,
+    },
     Video {
         source: Box<Mp4Source>,
         frame_count: u64,
@@ -104,6 +107,7 @@ enum FrameJobKind {
     },
     Viewport {
         source: Arc<DecodedPicture>,
+        opaque: bool,
         crop: Rect,
         viewport: Rect,
     },
@@ -222,6 +226,7 @@ fn render_job_into_canvas(
         }
         FrameJobKind::Viewport {
             source,
+            opaque,
             crop,
             viewport,
         } => {
@@ -232,7 +237,11 @@ fn render_job_into_canvas(
                     decode_scratch
                 }
             };
-            scaler.composite_viewport(src_rgba, *crop, *viewport, scale, canvas)?;
+            if *opaque {
+                scaler.composite_viewport_opaque(src_rgba, *crop, *viewport, scale, canvas)?;
+            } else {
+                scaler.composite_viewport(src_rgba, *crop, *viewport, scale, canvas)?;
+            }
             job.overlay.composite_over_opaque(&mut canvas.data)?;
         }
     }
@@ -318,11 +327,18 @@ pub fn export_composition(
                 }
             }
             Media::Still(still) => {
-                let img = match still.file {
-                    StillFile::Png => load_png_rgba(path)?,
+                let (img, opaque) = match still.file {
+                    StillFile::Png => {
+                        let img = load_png_rgba(path)?;
+                        let opaque = img.data.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
+                        (img, opaque)
+                    }
                     StillFile::Svg => {
                         let svg_bytes = fs::read(path)?;
-                        rasterize_svg_rgba(&svg_bytes, still.width, still.height)?
+                        (
+                            rasterize_svg_rgba(&svg_bytes, still.width, still.height)?,
+                            true,
+                        )
                     }
                 };
                 if img.width != still.width || img.height != still.height {
@@ -334,7 +350,10 @@ pub fn export_composition(
                         ),
                     });
                 }
-                VerifiedTakeMedia::Still(Arc::new(DecodedPicture::Rgba(img)))
+                VerifiedTakeMedia::Still {
+                    picture: Arc::new(DecodedPicture::Rgba(img)),
+                    opaque,
+                }
             }
         };
 
@@ -411,7 +430,7 @@ impl<'a> ActiveVideoStream<'a> {
         verified_media: &'a BTreeMap<String, VerifiedTakeMedia>,
         take_key: &str,
         source_ms: f64,
-    ) -> Result<(usize, Arc<DecodedPicture>)> {
+    ) -> Result<(usize, Arc<DecodedPicture>, bool)> {
         let Some(media) = verified_media.get(take_key) else {
             return Err(MediaError::MissingMediaFile {
                 take: take_key.to_string(),
@@ -420,7 +439,9 @@ impl<'a> ActiveVideoStream<'a> {
         };
 
         match media {
-            VerifiedTakeMedia::Still(img) => Ok((0usize, Arc::clone(img))),
+            VerifiedTakeMedia::Still { picture, opaque } => {
+                Ok((0usize, Arc::clone(picture), *opaque))
+            }
             VerifiedTakeMedia::Video {
                 source,
                 frame_count,
@@ -445,7 +466,7 @@ impl<'a> ActiveVideoStream<'a> {
 
                 let active = slot.as_mut().unwrap();
                 let clamped = clamped.min((active.frame_count as usize).saturating_sub(1));
-                Ok((clamped, active.stream.picture_at_arc(clamped)?))
+                Ok((clamped, active.stream.picture_at_arc(clamped)?, true))
             }
         }
     }
@@ -503,7 +524,7 @@ fn export_frames_sequential(
                 FrameJobKind::Chapter { paper },
             )
         } else {
-            let (source_idx, source_arc) = ActiveVideoStream::picture_for(
+            let (source_idx, source_arc, opaque) = ActiveVideoStream::picture_for(
                 &mut active_stream,
                 verified_media,
                 &state.take,
@@ -520,6 +541,7 @@ fn export_frames_sequential(
                 },
                 FrameJobKind::Viewport {
                     source: source_arc,
+                    opaque,
                     crop: state.crop,
                     viewport: state.viewport,
                 },
@@ -640,7 +662,7 @@ fn export_frames_pipelined(
                             });
                         }
                     } else {
-                        let (source_idx, source_arc) = ActiveVideoStream::picture_for(
+                        let (source_idx, source_arc, opaque) = ActiveVideoStream::picture_for(
                             &mut active_stream,
                             verified_media,
                             &state.take,
@@ -662,6 +684,7 @@ fn export_frames_pipelined(
                                 frame_idx,
                                 kind: FrameJobKind::Viewport {
                                     source: source_arc,
+                                    opaque,
                                     crop: state.crop,
                                     viewport: state.viewport,
                                 },

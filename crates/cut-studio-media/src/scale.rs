@@ -25,8 +25,9 @@ impl FrameScaler {
         }
     }
 
-    /// Crop `crop` (in source pixels) from `src`, scale with Lanczos3 to the scaled `viewport`
-    /// dimensions (`viewport * scale`), and blit onto `canvas` at `(viewport.x * scale, viewport.y * scale)`.
+    /// Crop `crop` (in source pixels) from `src`, scale with alpha-aware Lanczos3 to the scaled
+    /// `viewport` dimensions (`viewport * scale`), and blit onto `canvas` at
+    /// `(viewport.x * scale, viewport.y * scale)`.
     pub fn composite_viewport(
         &mut self,
         src: &RgbaImage,
@@ -34,6 +35,32 @@ impl FrameScaler {
         viewport: Rect,
         scale: u32,
         canvas: &mut RgbaImage,
+    ) -> Result<()> {
+        self.composite_viewport_inner(src, crop, viewport, scale, canvas, true)
+    }
+
+    /// Like [`Self::composite_viewport`] for sources already verified to be fully opaque
+    /// (`alpha == 255` everywhere, such as decoded video frames and flattened stills), skipping
+    /// premultiply/divide alpha passes for faster SIMD scaling.
+    pub fn composite_viewport_opaque(
+        &mut self,
+        src: &RgbaImage,
+        crop: Rect,
+        viewport: Rect,
+        scale: u32,
+        canvas: &mut RgbaImage,
+    ) -> Result<()> {
+        self.composite_viewport_inner(src, crop, viewport, scale, canvas, false)
+    }
+
+    fn composite_viewport_inner(
+        &mut self,
+        src: &RgbaImage,
+        crop: Rect,
+        viewport: Rect,
+        scale: u32,
+        canvas: &mut RgbaImage,
+        use_alpha: bool,
     ) -> Result<()> {
         let s = f64::from(scale.max(1));
         let dst_x = (viewport.x * s).round().max(0.0) as u32;
@@ -84,11 +111,9 @@ impl FrameScaler {
         }
         let scaled = self.scratch.as_mut().unwrap();
 
-        // Source video and still frames are opaque (alpha = 255), so disabling premultiply/divide
-        // avoids two full-frame passes per tick with identical RGB output.
         let options = ResizeOptions::new()
             .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
-            .use_alpha(false)
+            .use_alpha(use_alpha)
             .crop(crop_x, crop_y, crop_w, crop_h);
 
         self.resizer
