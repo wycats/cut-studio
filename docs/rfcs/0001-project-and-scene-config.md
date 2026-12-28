@@ -1,6 +1,7 @@
 ---
 title: "RFC 0001: Project and Scene Configuration"
 category: RFCs
+stage: recommended
 ---
 
 # RFC 0001: Project and Scene Configuration

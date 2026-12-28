@@ -37,10 +37,10 @@ use objc2_video_toolbox::{
 };
 
 use crate::codec::{
-    AvccConfig, DecodedFrame, EncodeMode, EncodedPacket, EncoderConfig, H264Decoder, H264Encoder,
-    avcc_sample_to_annex_b,
+    AvccConfig, DecodedFrame, DecodedPicture, DecodedPictureFrame, EncodeMode, EncodedPacket,
+    EncoderConfig, H264Decoder, H264Encoder, avcc_sample_to_annex_b,
 };
-use crate::color::{Colorimetry, nv12_to_rgba};
+use crate::color::{Colorimetry, Nv12Image};
 use crate::error::{MediaError, Result};
 
 struct EncoderCallbackState {
@@ -345,12 +345,16 @@ fn create_bgra_pixel_buffer_from_rgba(
         for row in 0..h {
             let src_row = &rgba[row * w * 4..(row + 1) * w * 4];
             let dst_row = &mut dst[row * bytes_per_row..row * bytes_per_row + w * 4];
-            for col in 0..w {
-                let p = col * 4;
-                dst_row[p] = src_row[p + 2]; // B
-                dst_row[p + 1] = src_row[p + 1]; // G
-                dst_row[p + 2] = src_row[p]; // R
-                dst_row[p + 3] = 255; // A
+            for (d, s) in dst_row
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src_row.as_chunks::<4>().0)
+            {
+                d[0] = s[2]; // B
+                d[1] = s[1]; // G
+                d[2] = s[0]; // R
+                d[3] = 255; // A
             }
         }
         CVPixelBufferUnlockBaseAddress(&pb, CVPixelBufferLockFlags::empty());
@@ -498,7 +502,7 @@ fn extract_annex_b_from_sample_buffer(
 
 struct DecoderCallbackState {
     colorimetry: Colorimetry,
-    frames: Vec<DecodedFrame>,
+    pictures: Vec<DecodedPictureFrame>,
     last_error: Option<String>,
 }
 
@@ -551,7 +555,7 @@ impl VideoToolboxDecoder {
 
         let state = Box::into_raw(Box::new(Mutex::new(DecoderCallbackState {
             colorimetry,
-            frames: Vec::new(),
+            pictures: Vec::new(),
             last_error: None,
         })));
 
@@ -586,7 +590,7 @@ impl VideoToolboxDecoder {
         })
     }
 
-    fn drain_frames(&self) -> Result<Vec<DecodedFrame>> {
+    fn drain_pictures(&self) -> Result<Vec<DecodedPictureFrame>> {
         let mutex = unsafe { &*self.state };
         let mut guard = mutex
             .lock()
@@ -594,7 +598,19 @@ impl VideoToolboxDecoder {
         if let Some(err) = guard.last_error.take() {
             return Err(MediaError::Codec(err));
         }
-        Ok(std::mem::take(&mut guard.frames))
+        Ok(std::mem::take(&mut guard.pictures))
+    }
+
+    fn drain_frames(&self) -> Result<Vec<DecodedFrame>> {
+        self.drain_pictures()?
+            .into_iter()
+            .map(|pf| {
+                Ok(DecodedFrame {
+                    rgba: pf.picture.into_rgba()?,
+                    pts: pf.pts,
+                })
+            })
+            .collect()
     }
 }
 
@@ -613,6 +629,32 @@ impl H264Decoder for VideoToolboxDecoder {
     }
 
     fn decode_avcc_sample(&mut self, sample: &[u8], pts: i64) -> Result<Vec<DecodedFrame>> {
+        self.decode_avcc_sample_inner(sample, pts)?;
+        self.drain_frames()
+    }
+
+    fn flush(&mut self) -> Result<Vec<DecodedFrame>> {
+        self.flush_inner()?;
+        self.drain_frames()
+    }
+
+    fn decode_avcc_sample_pictures(
+        &mut self,
+        sample: &[u8],
+        pts: i64,
+    ) -> Result<Vec<DecodedPictureFrame>> {
+        self.decode_avcc_sample_inner(sample, pts)?;
+        self.drain_pictures()
+    }
+
+    fn flush_pictures(&mut self) -> Result<Vec<DecodedPictureFrame>> {
+        self.flush_inner()?;
+        self.drain_pictures()
+    }
+}
+
+impl VideoToolboxDecoder {
+    fn decode_avcc_sample_inner(&mut self, sample: &[u8], pts: i64) -> Result<()> {
         let mut raw_block: *mut CMBlockBuffer = ptr::null_mut();
         let mut sample_copy = sample.to_vec();
         let block_status = unsafe {
@@ -689,10 +731,10 @@ impl H264Decoder for VideoToolboxDecoder {
             )));
         }
 
-        self.drain_frames()
+        Ok(())
     }
 
-    fn flush(&mut self) -> Result<Vec<DecodedFrame>> {
+    fn flush_inner(&mut self) -> Result<()> {
         let st1 = unsafe { self.session.finish_delayed_frames() };
         if st1 != 0 {
             return Err(MediaError::Codec(format!(
@@ -705,7 +747,7 @@ impl H264Decoder for VideoToolboxDecoder {
                 "VTDecompressionSession::wait_for_asynchronous_frames failed with OSStatus {st2}"
             )));
         }
-        self.drain_frames()
+        Ok(())
     }
 }
 
@@ -809,7 +851,7 @@ unsafe extern "C-unwind" fn decompression_output_callback(
         let y_slice = unsafe { std::slice::from_raw_parts(y_ptr, y_stride * (h as usize)) };
         let uv_rows = (h as usize).div_ceil(2);
         let uv_slice = unsafe { std::slice::from_raw_parts(uv_ptr, uv_stride * uv_rows) };
-        nv12_to_rgba(
+        Nv12Image::from_strided(
             guard.colorimetry,
             y_slice,
             uv_slice,
@@ -829,7 +871,10 @@ unsafe extern "C-unwind" fn decompression_output_callback(
     };
 
     match decoded {
-        Ok(rgba) => guard.frames.push(DecodedFrame { rgba, pts: out_pts }),
+        Ok(nv12) => guard.pictures.push(DecodedPictureFrame {
+            picture: DecodedPicture::Nv12(nv12),
+            pts: out_pts,
+        }),
         Err(err) => guard.last_error = Some(err.to_string()),
     }
 }

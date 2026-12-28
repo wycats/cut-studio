@@ -18,15 +18,16 @@ pub mod scale;
 pub use atomic::{write_file_atomic, write_file_atomic_with_mode};
 
 pub use codec::{
-    AvccConfig, DecodedFrame, EncodeMode, EncodedPacket, EncoderBackend, EncoderConfig,
-    H264Decoder, H264Encoder, create_decoder, create_encoder,
+    AvccConfig, DecodedFrame, DecodedPicture, DecodedPictureFrame, EncodeMode, EncodedPacket,
+    EncoderBackend, EncoderConfig, H264Decoder, H264Encoder, create_decoder, create_encoder,
 };
 pub use color::{
-    Colorimetry, RgbaImage, Yuv420Planar, composite_premul_over_opaque, nv12_to_rgba,
-    pad_even_rgba, rgba_to_yuv420p_bt709, round_up_even, yuv420p_bt709_to_rgba, yuv420p_to_rgba,
+    Colorimetry, CompiledOverlay, Nv12Image, RgbaImage, Yuv420Planar, composite_premul_over_opaque,
+    nv12_to_rgba, nv12_to_rgba_into, pad_even_rgba, rgba_to_yuv420p_bt709, round_up_even,
+    yuv420p_bt709_to_rgba, yuv420p_to_rgba,
 };
 pub use error::{MediaError, Result};
-pub use export::{ExportOptions, ExportResult, export_composition};
+pub use export::{ExportOptions, ExportProgress, ExportResult, export_composition};
 pub use ingest::{IngestConfig, IngestResult, IngestSession};
 pub use mp4::{
     FastStartMp4Writer, Mp4FrameStream, Mp4Source, VideoTrackInfo, inject_bt709_colr_box,

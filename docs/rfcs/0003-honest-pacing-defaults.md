@@ -1,6 +1,7 @@
 ---
 title: "RFC 0003: Honest Pacing Defaults and Post-Recording Speed Adjustments"
 category: RFCs
+stage: recommended
 ---
 
 # RFC 0003: Honest Pacing Defaults and Post-Recording Speed Adjustments

@@ -1,6 +1,7 @@
 ---
 title: "RFC 0004: Native CLI, WASM Core, and Built-in Media Engine"
 category: RFCs
+stage: recommended
 ---
 
 # RFC 0004: Native CLI, WASM Core, and Built-in Media Engine

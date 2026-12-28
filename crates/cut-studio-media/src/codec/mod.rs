@@ -6,7 +6,7 @@ pub mod videotoolbox;
 #[cfg(target_os = "windows")]
 pub mod media_foundation;
 
-use crate::color::{Colorimetry, RgbaImage};
+use crate::color::{Colorimetry, Nv12Image, RgbaImage};
 use crate::error::{MediaError, Result};
 
 /// Encoding target profile: real-time ingest from live capture vs offline high-quality export.
@@ -105,6 +105,37 @@ pub struct DecodedFrame {
     pub pts: i64,
 }
 
+/// Decoded picture in either ready-to-use RGBA or compact semi-planar NV12 form so parallel
+/// export workers can convert NV12 -> RGBA off the single decoder thread.
+#[derive(Debug, Clone)]
+pub enum DecodedPicture {
+    Rgba(RgbaImage),
+    Nv12(Nv12Image),
+}
+
+impl DecodedPicture {
+    pub fn to_rgba(&self) -> Result<RgbaImage> {
+        match self {
+            DecodedPicture::Rgba(img) => Ok(img.clone()),
+            DecodedPicture::Nv12(nv12) => nv12.to_rgba(),
+        }
+    }
+
+    pub fn into_rgba(self) -> Result<RgbaImage> {
+        match self {
+            DecodedPicture::Rgba(img) => Ok(img),
+            DecodedPicture::Nv12(nv12) => nv12.to_rgba(),
+        }
+    }
+}
+
+/// One decoded picture tagged with its presentation timestamp in track timescale units.
+#[derive(Debug, Clone)]
+pub struct DecodedPictureFrame {
+    pub picture: DecodedPicture,
+    pub pts: i64,
+}
+
 /// Trait implemented by all built-in H.264 encoder backends.
 pub trait H264Encoder {
     fn backend_name(&self) -> &'static str;
@@ -125,6 +156,35 @@ pub trait H264Decoder {
     fn decode_avcc_sample(&mut self, sample: &[u8], pts: i64) -> Result<Vec<DecodedFrame>>;
     /// Flush any buffered/reordered frames (e.g. from B-frame streams).
     fn flush(&mut self) -> Result<Vec<DecodedFrame>>;
+
+    /// Decode one MP4 AVCC sample returning native [`DecodedPicture`]s (avoiding synchronous
+    /// YUV -> RGBA conversion on the decoder thread when hardware NV12 output is available).
+    fn decode_avcc_sample_pictures(
+        &mut self,
+        sample: &[u8],
+        pts: i64,
+    ) -> Result<Vec<DecodedPictureFrame>> {
+        Ok(self
+            .decode_avcc_sample(sample, pts)?
+            .into_iter()
+            .map(|f| DecodedPictureFrame {
+                picture: DecodedPicture::Rgba(f.rgba),
+                pts: f.pts,
+            })
+            .collect())
+    }
+
+    /// Flush buffered/reordered frames as native [`DecodedPicture`]s.
+    fn flush_pictures(&mut self) -> Result<Vec<DecodedPictureFrame>> {
+        Ok(self
+            .flush()?
+            .into_iter()
+            .map(|f| DecodedPictureFrame {
+                picture: DecodedPicture::Rgba(f.rgba),
+                pts: f.pts,
+            })
+            .collect())
+    }
 }
 
 /// Parsed ISO/IEC 14496-15 `avcC` decoder configuration record.
