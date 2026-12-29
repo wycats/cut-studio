@@ -1,6 +1,6 @@
 import {
-  boxAt, codePanes, codeSurfaceFor, describeTarget, formatLineTarget, parseLineTarget,
-  project, resolveTarget, type Rect,
+  boxAt, codeLinesBox, codePanes, codeSurfaceFor, describeTarget, formatLineTarget, parseLineTarget,
+  project, resolveTarget, type CodeSurface, type Rect,
 } from '../../core/index.ts';
 import type { DerivedState } from '../state/derive.ts';
 
@@ -40,12 +40,56 @@ export function evidenceAt({ activeClip: { take }, stageView: view, canEditSourc
   return { regions, panes, summary: summary || empty };
 }
 
+export interface SurfaceFact {
+  label: string;
+  value: string;
+  muted?: boolean;
+}
+
 export interface SurfaceEnrichment {
   kind: 'region' | 'code';
   title: string;
   subject: string;
-  detail: string;
-  limit?: string;
+  facts: readonly SurfaceFact[];
+}
+
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+export function enrichmentForCode(surface: CodeSurface): SurfaceEnrichment {
+  const fileName = surface.file.split('/').at(-1) ?? surface.file;
+  const tracked = surface.symbols.length
+    ? `${plural(surface.lines.length, 'line')} · ${plural(surface.symbols.length, 'symbol')}`
+    : plural(surface.lines.length, 'line');
+  return {
+    kind: 'code',
+    title: 'Code',
+    subject: fileName,
+    facts: [
+      { label: 'Tracked', value: tracked },
+      { label: 'Select', value: 'Drag lines or words' },
+      { label: 'Whole lines', value: '⌥ drag' },
+      ...(surface.symbols.length ? [{ label: 'Symbols', value: 'Snap on Stage or picker' }] : []),
+    ],
+  };
+}
+
+function containedCodeFiles(take: DerivedState['activeClip']['take'], box: Rect | undefined): string[] {
+  if (!box || !take.code) return [];
+  const files: string[] = [];
+  for (const { surface } of codePanes(take.code)) {
+    const first = surface.lines[0];
+    const last = surface.lines.at(-1);
+    const codeBox = first && last && codeLinesBox(surface, first.line, last.line);
+    if (!codeBox) continue;
+    const cx = codeBox.x + codeBox.width / 2;
+    const cy = codeBox.y + codeBox.height / 2;
+    if (contains(box, cx, cy)) {
+      files.push(surface.file.split('/').at(-1) ?? surface.file);
+    }
+  }
+  return files;
 }
 
 export function candidateFor({ activeClip: { take }, stageView: view }: DerivedState, target: string) {
@@ -63,22 +107,24 @@ export function candidateFor({ activeClip: { take }, stageView: view }: DerivedS
   const fileName = surface ? surface.file.split('/').at(-1) ?? surface.file : undefined;
   const name = [surface && !range?.pane && fileName, label,
     symbol && !label.includes(symbol.name) && symbol.name].filter(Boolean).join(' · ');
-  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  const nestedCode = surface ? [] : containedCodeFiles(take, boxAt(take.bounds, target, view.sourceMs));
   const enrichment: SurfaceEnrichment = surface
-    ? {
-      kind: 'code',
-      title: 'Code surface',
-      subject: fileName ?? surface.file,
-      detail: surface.symbols.length
-        ? `${count(surface.lines.length, 'line')} · ${count(surface.symbols.length, 'symbol')} recorded. Drag across lines or words on Stage, or snap to a symbol.`
-        : `${count(surface.lines.length, 'line')} recorded. Drag across lines or words on Stage.`,
-    }
+    ? enrichmentForCode(surface)
     : {
       kind: 'region',
-      title: 'Region box',
+      title: 'Region',
       subject: label,
-      detail: 'Tracked as a bounding rectangle across recorded frames. Spotlight or punch in on the whole region.',
-      limit: 'Line and text selection is not recorded for this surface.',
+      facts: nestedCode.length
+        ? [
+          { label: 'Tracked', value: 'Region bounds' },
+          { label: 'Contains', value: `Code · ${nestedCode.join(', ')}` },
+          { label: 'Select', value: 'Whole region · Drag code inside' },
+        ]
+        : [
+          { label: 'Tracked', value: 'Region bounds' },
+          { label: 'Select', value: 'Whole region' },
+          { label: 'Text map', value: 'Not recorded', muted: true },
+        ],
     };
   return { target, name, symbol, symbolTarget, boxes, bounds: clipped(resolved.bounds), enrichment };
 }

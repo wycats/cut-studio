@@ -3,7 +3,7 @@ import { activeElement, element, place } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { idleMode, type TargetTrack } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
-import { candidateFor, contains, evidenceAt } from './candidates.ts';
+import { candidateFor, contains, evidenceAt, type SurfaceEnrichment } from './candidates.ts';
 import { createCodeRangeController } from './code-range.ts';
 import { mountTargetBrowser } from './target-browser.ts';
 
@@ -22,8 +22,7 @@ export function mountTargeting(store: StudioStore) {
   const kindHelpUse = kindHelpIcon.querySelector('use')!;
   const kindHelpTitle = element('target-kind-title');
   const kindHelpSubject = element('target-kind-subject');
-  const kindHelpDetail = element('target-kind-detail');
-  const kindHelpLimit = element('target-kind-limit');
+  const kindHelpFacts = element('target-kind-facts');
   const label = element('target-name');
   const actions = element('target-actions');
   const spot = element<HTMLButtonElement>('add-spotlight');
@@ -41,6 +40,7 @@ export function mountTargeting(store: StudioStore) {
   let current: ReturnType<typeof candidateFor>;
   let evidence: ReturnType<typeof evidenceAt> | undefined;
   let pinned = false;
+  let activeHelpAnchor: HTMLButtonElement | null = null;
   let timer: number | undefined;
   let departure: number | undefined;
   let previous: DerivedState | undefined;
@@ -48,12 +48,49 @@ export function mountTargeting(store: StudioStore) {
 
   function closeKindHelp() {
     if (kindHelp.matches(':popover-open')) kindHelp.hidePopover();
+    if (activeHelpAnchor) {
+      delete activeHelpAnchor.dataset.surfaceAnchor;
+      activeHelpAnchor = null;
+    }
   }
+
+  function toggleSurfaceHelp(anchor: HTMLButtonElement, enrichment: SurfaceEnrichment) {
+    if (activeHelpAnchor === anchor && kindHelp.matches(':popover-open')) {
+      closeKindHelp();
+      return;
+    }
+    closeKindHelp();
+    activeHelpAnchor = anchor;
+    anchor.dataset.surfaceAnchor = 'true';
+    const iconHref = enrichment.kind === 'code' ? '#surface-code' : '#surface-region';
+    kindHelpIcon.dataset.kind = enrichment.kind;
+    kindHelpUse.setAttribute('href', iconHref);
+    kindHelpTitle.textContent = enrichment.title;
+    kindHelpSubject.textContent = enrichment.subject;
+    kindHelpFacts.replaceChildren(...enrichment.facts.map(({ label: factLabel, value, muted }) => {
+      const row = document.createElement('div');
+      if (muted) row.className = 'muted-fact';
+      const dt = document.createElement('dt');
+      dt.textContent = factLabel;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      row.append(dt, dd);
+      return row;
+    }));
+    kindHelp.showPopover();
+  }
+
+  kindHelp.addEventListener('toggle', event => {
+    if ((event as ToggleEvent).newState === 'closed' && activeHelpAnchor) {
+      delete activeHelpAnchor.dataset.surfaceAnchor;
+      activeHelpAnchor = null;
+    }
+  });
 
   function clear() {
     window.clearTimeout(timer);
     window.clearTimeout(departure);
-    closeKindHelp();
+    if (activeHelpAnchor === kindBtn) closeKindHelp();
     current = undefined;
     pinned = false;
     const focused = activeElement();
@@ -63,6 +100,7 @@ export function mountTargeting(store: StudioStore) {
   }
 
   function reset() {
+    closeKindHelp();
     picker.close();
     code.cancelDrag();
     clear();
@@ -70,8 +108,9 @@ export function mountTargeting(store: StudioStore) {
 
   function dismiss() {
     if (kindHelp.matches(':popover-open')) {
+      const restore = activeHelpAnchor;
       closeKindHelp();
-      kindBtn.focus({ preventScroll: true });
+      restore?.focus({ preventScroll: true });
       return true;
     }
     const { mode } = store.session;
@@ -134,18 +173,12 @@ export function mountTargeting(store: StudioStore) {
     label.textContent = current.bounds ? current.name : `${current.name} · Outside punch-in`;
     const { enrichment } = current;
     const iconHref = enrichment.kind === 'code' ? '#surface-code' : '#surface-region';
+    kindBtn.hidden = enrichment.kind === 'code';
     kindBtn.dataset.kind = enrichment.kind;
     kindUse.setAttribute('href', iconHref);
-    const kindLabel = `${enrichment.title} · About this surface`;
+    const kindLabel = `${enrichment.title} · ${enrichment.subject}`;
     kindBtn.setAttribute('aria-label', kindLabel);
     kindBtn.title = kindLabel;
-    kindHelpIcon.dataset.kind = enrichment.kind;
-    kindHelpUse.setAttribute('href', iconHref);
-    kindHelpTitle.textContent = enrichment.title;
-    kindHelpSubject.textContent = enrichment.subject;
-    kindHelpDetail.textContent = enrichment.detail;
-    kindHelpLimit.textContent = enrichment.limit ?? '';
-    kindHelpLimit.hidden = !enrichment.limit;
     for (const box of current.boxes) {
       const outline = document.createElement('div');
       outline.className = 'target-outline';
@@ -198,9 +231,11 @@ export function mountTargeting(store: StudioStore) {
   actions.onpointerenter = () => window.clearTimeout(departure);
   tag.onpointerenter = () => window.clearTimeout(departure);
   kindBtn.onclick = () => {
+    if (!current) return;
     pinned = true;
     actions.hidden = false;
     position();
+    toggleSurfaceHelp(kindBtn, current.enrichment);
   };
   actions.addEventListener('focusin', () => {
     window.clearTimeout(departure);
@@ -286,7 +321,7 @@ export function mountTargeting(store: StudioStore) {
     evidence = available;
     const v = derived.stageView.viewport;
     surface.style.clipPath = `inset(${100 * v.y / canvas.height}% ${100 - 100 * (v.x + v.width) / canvas.width}% ${100 - 100 * (v.y + v.height) / canvas.height}% ${100 * v.x / canvas.width}%)`;
-    code.renderSurfaces(derived, hover, show, clear);
+    code.renderSurfaces(derived, hover, show, clear, toggleSurfaceHelp);
   }
 
   function dispose() {

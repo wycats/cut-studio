@@ -17,6 +17,7 @@ import { place } from '../dom.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import type { IntervalSelection } from '../state/history.ts';
 import type { StudioStore } from '../state/store.ts';
+import { enrichmentForCode, type SurfaceEnrichment } from './candidates.ts';
 
 export function createCodeRangeController(targets: HTMLElement, store: StudioStore) {
   let inlineGrid: HTMLDivElement | null = null;
@@ -60,6 +61,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     hover: (target: string, event: PointerEvent) => void,
     show: (target: string, intent: 'selecting' | 'pin') => void,
     cancel: () => void,
+    inspectSurface: (anchor: HTMLButtonElement, enrichment: SurfaceEnrichment) => void,
   ) {
     const { take } = derived.activeClip;
     if (!take.code) return;
@@ -73,6 +75,25 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       grid.className = 'code-grid';
       if (id) grid.dataset.pane = id;
       place(grid, project(box, take, view), canvas);
+
+      const enrichment = enrichmentForCode(surface);
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'surface-kind';
+      badge.dataset.kind = 'code';
+      badge.setAttribute('aria-label', `${enrichment.title} · ${enrichment.subject}`);
+      badge.title = `${enrichment.title} · ${enrichment.subject}`;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', '#surface-code');
+      svg.append(use);
+      badge.append(svg);
+      badge.onclick = event => {
+        event.stopPropagation();
+        inspectSurface(badge, enrichment);
+      };
+      grid.append(badge);
       targets.append(grid);
 
       let anchor: CodeCursor;
@@ -88,6 +109,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
       grid.onpointerdown = event => {
         if (!event.isPrimary || event.button !== 0) return;
+        if (event.target instanceof Element && event.target.closest('button')) return;
         const cursor = hit(event);
         if (!cursor) return;
         anchor = cursor;
@@ -98,6 +120,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       };
       grid.onpointermove = event => {
         if (!event.isPrimary) return;
+        if (!drag && event.target instanceof Element && event.target.closest('button')) return;
         const cursor = hit(event);
         if (!cursor) return;
         if (drag?.pointerId === event.pointerId) show(selection(cursor, event.altKey), 'selecting');
