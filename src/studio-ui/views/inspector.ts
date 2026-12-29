@@ -1,19 +1,17 @@
 import {
   addTarget,
-  chapterOutline,
   clipSourceDurationMs,
   codePanes,
   codeSurfaceFor,
+  compressionRates,
   describeTarget,
   editableTrimLimits,
   formatLineTarget,
-  intervalAtPlayhead,
+  formatSpeedRate,
   overriddenRealtimeReasons,
   palettes,
   parseLineTarget,
   removeTarget,
-  renderOverlay,
-  settledOpeningTime,
   takeMarkers,
   targetList,
   textLimits,
@@ -21,22 +19,19 @@ import {
   type Take,
 } from '../../core/index.ts';
 import { activeElement, button, element, input, seconds, time, toolHost } from '../dom.ts';
-import { trackNames } from '../policy.ts';
+import { trackNames, type StageField } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import { activeTool } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 
-export function mountInspector(store: StudioStore) {
+export function mountInspector(store: StudioStore, editText: (field: StageField) => void) {
   const spotBtn = element<HTMLButtonElement>('spotlights');
   const punchBtn = element<HTMLButtonElement>('punches');
-  const addCaptionBtn = element<HTMLButtonElement>('add');
-  const addSpeedBtn = element<HTMLButtonElement>('add-speed');
   const deleteBtn = element<HTMLButtonElement>('delete');
   const selectionSection = element('selection');
   const itemNameEl = element('item-name');
   const emptyEl = element('empty');
   const inspectorEl = element('inspector');
-  const captionInput = input('caption');
   const detailEl = element('detail');
   const detailLabelEl = element('detail-label');
   const detailValueEl = element('detail-value');
@@ -62,14 +57,29 @@ export function mountInspector(store: StudioStore) {
   const stillDurationRow = element('still-duration-row');
   const stillDurationInput = input('still-duration');
 
-  const showOpeningBtn = element<HTMLButtonElement>('show');
-  const chapterInput = input('chapter');
-  const subtitleInput = input('subtitle');
+  const openingInspector = element('opening-inspector');
   const lengthInput = input('length');
+  const speedDetails = element('speed-details');
+  const rates = element('rates');
+  const rateInputs = compressionRates.map(rate => {
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'speed-rate';
+    radio.value = String(rate);
+    radio.onchange = () => {
+      const sel = store.session.selection;
+      if (sel?.track !== 'compression') return;
+      store.editClip(clip => {
+        const span = clip.compression[sel.index];
+        if (span) span.rate = rate;
+      });
+    };
+    label.append(radio, formatSpeedRate(rate));
+    rates.append(label);
+    return radio;
+  });
 
-  captionInput.maxLength = textLimits.caption;
-  chapterInput.maxLength = textLimits.chapterTitle;
-  subtitleInput.maxLength = textLimits.chapterSubtitle;
   boundaryInput.maxLength = textLimits.boundary;
 
   let lastAnchorTake: Take | undefined;
@@ -77,7 +87,6 @@ export function mountInspector(store: StudioStore) {
   let activePaneId: string | undefined;
   let renderedSymbolsPane: string | undefined = '__unset__';
   let lastSelectionKey = '';
-  let lastThumbnailSvg = '';
 
   for (const key of ['spotlights', 'punches'] as const) {
     element(key).onclick = () => {
@@ -85,49 +94,21 @@ export function mountInspector(store: StudioStore) {
     };
   }
 
-  addCaptionBtn.onclick = () => {
-    store.setTool(null);
-    const { next, span } = store.captionAtPlayhead();
-    if (span) {
-      const added = store.editClip(
-        clip => {
-          clip.captions.splice(next.index, 0, { ...span, text: 'New caption' });
-        },
-        { selection: next, edge: 'startMs' },
-      );
-      if (!added) return;
-    }
-
-    store.select(next, 'startMs', true);
-    captionInput.focus();
-    captionInput.select();
+  deleteBtn.onmousedown = event => {
+    if (store.session.textDraft) event.preventDefault();
   };
-
-  addSpeedBtn.onclick = () => {
-    store.setTool(null);
-    const { next, span } = store.compressionAtPlayhead();
-    if (span) {
-      store.accelerate(span);
-    } else if (store.derived.activeClip.clip.compression[next.index]) {
-      store.select(next, 'startMs', true);
-    }
-  };
-
   deleteBtn.onclick = () => store.removeSelection();
-
-  captionInput.onchange = () => {
-    const sel = store.session.selection;
-    if (!sel) return;
-
-    store.editClip(clip => {
-      const item = selectedItem(clip, sel);
-      if ('text' in item) item.text = captionInput.value;
-    });
+  element('edit-title').onclick = () => editText('chapter');
+  element('edit-subtitle').onclick = () => editText('subtitle');
+  lengthInput.onchange = () => {
+    store.setOpeningDuration(lengthInput.valueAsNumber * 1000);
+    const chapter = store.derived.activeClip.clip.chapter;
+    if (chapter) lengthInput.value = seconds(chapter.durationMs);
   };
 
   function commitCodeLines() {
     const sel = store.session.selection;
-    if (!sel) return;
+    if (!sel || sel.track === 'opening') return;
 
     const start = Math.round(codeStartInput.valueAsNumber);
     const end = Math.round(codeEndInput.valueAsNumber);
@@ -147,7 +128,10 @@ export function mountInspector(store: StudioStore) {
     input(prop).onfocus = () => store.setEdge(prop);
     input(prop).onchange = () => {
       const sel = store.session.selection;
-      if (sel) store.trim(sel, prop, Math.round(input(prop).valueAsNumber * 1000));
+      if (!sel || sel.track === 'opening') return;
+      const ms = Math.round(input(prop).valueAsNumber * 1000);
+      if (Number.isFinite(ms)) store.trim(sel, prop, ms);
+      input(prop).value = seconds(selectedItem(store.derived.activeClip.clip, sel)[prop]);
     };
   }
 
@@ -196,63 +180,13 @@ export function mountInspector(store: StudioStore) {
     clip.boundary = boundaryInput.value || null;
   });
 
-  function renderThumbnail(derived: DerivedState, liveTitle?: string, liveSubtitle?: string) {
-    const title = (liveTitle ?? chapterInput.value).trim();
-    const subtitleText = (liveSubtitle ?? subtitleInput.value).trim() || null;
-    showOpeningBtn.disabled = !title;
-    subtitleInput.disabled = !title;
-    if (!title) {
-      lastThumbnailSvg = '';
-      showOpeningBtn.textContent = 'No opening';
-      return;
-    }
-
-    const svg = renderOverlay({
-      ...derived.frame,
-      boundary: derived.presentation.boundary,
-      tint: derived.presentation.tint,
-      chapter: title,
-      chapterSubtitle: subtitleText,
-      toc: chapterOutline(store.doc.cut, derived.frame.clipIndex, title),
-      chapterOpacity: 1,
-    }, 'thumbnail-wash', 'thumbnail-product');
-    if (svg !== lastThumbnailSvg) {
-      lastThumbnailSvg = svg;
-      showOpeningBtn.innerHTML = svg;
-    }
-  }
-
-  chapterInput.oninput = subtitleInput.oninput = () => {
-    renderThumbnail(store.derived, chapterInput.value, subtitleInput.value);
-  };
-
-  chapterInput.onchange = subtitleInput.onchange = lengthInput.onchange = () => {
-    const title = chapterInput.value;
-    const subtitle = subtitleInput.value.trim() || undefined;
-    const durationMs = Math.round(lengthInput.valueAsNumber * 1000);
-    if (!title && !store.derived.activeClip.clip.chapter) {
-      if (durationMs >= 34) store.setOpeningDuration(durationMs);
-      lengthInput.value = String(store.session.openingDuration / 1000);
-      return;
-    }
-
-    store.editClip(clip => {
-      clip.chapter = title ? { title, subtitle, durationMs } : undefined;
-    });
-  };
-
-  showOpeningBtn.onclick = () => {
-    const { offset, clip } = store.derived.activeClip;
-    store.seek(offset + settledOpeningTime(clip));
-  };
-
   function rebuildAnchors(take: Take) {
     lastAnchorTake = take;
     anchorsEl.replaceChildren();
     for (const { name, label: text, at } of takeMarkers(take)) {
       const snap = button(anchorsEl, text, () => {
         const sel = store.session.selection;
-        if (sel) store.trim(sel, store.session.edge, at);
+        if (sel && sel.track !== 'opening') store.trim(sel, store.session.edge, at);
       });
       snap.dataset.ms = String(at);
       snap.setAttribute('aria-label', name);
@@ -308,7 +242,7 @@ export function mountInspector(store: StudioStore) {
       btn.textContent = sym.name;
       btn.onclick = event => {
         const sel = store.session.selection;
-        if (!sel) return;
+        if (!sel || sel.track === 'opening') return;
 
         store.editClip(draft => {
           const targetItem = selectedItem(draft, sel);
@@ -385,28 +319,30 @@ export function mountInspector(store: StudioStore) {
 
       const { clip, take, pacing, protectedWindows: protectedSpans } = derived.activeClip;
       const duration = clipSourceDurationMs(clip, take);
-      addCaptionBtn.disabled = derived.frame.sourceMs >= duration;
-      const canAddAdHocSpeed = take.media.kind === 'video' && pacing !== 'strict';
-      const insideCompression = Boolean(intervalAtPlayhead(clip.compression, derived.frame.sourceMs));
-      addSpeedBtn.hidden = !canAddAdHocSpeed;
-      addSpeedBtn.disabled = !canAddAdHocSpeed || insideCompression || derived.frame.sourceMs >= duration;
-
-      // Canvas controls
       const presentation = derived.presentation;
+      const { editable } = presentation;
+      element('clip-name').textContent = 'Clip · ' + String(derived.frame.clipIndex + 1).padStart(2, '0');
+      element('clip-duration').textContent = time(duration);
+      tintGroup.hidden = !editable.tint;
+      element('boundary-row').hidden = !editable.boundary;
+      element('policy').hidden = editable.boundary && editable.tint && pacing !== 'strict';
+      element('disclosure').hidden = editable.boundary;
+      element('disclosure-text').textContent = presentation.boundary ?? '';
+      element('required-tint').hidden = editable.tint;
+      element('tint-value').textContent = tints.find(tile => tile.value === presentation.tint)?.textContent ?? '';
+      element('strict-pacing').hidden = pacing !== 'strict';
+
       const focused = activeElement();
       if (focused !== boundaryInput || !presentation.editable.boundary) {
         boundaryInput.value = presentation.boundary ?? '';
       }
-      boundaryInput.disabled = !presentation.editable.boundary;
       pillSwitch.checked = Boolean(presentation.boundary);
-      pillSwitch.disabled = !presentation.editable.boundary;
       ringsSwitch.checked = clip.pressRings;
       stillDurationRow.hidden = take.media.kind !== 'still';
       if (take.media.kind === 'still' && focused !== stillDurationInput) {
         stillDurationInput.value = seconds(duration);
       }
       for (const tile of tints) {
-        tile.disabled = !presentation.editable.tint;
         tile.setAttribute('aria-pressed', String(tile.value === presentation.tint));
       }
 
@@ -418,55 +354,42 @@ export function mountInspector(store: StudioStore) {
         preset.setAttribute('aria-pressed', String(Number(preset.value) === insetPercent));
       }
 
-      // Opening card controls
-      if (focused !== chapterInput) {
-        chapterInput.value = clip.chapter?.title ?? '';
-      }
-      if (focused !== subtitleInput) {
-        subtitleInput.value = clip.chapter?.subtitle ?? '';
-      }
-      const openingDuration = clip.chapter?.durationMs ?? store.session.openingDuration;
-      if (focused !== lengthInput) {
-        lengthInput.value = String(openingDuration / 1000);
-      }
-      renderThumbnail(
-        derived,
-        focused === chapterInput ? chapterInput.value : clip.chapter?.title ?? '',
-        focused === subtitleInput ? subtitleInput.value : clip.chapter?.subtitle ?? '',
-      );
-
       if (lastAnchorTake !== take) rebuildAnchors(take);
       if (lastCodeTake !== take) rebuildCodePanes(take);
 
       // Selection inspector
       const active = derived.activeSelection;
+      const opening = active?.track === 'opening';
       emptyEl.hidden = Boolean(active);
       emptyEl.textContent = tool
         ? `${trackNames[tool]} — click a region on the stage.`
-        : 'Select a bar to edit it or drag its edges to trim.';
-      inspectorEl.hidden = !active;
+        : 'Select an item on Stage or Tracks.';
+      inspectorEl.hidden = !active || opening;
+      openingInspector.hidden = !opening;
       deleteBtn.hidden = !active;
-      itemNameEl.textContent = active ? trackNames[active.track] : 'Inspector';
+      itemNameEl.textContent = !active ? 'Selection' : opening ? 'Opening card' : trackNames[active.track];
       selectionSection.dataset.track = active?.track ?? '';
 
-      const selKey = active ? `${derived.frame.clipIndex}:${active.track}:${active.index}` : '';
+      const selKey = active ? [derived.frame.clipIndex, active.track, opening ? '' : active.index].join(':') : '';
       if (selKey && selKey !== lastSelectionKey && !store.inTransaction) {
         selectionSection.scrollIntoView({ block: 'nearest' });
       }
       lastSelectionKey = selKey;
 
       if (!active) return;
-
-      const item = selectedItem(clip, active);
-      captionInput.hidden = !('text' in item);
-      if ('text' in item && focused !== captionInput) {
-        captionInput.value = item.text;
+      if (opening) {
+        const chapter = clip.chapter;
+        if (!chapter) return;
+        element('title-value').textContent = chapter.title || 'Edit on Stage';
+        element('subtitle-value').textContent = chapter.subtitle || 'Edit on Stage';
+        if (focused !== lengthInput) lengthInput.value = seconds(chapter.durationMs);
+        return;
       }
 
-      detailEl.hidden = 'text' in item;
+      const item = selectedItem(clip, active);
+      speedDetails.hidden = !('rate' in item);
+      pacingWarningEl.hidden = true;
       if ('target' in item && (active.track === 'spotlights' || active.track === 'punches')) {
-        pacingWarningEl.hidden = true;
-        pacingWarningEl.textContent = '';
         const targets = targetList(item.target);
         detailLabelEl.textContent = targets.length > 1 ? 'Targets' : 'Region';
         detailValueEl.textContent = describeTarget(item.target, take.code);
@@ -504,17 +427,25 @@ export function mountInspector(store: StudioStore) {
       } else {
         targetChipsEl.hidden = true;
         codePickerEl.hidden = true;
+        const source = item.endMs - item.startMs;
+        const outputAt = (ms: number) => derived.composition.outputAt(derived.frame.clipIndex, ms);
+        const output = outputAt(item.endMs) - outputAt(item.startMs);
         if ('rate' in item) {
+          for (const radio of rateInputs) radio.checked = Number(radio.value) === item.rate;
+          element('span-source').textContent = seconds(source) + 's';
+          element('span-output').textContent = seconds(output) + 's';
           detailLabelEl.textContent = 'Time saved';
-          detailValueEl.textContent = time((item.endMs - item.startMs) * 0.75);
+          detailValueEl.textContent = seconds(source - output) + 's';
           const reasons = overriddenRealtimeReasons(item, protectedSpans);
           pacingWarningEl.hidden = reasons.length === 0;
           pacingWarningEl.textContent = reasons.length
             ? `Overrides realtime beat: ${reasons.join(', ')}`
             : '';
         } else {
-          pacingWarningEl.hidden = true;
-          pacingWarningEl.textContent = '';
+          detailLabelEl.textContent = 'Duration';
+          detailValueEl.textContent = output < source - 0.001
+            ? time(source) + ' · ' + time(output) + ' to read'
+            : time(source);
         }
       }
 
@@ -522,6 +453,10 @@ export function mountInspector(store: StudioStore) {
       if (focused !== endInput) endInput.value = seconds(item.endMs);
 
       const { min, max } = editableTrimLimits(clip, take, active.track, active.index);
+      startInput.min = String(min / 1000);
+      startInput.max = String((item.endMs - 1) / 1000);
+      endInput.min = String((item.startMs + 1) / 1000);
+      endInput.max = String(max / 1000);
       const edge = store.session.edge;
       const edgeLabel = edge === 'startMs' ? 'Snap start' : 'Snap end';
       anchorsEl.setAttribute('aria-label', edgeLabel);

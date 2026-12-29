@@ -98,7 +98,8 @@ export function mountStage(
       expect(part?.clip.chapter, 'Missing outline chapter');
       stageAction(row, `View opening: ${part.clip.chapter.title}`, () => {
         textFields.finish(true, false);
-        store.seek(part.offset + settledOpeningTime(part.clip));
+        const destination = store.derived.timeline.clips[index];
+        if (destination?.clip.chapter) store.seek(destination.offset + settledOpeningTime(destination.clip));
       });
     }
 
@@ -143,5 +144,5 @@ export function mountStage(
     targeting.update(derived);
   }
 
-  return { update };
+  return { update, editText: textFields.start };
 }

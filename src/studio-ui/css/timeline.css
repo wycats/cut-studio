@@ -88,7 +88,8 @@
 
 #tracks {
   --row: 2.0625rem;
-  --ruler: 3.5rem;
+  --footage: 40px;
+  --events: 1.75rem;
   --scale: 1.75rem;
   display: grid;
   grid-template-columns: var(--label-width) minmax(0, 1fr);
@@ -96,18 +97,33 @@
   border-block: 1px solid var(--line);
 }
 
-.labels span { color: var(--label); }
-.labels span:first-child { height: var(--ruler); padding-top: var(--scale); color: var(--muted); }
-.labels span + span, #lanes > div {
+.labels { padding-top: var(--scale); color: var(--label); font-weight: 500; }
+.labels span { gap: 0.375rem; padding-right: 0.375rem; }
+.labels .footage-label { height: var(--footage); gap: 0; }
+.labels .events-label { height: var(--events); color: var(--muted); }
+.labels [data-track], #lanes > div {
   height: var(--row);
   border-top: 1px solid var(--line);
 }
 
-.labels svg { opacity: 0.8; }
-.labels span:nth-child(2) svg, #add svg { color: var(--caption); }
-.labels span:nth-child(3) svg, #spotlights svg { color: var(--spot); }
-.labels span:nth-child(4) svg, #punches svg { color: var(--punch); }
-.labels span:nth-child(5) svg, #add-speed svg { color: var(--speed); }
+.labels svg { opacity: 0.8; color: var(--color); }
+#spotlights svg { color: var(--spot); }
+#punches svg { color: var(--punch); }
+.labels button {
+  margin-left: auto;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--color, var(--label));
+  font-size: var(--text-lg);
+}
+.labels button:disabled { color: var(--text-dim); }
+#add-opening { font-size: var(--text-xs); white-space: nowrap; }
+#select-opening { font-size: var(--text-sm); }
+@container (width < 550px) {
+  .labels .footage-label:has(#add-opening:not([hidden])) { display: grid; justify-items: start; }
+  #add-opening { margin-left: 0; }
+  .labels span { gap: 0.25rem; }
+}
 
 #rail {
   position: relative;
@@ -185,7 +201,64 @@
   background: #484848;
 }
 
-#events { position: relative; height: calc(var(--ruler) - var(--scale)); }
+#footage {
+  position: relative;
+  height: var(--footage);
+  border-bottom: 1px solid var(--line);
+}
+
+#frames {
+  position: absolute;
+  inset: 0 0 0 var(--opening);
+  display: flex;
+  gap: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--line);
+}
+
+#frames > * {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  object-fit: cover;
+  background: var(--well);
+}
+
+#opening {
+  container-type: inline-size;
+  position: relative;
+  width: var(--opening);
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--control);
+  text-align: left;
+}
+
+#opening-preview { position: absolute; inset: 0; pointer-events: none; }
+#opening-preview svg { height: 100%; width: auto; }
+.opening-text {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  gap: 0.375rem;
+  padding: 0.125rem 0.75rem 0.125rem 0.375rem;
+  font-weight: 600;
+  font-size: var(--text-xs);
+  background: color-mix(in srgb, var(--well) 84%, transparent);
+}
+#opening-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+@container (width < 56px) { #opening-title { display: none; } }
+#opening[aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px var(--text);
+  pointer-events: none;
+}
+
+#events { position: relative; height: var(--events); }
 
 #events button {
   position: absolute;
@@ -239,11 +312,19 @@
 }
 
 #lanes > div { position: relative; }
+.no-latency {
+  position: absolute;
+  left: var(--opening);
+  padding-left: 0.375rem;
+  color: var(--muted);
+  line-height: var(--row);
+  font-size: var(--text-xs);
+}
 
 #lanes button {
   position: absolute;
   inset-block: 1px;
-  min-width: 3px;
+  min-width: 0;
   border-radius: var(--radius-xs);
   overflow: hidden;
   white-space: nowrap;
@@ -253,9 +334,14 @@
 #lanes button:focus-visible { z-index: var(--z-pin); }
 
 #lanes .eligible {
+  container-type: inline-size;
   color: transparent;
   border: 1px dashed color-mix(in srgb, var(--speed) 35%, transparent);
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--speed) 11%, transparent) 0 1px, transparent 1px 5px);
+}
+
+@container (width >= 44px) {
+  #lanes .eligible span { color: var(--speed); }
 }
 
 #lanes .eligible:is(:hover, :focus-visible) {
@@ -283,8 +369,27 @@
 }
 
 #lanes .bar[data-warning=realtime-override] {
-  --color: var(--warning);
+  border-bottom: 2px solid var(--warning);
 }
+
+#lanes [data-timing]:is(:hover, :focus-visible) {
+  overflow: visible;
+  z-index: var(--z-pin);
+}
+
+#lanes [data-timing]:is(:hover, :focus-visible)::after {
+  content: attr(data-timing);
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding: 0.25rem 0.375rem;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+#lanes .align-end[data-timing]:is(:hover, :focus-visible)::after { left: auto; right: 0; }
 
 .bar span:first-child {
   display: block;
@@ -293,7 +398,7 @@
   text-overflow: ellipsis;
 }
 
-.bar [data-edge] {
+:is(.bar, #opening) [data-edge] {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -304,9 +409,9 @@
   opacity: 0;
 }
 
-.bar:hover [data-edge] { opacity: 0.75; }
+:is(.bar, #opening):hover [data-edge] { opacity: 0.75; }
 
-.bar[aria-selected=true] [data-edge] {
+.bar[aria-selected=true] [data-edge], #opening[aria-pressed=true] [data-edge] {
   opacity: 1;
   color: #333;
   background-color: var(--text);
@@ -315,7 +420,7 @@
 [data-edge=startMs] { left: 0; }
 [data-edge=endMs] { right: 0; }
 
-.bar [data-edge]:hover {
+:is(.bar, #opening) [data-edge]:hover {
   opacity: 1;
   color: var(--well);
   background-color: var(--mint);

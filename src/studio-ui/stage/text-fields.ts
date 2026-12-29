@@ -1,6 +1,5 @@
 import {
   canvas,
-  clipSourceDurationMs,
   subtitleLeading,
   type OverlayLayoutMetrics,
 } from '../../core/index.ts';
@@ -17,14 +16,18 @@ export function mountTextFields(store: StudioStore) {
   const addSubtitle = element('add-subtitle');
 
   let finishing = false;
+  let origin: HTMLElement | null = null;
   let lastEditingField: StageField | null = null;
 
   function start(field: StageField) {
     const active = activeElement();
     if (active instanceof HTMLElement) active.blur();
+    if (activeTool(store.session.mode)) store.setTool(null);
+    if (isPlaying(store.session.mode)) store.seek(store.derived.frame.outputMs);
     if (!store.startText(field)) return;
+    origin = active instanceof HTMLElement ? active : null;
 
-    editor.focus({ preventScroll: true });
+    editor.focus();
     editor.select();
   }
 
@@ -41,9 +44,12 @@ export function mountTextFields(store: StudioStore) {
       finishing = false;
     }
 
-    if (restoreFocus && result) {
-      focusStagePart(overlay, `field:${result.field}`);
+    if (restoreFocus && result && !focusStagePart(overlay, `field:${result.field}`)) {
+      const fallback = result.field === 'chapter' ? element('add-opening')
+        : result.field === 'subtitle' ? addSubtitle : addOnStage;
+      (origin?.isConnected && origin !== document.body && !origin.hidden ? origin : fallback).focus({ preventScroll: true });
     }
+    origin = null;
   }
 
   addOnStage.onclick = () => start('caption');
@@ -109,11 +115,9 @@ export function mountTextFields(store: StudioStore) {
     const tool = activeTool(mode);
     const playing = isPlaying(mode);
     const view = derived.stageView;
-    const duration = clipSourceDurationMs(derived.activeClip.clip, derived.activeClip.take);
-
-    addOnStage.hidden = Boolean(tool) || playing || Boolean(view.chapter) || Boolean(view.caption) ||
-      derived.frame.sourceMs >= duration;
-    addSubtitle.hidden = Boolean(tool) || playing || !view.chapter || Boolean(view.chapterSubtitle);
+    addOnStage.hidden = Boolean(tool) || playing || !derived.canEditSource || Boolean(view.caption);
+    addSubtitle.hidden = Boolean(tool) || playing || !view.chapter || Boolean(view.chapterSubtitle) ||
+      !derived.activeClip.clip.chapter?.title.trim();
 
     addOnStage.style.height = `${labels.gutter / canvas.height * 100}%`;
     addOnStage.style.fontSize = `${labels.caption.size / canvas.width * 100}cqw`;

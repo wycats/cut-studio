@@ -60,6 +60,105 @@ describe('single WASM core and StudioStore lifetime', () => {
     }
   });
 
+  it('previews opening drafts without persisting them and restores the playhead on cancel or undo', async () => {
+    const { project } = await loadSampleProject();
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.go(3200);
+      const before = store.derived.frame.outputMs;
+      expect(store.startText('chapter')).toBe(true);
+      expect(store.derived.activeClip.clip.chapter).toEqual({ title: '', durationMs: 1400 });
+      expect(store.derived.dirty).toBe(false);
+      store.finishText(true);
+      expect(store.derived.frame.outputMs).toBe(before);
+      expect(store.derived.canUndo).toBe(false);
+
+      store.startText('chapter');
+      store.previewText('First look');
+      expect(store.derived.stageView.chapter).toBe('First look');
+      expect(store.doc.cut.clips[0]!.chapter).toBeUndefined();
+      store.finishText(true);
+      expect(store.derived.activeSelection?.track).toBe('opening');
+      expect(store.derived.frame.chapter).toBe('First look');
+      expect(store.startText('caption')).toBe(false);
+      store.undo();
+      expect(store.derived.frame.outputMs).toBe(before);
+      expect(store.derived.dirty).toBe(false);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('trims and removes the opening without changing source-relative intervals', async () => {
+    const { project, cut } = await loadSampleProject();
+    cut.clips[0]!.chapter = { title: 'Intro', durationMs: 1400 };
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.select({ track: 'opening' });
+      store.beginTransaction('trim');
+      store.setOpeningDuration(800);
+      store.setOpeningDuration(0);
+      store.endTransaction();
+      expect(store.derived.activeClip.clip.chapter?.durationMs).toBe(34);
+      expect(store.derived.frame.outputMs).toBe(17);
+      store.undo();
+      expect(store.derived.activeClip.clip.chapter?.durationMs).toBe(1400);
+      store.removeSelection();
+      expect(store.derived.frame.chapter).toBeNull();
+      expect(store.derived.frame.sourceMs).toBe(0);
+      expect(store.derived.activeClip.clip.captions).toEqual(cut.clips[0]!.captions);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('previews captions up to the next bar and keeps an existing caption when cleared', async () => {
+    const { project, cut } = await loadSampleProject();
+    cut.clips[0]!.captions = [{ startMs: 1200, endMs: 2700, text: 'Next' }];
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.go(500);
+      store.startText('caption');
+      store.previewText('Draft');
+      expect(store.derived.activeClip.clip.captions[0]).toEqual({ startMs: 500, endMs: 1200, text: 'Draft' });
+      expect(store.derived.dirty).toBe(false);
+      store.finishText(false);
+      expect(store.derived.activeClip.clip.captions).toHaveLength(1);
+      store.go(1300);
+      store.startText('caption');
+      store.previewText('');
+      store.finishText(true);
+      expect(store.derived.frame.caption).toBe('Next');
+      store.seek(store.derived.timeline.durationMs);
+      expect(store.startText('caption')).toBe(false);
+      expect(store.derived.canUndo).toBe(false);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('edits the caption at a fractional speed boundary instead of inserting just before it', async () => {
+    const { project, cut } = await loadSampleProject();
+    const clip = cut.clips[0]!;
+    clip.chapter = { title: 'Preview', durationMs: 1400 };
+    clip.compression = [{ startMs: 446, endMs: 2761, rate: 1.5 }];
+    clip.captions = [{ startMs: 2761, endMs: 3884, text: 'Approval' }];
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.select({ track: 'captions', index: 0 });
+      expect(store.derived.frame.caption).toBe('Approval');
+      store.editClip(draft => { draft.compression[0]!.rate = 6; });
+      expect(store.derived.frame.sourceMs).toBe(2761);
+      store.startText('caption');
+      expect(store.session.textDraft?.text).toBe('Approval');
+      store.previewText('Review');
+      store.finishText(true);
+      expect(store.derived.activeClip.clip.captions).toEqual([{ startMs: 2761, endMs: 3884, text: 'Review' }]);
+    } finally {
+      store.dispose();
+    }
+  });
+
   it('isolates StudioStore WASM Composition handles across concurrent instances and dispose()', async () => {
     const projectA = await loadSampleProject('store-a');
     const projectB = await loadSampleProject('store-b');

@@ -1,6 +1,6 @@
 import { expect } from '../../expect.ts';
 import { palettes, sceneTitle, type ResolvedClip } from '../../core/index.ts';
-import { activeElement, button, duration, element, label } from '../dom.ts';
+import { button, duration, element, label } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import type { StudioStore } from '../state/store.ts';
 import { createThumbnail } from './thumbnail.ts';
@@ -32,6 +32,7 @@ export function mountFilmstrip(
   function endDrag() {
     clearTarget();
     drag?.node.classList.remove('dragging');
+    delete container.dataset.dragging;
     drag = undefined;
   }
 
@@ -44,6 +45,7 @@ export function mountFilmstrip(
       event.dataTransfer.effectAllowed = effect;
       event.dataTransfer.setData('text/plain', node.title);
       node.classList.add('dragging');
+      container.dataset.dragging = '';
     };
     node.ondragend = endDrag;
   };
@@ -66,13 +68,14 @@ export function mountFilmstrip(
     opening.setAttribute('aria-hidden', 'true');
     const caption = label(node, 'frame-caption');
     const title = label(caption, 'clip-title');
-    const length = label(caption, 'clip-duration');
+    const length = label(node, 'clip-duration');
 
     // Adjacent non-overlapping clip controls satisfy WCAG 2.5.7 (single-pointer
     // reorder parity) and WCAG 2.5.8 (>=24x24px non-overlapping targets).
     const actionsRow = document.createElement('div');
     actionsRow.className = 'clip-actions';
-    root.append(actionsRow);
+    actionsRow.setAttribute('role', 'group');
+    actionsRow.setAttribute('aria-label', `Clip ${number} actions`);
 
     const moveLeft = button(actionsRow, '←', () => {
       if (index === 0) return;
@@ -95,12 +98,11 @@ export function mountFilmstrip(
     moveRight.dataset.reorderRight = '';
 
     const remove = button(actionsRow, '×', () => {
-      const hadFocus = activeElement() === remove;
-      if (!store.removeClip(index) || !hadFocus) return;
+      if (!store.removeClip(index)) return;
 
       const survivor = blocks[Math.min(index, blocks.length - 1)];
       if (!survivor) return;
-      (survivor.remove.hidden ? survivor.node : survivor.remove).focus({ preventScroll: true });
+      (blocks.length === 1 ? survivor.node : survivor.remove).focus({ preventScroll: true });
     });
     remove.className = 'clip-action remove-clip';
 
@@ -130,7 +132,7 @@ export function mountFilmstrip(
         opening.style.width = `${clip.chapter.durationMs / ms * 100}%`;
       }
 
-      const name = clip.chapter?.title ?? sceneTitle(clip.take);
+      const name = clip.chapter?.title || sceneTitle(clip.take);
       title.textContent = name;
       length.textContent = duration(ms);
       node.title = multiple ? `${name} · Drag to reorder` : name;
@@ -141,18 +143,16 @@ export function mountFilmstrip(
         node.removeAttribute('aria-current');
       }
 
-      actionsRow.hidden = !multiple;
-      moveLeft.hidden = !multiple;
+      if (multiple && !actionsRow.parentNode) root.append(actionsRow);
+      if (!multiple) actionsRow.remove();
       moveLeft.setAttribute('aria-disabled', String(index === 0));
       moveLeft.setAttribute('aria-label', `Move clip ${number} left: ${name}`);
       moveLeft.title = index === 0 ? 'Already first clip' : 'Move clip earlier';
 
-      moveRight.hidden = !multiple;
       moveRight.setAttribute('aria-disabled', String(index === total - 1));
       moveRight.setAttribute('aria-label', `Move clip ${number} right: ${name}`);
       moveRight.title = index === total - 1 ? 'Already last clip' : 'Move clip later';
 
-      remove.hidden = !multiple;
       remove.setAttribute('aria-label', `Remove clip ${number}: ${name}`);
       remove.title = `Remove clip ${number}`;
     }
@@ -223,7 +223,7 @@ export function mountFilmstrip(
       for (const part of parts) {
         const index = part.clipIndex;
         const item = blocks[index] ??= block(index);
-        item.update(part, index === active, parts.length);
+        item.update(index === active ? derived.activeClip : part, index === active, parts.length);
       }
 
       const next = blocks[active]?.node;

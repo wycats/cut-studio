@@ -1,5 +1,6 @@
 import { expect } from '../../expect.ts';
 import {
+  chapterOutline,
   clipSourceDurationMs,
   compose,
   type Clip,
@@ -11,7 +12,7 @@ import {
   type TimelineFrameState,
 } from '../../core/index.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
-import type { Edge, Selection } from './history.ts';
+import type { Edge, IntervalSelection, Selection } from './history.ts';
 import { activeTool, type Mode } from './mode.ts';
 
 export interface SaveConflict {
@@ -36,6 +37,7 @@ export interface TextDraftState {
   clipIndex: number;
   clip: Clip;
   text: string;
+  previewCut?: CutManifest;
 }
 
 export interface SessionState {
@@ -43,7 +45,6 @@ export interface SessionState {
   selection: Selection | null;
   edge: Edge;
   mode: Mode;
-  openingDuration: number;
   errorStatus: string;
   trimFeedback: string;
   textDraft: TextDraftState | null;
@@ -54,6 +55,7 @@ export interface DerivedState {
   timeline: { readonly clips: readonly ResolvedClip[]; readonly durationMs: number };
   frame: TimelineFrameState;
   activeClip: ResolvedClip;
+  canEditSource: boolean;
   presentation: ResolvedPresentation;
   stageView: TimelineFrameState;
   dirty: boolean;
@@ -107,11 +109,27 @@ export function frameFieldFor(field: StageField): 'caption' | 'chapter' | 'chapt
   return field === 'subtitle' ? 'chapterSubtitle' : field;
 }
 
-export function selectedItem(clip: Clip, { track, index }: Selection) {
+export function selectedItem(clip: Clip, { track, index }: IntervalSelection) {
   const item = clip[track][index];
   expect(item, 'Missing selected interval');
 
   return item;
+}
+
+function previewFrameAt(composition: Composition, outputMs: number): TimelineFrameState {
+  const frame = composition.frameAt(outputMs);
+  const sourceMs = Math.round(frame.sourceMs);
+  const delta = sourceMs - frame.sourceMs;
+  // Fractional rates can round-trip an integer seek just below a half-open interval.
+  // Re-evaluate on the inclusive side so the core resolves the right caption and rate.
+  const epsilon = 1e-7;
+  if (Math.abs(delta) >= epsilon) return frame;
+  const part = composition.clips[frame.clipIndex];
+  if (part && outputMs + epsilon < part.end && (delta > 0 ||
+    (frame.chapter && part.offset + (part.clip.chapter?.durationMs ?? 0) <= outputMs + epsilon))) {
+    return { ...composition.frameAt(outputMs + epsilon), outputMs, sourceMs };
+  }
+  return delta === 0 ? frame : { ...frame, sourceMs };
 }
 
 export function derive(
@@ -120,10 +138,10 @@ export function derive(
   history: { canUndo: boolean; canRedo: boolean; inTransaction: boolean },
   cache: CompositionCache,
 ): DerivedState {
-  const composition = cache.get(doc.cut, doc.takes);
+  const composition = cache.get(session.textDraft?.previewCut ?? doc.cut, doc.takes);
   const timeline = { clips: composition.clips, durationMs: composition.durationMs };
   const clampedMs = Math.max(0, Math.min(timeline.durationMs, session.outputMs));
-  const frame = composition.frameAt(clampedMs);
+  const frame = previewFrameAt(composition, clampedMs);
   const baseClip = timeline.clips[frame.clipIndex];
   expect(baseClip, 'Missing active clip');
 
@@ -146,6 +164,9 @@ export function derive(
   } else if (session.textDraft && session.textDraft.clipIndex === frame.clipIndex) {
     stageView = {
       ...frame,
+      ...(session.textDraft.field === 'chapter' && {
+        toc: chapterOutline(doc.cut, frame.clipIndex, session.textDraft.text),
+      }),
       [frameFieldFor(session.textDraft.field)]: session.textDraft.text || ' ',
     };
   }
@@ -159,6 +180,8 @@ export function derive(
     timeline,
     frame,
     activeClip,
+    canEditSource: !frame.chapter && frame.outputMs < activeClip.end &&
+      frame.sourceMs < clipSourceDurationMs(activeClip.clip, activeClip.take),
     presentation,
     stageView,
     dirty,

@@ -8,6 +8,7 @@ export interface KeymapContext {
   store: StudioStore;
   scrub: HTMLInputElement;
   togglePlayback: () => void;
+  editCaption: () => void;
   removeFocusedClip: (clipButton: HTMLElement) => boolean;
 }
 
@@ -56,6 +57,15 @@ export function setupKeymap(ctx: KeymapContext): () => void {
   const root = ctx.root ?? document;
   const bindings: KeyBinding[] = [
     {
+      match: event => !event.metaKey && !event.ctrlKey && !event.repeat && event.key.toLowerCase() === 'c',
+      when: (mode, target) => mode.kind === 'idle' && ctx.store.derived.canEditSource && !isTextInput(target) &&
+        target instanceof Element && root.contains(target) && !target.closest('[contenteditable], #library-panel, #conflict'),
+      run: (event, _target, { editCaption }) => {
+        event.preventDefault();
+        editCaption();
+      },
+    },
+    {
       match: event => event.key === 'Escape' && !event.repeat,
       when: mode => mode.kind !== 'dragging',
       run: (_event, target, { store }) => {
@@ -97,7 +107,7 @@ export function setupKeymap(ctx: KeymapContext): () => void {
         mode.kind !== 'dragging' &&
         !isTextInput(target) &&
         !(target instanceof HTMLInputElement) &&
-        !(target instanceof Element && target.closest('.sequence, #library, #library-panel, #conflict')),
+        !(target instanceof Element && target.closest('.sequence, #library, #library-panel, #conflict, .labels, #opening, .opening, #stage')),
       run: (event, _target, { togglePlayback }) => {
         event.preventDefault();
         if (!event.repeat) togglePlayback();

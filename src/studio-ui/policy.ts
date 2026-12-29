@@ -12,7 +12,7 @@ export const trackNames = {
   captions: 'Caption',
   spotlights: 'Spotlight',
   punches: 'Punch in',
-  compression: '4× Speed',
+  compression: 'Speed',
 } as const;
 
 export type Track = keyof typeof trackNames;
@@ -78,7 +78,7 @@ export function compositionWarnings(diagnostics: readonly CompositionDiagnostic[
   }
 
   if (realtimeReasons.length) {
-    parts.push(`4× overrides realtime beat: ${realtimeReasons.join(', ')}.`);
+    parts.push(`Speed overrides realtime beat: ${realtimeReasons.join(', ')}.`);
   }
 
   return parts.join(' ');

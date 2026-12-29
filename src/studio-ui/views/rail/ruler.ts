@@ -1,4 +1,4 @@
-import { clipSourceDurationMs, takeMarkers, type Take } from '../../../core/index.ts';
+import { clipSourceDurationMs, formatSpeedRate, takeMarkers, type Take } from '../../../core/index.ts';
 import { button, element, input, time } from '../../dom.ts';
 import type { DerivedState } from '../../state/derive.ts';
 import type { StudioStore } from '../../state/store.ts';
@@ -39,7 +39,7 @@ export function mountRuler(store: StudioStore) {
   scrub.oninput = () => scrubTo(scrub.valueAsNumber);
 
   rail.onpointerdown = event => {
-    if (!event.isPrimary || event.button !== 0 || store.inTransaction) return;
+    if (!event.isPrimary || event.button !== 0 || store.session.mode.kind === 'dragging') return;
     if (event.target instanceof Element && event.target.closest('button')) return;
 
     event.preventDefault();
@@ -144,7 +144,7 @@ export function mountRuler(store: StudioStore) {
     const aligned = derived.frame.chapter ? undefined : pins.find(pin => pin.at === derived.frame.sourceMs);
     const labelText = derived.frame.chapter
       ? 'Opening card'
-      : aligned?.name ?? (derived.frame.rate > 1 ? `${derived.frame.rate}×` : '');
+      : aligned?.name ?? (derived.frame.rate > 1 ? formatSpeedRate(derived.frame.rate) : '');
     const elapsed = time(derived.frame.chapter ? position : derived.frame.sourceMs);
     scrub.setAttribute('aria-valuetext', labelText ? `${labelText} · ${elapsed}` : elapsed);
 

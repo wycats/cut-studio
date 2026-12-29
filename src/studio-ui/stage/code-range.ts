@@ -18,7 +18,7 @@ import {
 } from '../../core/index.ts';
 import { place } from '../dom.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
-import type { Selection } from '../state/history.ts';
+import type { IntervalSelection } from '../state/history.ts';
 import { activeTool } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 
@@ -58,7 +58,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
   let inlineDragEdge: 'start' | 'end' | null = null;
   let inlineFixedLine = 1;
   let inlinePane: string | undefined;
-  let inlineSelection: Selection | null = null;
+  let inlineSelection: IntervalSelection | null = null;
 
   function hitTest(
     surface: CodeSurface,
@@ -287,7 +287,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
         const currentDerived = store.derived;
         const currentSel = currentDerived.activeSelection;
-        if (!currentSel) return;
+        if (!currentSel || currentSel.track === 'opening') return;
 
         const currentTake = currentDerived.activeClip.take;
         const currentCode = currentTake.code;

@@ -71,16 +71,21 @@
           <nav id="clips" aria-label="Master sequence"></nav>
         </div>
         <div id="tracks">
-          <div class="labels" aria-hidden="true">
-            <span>Events</span>
-            <span><svg><use href="#captions-icon"/></svg>Captions</span>
-            <span><svg><use href="#spot"/></svg>Spotlights</span>
-            <span><svg><use href="#punch"/></svg>Punch-ins</span>
-            <span><svg><use href="#speed"/></svg>4× Speed</span>
+          <div class="labels">
+            <span class="footage-label">Footage<button id="add-opening" aria-label="Add opening card">+ Opening</button><button id="select-opening" aria-label="Select opening card" hidden>T</button></span>
+            <span class="events-label">Events</span>
+            <span data-track="captions"><svg aria-hidden="true"><use href="#captions-icon"/></svg>Captions<button id="add" aria-label="Add or edit caption at playhead" aria-keyshortcuts="C" title="Add or edit caption (C)">+</button></span>
+            <span data-track="spotlights"><svg aria-hidden="true"><use href="#spot"/></svg>Spotlights</span>
+            <span data-track="punches"><svg aria-hidden="true"><use href="#punch"/></svg>Punch-ins</span>
+            <span id="speed-label" data-track="compression"><svg aria-hidden="true"><use href="#speed"/></svg>Speed<button id="add-speed" aria-label="Add speed at playhead" title="Add speed at playhead">+</button></span>
           </div>
           <div id="rail" tabindex="-1" role="group" aria-label="Timeline">
             <input id="scrub" aria-label="Take playhead" type="range" min="0" step="1">
             <div id="scale"></div>
+            <div id="footage">
+              <button id="opening" hidden><span id="opening-preview" aria-hidden="true"></span><span class="opening-text">T <span id="opening-title"></span></span><span data-edge="endMs" title="Trim opening duration"></span></button>
+              <div id="frames" aria-hidden="true"></div>
+            </div>
             <nav id="events" aria-label="Events"></nav>
             <div id="lanes"></div>
             <div id="playhead"></div>
@@ -94,15 +99,22 @@
         <div class="palette" role="group" aria-label="Tools">
           <button id="spotlights" aria-pressed="false"><svg><use href="#spot"/></svg>Spotlight</button>
           <button id="punches" aria-pressed="false"><svg><use href="#punch"/></svg>Punch in</button>
-          <button id="add"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Caption</button>
-          <button id="add-speed"><svg><use href="#speed"/></svg>4× Speed</button>
         </div>
       </section>
       <section id="selection" aria-label="Selected item">
-        <h2><span id="item-name">Inspector</span><button id="delete" aria-label="Delete selected item" title="Delete selected item" hidden><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></h2>
+        <h2><span id="item-name">Selection</span><button id="delete" aria-label="Delete selected item" title="Delete selected item" hidden><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></h2>
         <p id="empty"></p>
+        <div id="opening-inspector" class="opening" hidden>
+          <button id="edit-title" class="row">Title <span id="title-value"></span></button>
+          <button id="edit-subtitle" class="row">Subtitle <span id="subtitle-value"></span></button>
+          <label class="row">Duration <span class="seconds"><input id="length" aria-label="Opening duration in seconds" type="number" min="0.034" step="0.001">s</span></label>
+        </div>
         <div id="inspector" hidden>
-          <input id="caption" aria-label="Caption text" maxlength="86">
+          <div id="speed-details" hidden>
+            <div id="rates" role="radiogroup" aria-label="Speed presets"></div>
+            <div class="row metadata">Source <span id="span-source"></span></div>
+            <div class="row metadata">Output <span id="span-output"></span></div>
+          </div>
           <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
           <p id="pacing-warning" class="pacing-warning" role="status" hidden></p>
           <div id="target-chips" role="group" aria-label="Targets" hidden></div>
@@ -124,13 +136,29 @@
           <div id="anchors" role="group"></div>
         </div>
       </section>
-      <section aria-label="Canvas">
-        <h2>Canvas</h2>
+      <section aria-labelledby="clip-name">
+        <h2><span id="clip-name"></span><small id="clip-duration"></small></h2>
         <div id="tint" class="tiles" role="group" aria-label="Tint">
           <button value="light"><span></span>Light</button>
           <button value="dark"><span></span>Dark</button>
           <button value="preview"><span></span>Accent</button>
         </div>
+        <div id="boundary-row" class="row boundary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h7l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>
+          <input id="boundary" aria-label="Boundary text" maxlength="48" placeholder="Boundary pill">
+          <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
+        </div>
+        <label class="row"><svg><use href="#press"/></svg>Press rings<input type="checkbox" role="switch" id="rings"></label>
+        <label id="still-duration-row" class="row still-duration" hidden><svg><use href="#clock"/></svg><span>Still duration</span><span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
+      </section>
+      <section id="policy" aria-label="Policy · Recorded" hidden>
+        <h2>Policy · Recorded</h2>
+        <div id="disclosure"><small>Required by this take</small><p id="disclosure-text"></p></div>
+        <div id="required-tint" class="row metadata">Tint <span id="tint-value"></span></div>
+        <div id="strict-pacing" class="row metadata">Pacing <span>Strict</span></div>
+      </section>
+      <section aria-label="Cut · All clips">
+        <h2>Cut · All clips</h2>
         <div class="row inset">
           <label for="inset">Inset</label>
           <input type="range" id="inset" min="82" max="96" step="0.1">
@@ -140,22 +168,6 @@
           <button value="84">84%</button>
           <button value="88">88%</button>
           <button value="92">92%</button>
-        </div>
-        <div class="row boundary">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h7l9 9-9 9-9-9Z"/><circle cx="8" cy="8" r="1.5"/></svg>
-          <input id="boundary" aria-label="Boundary text" maxlength="48" placeholder="Boundary pill">
-          <input type="checkbox" role="switch" id="pill" aria-label="Boundary pill">
-        </div>
-        <label class="row"><svg><use href="#press"/></svg>Press rings<input type="checkbox" role="switch" id="rings"></label>
-        <label id="still-duration-row" class="row still-duration" hidden><svg><use href="#clock"/></svg><span>Still duration</span><span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
-      </section>
-      <section aria-label="Opening card">
-        <h2>Opening card</h2>
-        <div class="opening">
-          <button id="show" aria-label="View opening" title="Jump to opening"></button>
-          <input id="chapter" aria-label="Chapter title" placeholder="Chapter title" maxlength="60">
-          <label class="row">Duration <span class="seconds"><input id="length" aria-label="Opening duration in seconds" type="number" min="0.034" step="0.001">s</span></label>
-          <input id="subtitle" aria-label="Subtitle" placeholder="Subtitle (optional)" maxlength="120">
         </div>
       </section>
     </aside>

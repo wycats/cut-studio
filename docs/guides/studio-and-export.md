@@ -11,7 +11,11 @@ Both the live Studio browser editor and the built-in native exporter evaluate th
 
 ## Stage-first editing in Studio
 
-- **Inline text editing:** Click captions, opening-card titles/subtitles, or unlocked boundary pills directly on the 16:9 stage. Hover below an active title to add a subtitle, or click the empty bottom gutter to insert a caption at the playhead.
+- **Sequence:** Select a clip to reveal its move and remove controls. Use the arrows or drag the thumbnail to reorder clips. Sequence widths reflect output time.
+- **Footage:** Scrub the source images to line up edits. Choose **+ Opening** to write a title on Stage. Select the opening block (or **T** for a short opening) to edit its title, subtitle, or duration. Drag its right edge to trim it without shifting source edits.
+- **Inline text editing:** Click a caption, opening title, subtitle, or editable boundary on Stage. Click the bottom gutter, use **Captions +**, or press `C` to write at the playhead. Double-click a caption bar or press `Enter` on it to edit. `Enter` or leaving the field commits nonempty text; `Esc` cancels. Use Delete to remove a selected item.
+- **Speed:** Accept a hatched **+ 4×** suggestion or use **Speed +** to add an interval. Select the bar and choose 1.5×, 2×, 3×, 4×, 6×, or 8× in the Inspector. Strict takes allow speed changes only inside eligible latency; stills have a duration instead.
+- **Inspector:** Selection controls refine the current edit. Clip settings affect just the active clip. Recorded policy shows required disclosure, tint, or strict pacing when applicable. Cut inset applies to every clip.
 - **Region & code targeting:** Arm **Spotlight** or **Punch in** to click tracked DOM/`[data-cut-region]` regions or drag across single- or multi-pane code lines. Hold `Shift` (or click **+ Target** in the inspector) to combine multiple regions or cross-pane code ranges in one beat:
 
 ![Cut Studio inspector showing multi-target spotlight chips, pane toggles, symbol pills, and line-range inputs](../media/studio-inspector-edit.png)

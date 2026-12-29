@@ -3,10 +3,12 @@ import type { Track } from '../policy.ts';
 
 export type Edge = keyof Interval;
 
-export interface Selection {
+export interface IntervalSelection {
   track: Track;
   index: number;
 }
+
+export type Selection = IntervalSelection | { track: 'opening' };
 
 export interface HistorySnapshot {
   cut: CutManifest;

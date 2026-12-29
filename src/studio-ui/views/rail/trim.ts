@@ -8,14 +8,14 @@ import {
   type Take,
 } from '../../../core/index.ts';
 import { selectedItem } from '../../state/derive.ts';
-import type { Edge, Selection } from '../../state/history.ts';
+import type { Edge, IntervalSelection } from '../../state/history.ts';
 import type { StudioStore } from '../../state/store.ts';
 
-function boundaryLabel(clip: Clip, take: Take, { track, index }: Selection, edge: Edge, limit: number): string {
+function boundaryLabel(clip: Clip, take: Take, { track, index }: IntervalSelection, edge: Edge, limit: number): string {
   const start = edge === 'startMs';
   const neighbor = start ? clip[track][index - 1]?.endMs : clip[track][index + 1]?.startMs;
   if (neighbor === limit) return 'Adjacent bar';
-  if (track === 'compression' && take.policy?.pacing === 'strict') return '4× limited to eligible latency';
+  if (track === 'compression' && take.policy?.pacing === 'strict') return 'Speed limited to eligible latency';
 
   return start ? 'Start of take' : 'End of take';
 }
@@ -23,7 +23,7 @@ function boundaryLabel(clip: Clip, take: Take, { track, index }: Selection, edge
 export function attachTrimHandle(
   rail: HTMLElement,
   bar: HTMLElement,
-  selection: Selection,
+  selection: IntervalSelection,
   edge: Edge,
   store: StudioStore,
 ): HTMLSpanElement {

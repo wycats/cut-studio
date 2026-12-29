@@ -1,6 +1,7 @@
 import { expect } from '../../expect.ts';
 import {
   clipSourceDurationMs,
+  compressionRate,
   intervalAtPlayhead,
   parseCut,
   resizeStillClip,
@@ -25,7 +26,7 @@ import {
   type SaveConflict,
   type SessionState,
 } from './derive.ts';
-import { HistoryStack, type Edge, type HistorySnapshot, type Selection } from './history.ts';
+import { HistoryStack, type Edge, type HistorySnapshot, type IntervalSelection, type Selection } from './history.ts';
 import { activeTool, idleMode, type DragSource, type Mode, type TargetTool } from './mode.ts';
 
 export type StoreListener = (derived: DerivedState, store: StudioStore) => void;
@@ -61,7 +62,6 @@ export class StudioStore {
       selection: null,
       edge: 'startMs',
       mode: idleMode,
-      openingDuration: project.cut.clips[0]?.chapter?.durationMs ?? 1400,
       errorStatus: '',
       trimFeedback: '',
       textDraft: null,
@@ -219,12 +219,12 @@ export class StudioStore {
     change: (draft: CutManifest) => void,
     nextSelection: Selection | null,
     preserveMode = false,
+    before = this.snapshot(),
   ): boolean {
     if (!preserveMode && this.session.mode.kind === 'playing') {
       this.session.mode = idleMode;
     }
 
-    const before = this.snapshot();
     const draft = structuredClone(this.doc.cut);
     try {
       change(draft);
@@ -261,8 +261,6 @@ export class StudioStore {
       if (this.session.mode.kind === 'targeting') {
         this.session.mode = idleMode;
       }
-      const nextClip = this.doc.cut.clips[nextFrame.clipIndex];
-      this.session.openingDuration = nextClip?.chapter?.durationMs ?? 1400;
     }
 
     this.notify();
@@ -281,9 +279,14 @@ export class StudioStore {
     this.notify();
   }
 
-  setOpeningDuration(durationMs: number): void {
-    this.session.openingDuration = durationMs;
-    this.notify();
+  setOpeningDuration(durationMs: number): boolean {
+    const chapter = this.currentDerived.activeClip.clip.chapter;
+    if (!chapter || !Number.isFinite(durationMs)) return false;
+    const ms = Math.max(34, Math.round(durationMs));
+    if (ms === chapter.durationMs) return true;
+    return this.editClip(clip => {
+      clip.chapter = { ...chapter, durationMs: ms };
+    }, { selection: { track: 'opening' } });
   }
 
   setTool(tool: TargetTool | null, append = false): void {
@@ -310,6 +313,13 @@ export class StudioStore {
     }
 
     const active = this.currentDerived.activeClip;
+    if (next.track === 'opening') {
+      if (!active.clip.chapter) return;
+      if (this.session.mode.kind === 'targeting') this.session.mode = idleMode;
+      this.session.selection = next;
+      this.seek(active.offset + settledOpeningTime(active.clip));
+      return;
+    }
     if (!active.clip[next.track][next.index]) return;
 
     if (this.session.mode.kind === 'targeting') {
@@ -345,14 +355,11 @@ export class StudioStore {
     const recomputed = this.compute();
     const part = recomputed.timeline.clips[clipIndex];
     expect(part, 'Missing active clip after edit');
-    const wasChapter = this.currentDerived.frame.chapter !== null;
-    const local = wasChapter && options.previewMs === undefined
+    const previewOpening = this.currentDerived.frame.chapter !== null || options.selection?.track === 'opening';
+    const local = previewOpening && options.previewMs === undefined
       ? settledOpeningTime(part.clip)
       : sourceToOutput(part.clip, options.previewMs ?? this.currentDerived.frame.sourceMs);
     this.session.outputMs = Math.max(0, Math.min(recomputed.timeline.durationMs, part.offset + local));
-    if (part.clip.chapter) {
-      this.session.openingDuration = part.clip.chapter.durationMs;
-    }
     this.notify();
     return true;
   }
@@ -380,7 +387,7 @@ export class StudioStore {
     );
   }
 
-  trim(selection: Selection, edge: Edge, ms: number): boolean {
+  trim(selection: IntervalSelection, edge: Edge, ms: number): boolean {
     const item = selectedItem(this.currentDerived.activeClip.clip, selection);
     if (item[edge] === ms) return true;
 
@@ -399,7 +406,7 @@ export class StudioStore {
     const next: Selection = { track: 'compression', index };
     const changed = this.editClip(
       clip => {
-        clip.compression.splice(index, 0, { ...span, rate: 4 });
+        clip.compression.splice(index, 0, { ...span, rate: compressionRate });
       },
       { selection: next, edge: 'startMs' },
     );
@@ -410,10 +417,21 @@ export class StudioStore {
   }
 
   removeSelection(): boolean {
-    if (this.session.textDraft) this.finishText(true);
-    if (!this.session.selection || this.session.mode.kind === 'targeting') return false;
+    const { textDraft, selection } = this.session;
+    if (!selection || this.session.mode.kind === 'targeting') return false;
+    if (textDraft) {
+      const original = this.doc.cut.clips[textDraft.clipIndex];
+      const newCaption = textDraft.field === 'caption' && textDraft.clip.captions.length !== original?.captions.length;
+      this.finishText(textDraft.field === 'boundary');
+      if (textDraft.previewCut || newCaption) return true;
+    }
 
-    const { track, index } = this.session.selection;
+    if (selection.track === 'opening') {
+      return this.editClip(clip => {
+        delete clip.chapter;
+      }, { selection: null, previewMs: 0 });
+    }
+    const { track, index } = selection;
     return this.editClip(clip => {
       clip[track].splice(index, 1);
     }, { selection: null });
@@ -431,7 +449,6 @@ export class StudioStore {
     const recomputed = this.compute();
     const part = recomputed.timeline.clips[activeIndex];
     expect(part, 'Missing sequence clip');
-    this.session.openingDuration = part.clip.chapter?.durationMs ?? 1400;
     this.session.outputMs = Math.max(0, Math.min(recomputed.timeline.durationMs, part.offset + localMs));
     this.notify();
     return true;
@@ -468,7 +485,7 @@ export class StudioStore {
     );
   }
 
-  captionAtPlayhead(): { next: Selection; span: Interval | null } {
+  captionAtPlayhead(): { next: IntervalSelection; span: Interval | null } {
     const active = this.currentDerived.activeClip;
     const items = active.clip.captions;
     const sourceMs = this.currentDerived.frame.sourceMs;
@@ -487,7 +504,7 @@ export class StudioStore {
     };
   }
 
-  compressionAtPlayhead(): { next: Selection; span: Interval | null } {
+  compressionAtPlayhead(): { next: IntervalSelection; span: Interval | null } {
     const active = this.currentDerived.activeClip;
     const items = active.clip.compression;
     const sourceMs = this.currentDerived.frame.sourceMs;
@@ -520,8 +537,10 @@ export class StudioStore {
     const before = this.snapshot();
     const clip = structuredClone(active.clip);
     let nextSelection = this.session.selection;
+    let previewCut: CutManifest | undefined;
 
     if (field === 'caption') {
+      if (!this.currentDerived.canEditSource) return false;
       const { next, span } = this.captionAtPlayhead();
       if (span) {
         clip.captions.splice(next.index, 0, { ...span, text: '' });
@@ -531,9 +550,21 @@ export class StudioStore {
       }
       nextSelection = next;
       this.session.edge = 'startMs';
+    } else if (field === 'chapter' || field === 'subtitle') {
+      nextSelection = { track: 'opening' };
+      if (!clip.chapter) {
+        clip.chapter = { title: '', durationMs: 1400 };
+        // The timing composition needs a valid title. Keep it separate from both the blank draft and the document.
+        const clips = [...this.doc.cut.clips];
+        clips[active.clipIndex] = { ...clip, chapter: { ...clip.chapter, title: '…' } };
+        previewCut = { ...this.doc.cut, clips };
+      }
+      this.session.outputMs = active.offset + settledOpeningTime(clip);
     }
 
-    const initialText = this.currentDerived.frame[frameFieldFor(field)] ?? '';
+    const initialText = field === 'chapter' ? clip.chapter?.title ?? ''
+      : field === 'subtitle' ? clip.chapter?.subtitle ?? ''
+      : this.currentDerived.frame[frameFieldFor(field)] ?? '';
     this.transaction = { before, kind: 'text' };
     this.session.selection = nextSelection;
     this.session.mode = { kind: 'editingText', field };
@@ -542,6 +573,7 @@ export class StudioStore {
       clipIndex: active.clipIndex,
       clip,
       text: initialText,
+      ...(previewCut && { previewCut }),
     };
     this.notify();
     return true;
@@ -554,7 +586,7 @@ export class StudioStore {
     const value = rawValue.replaceAll('\n', '').slice(0, fieldMaxLength[draft.field]);
     draft.text = value;
 
-    if (draft.field === 'caption' && this.session.selection) {
+    if (draft.field === 'caption' && this.session.selection?.track === 'captions') {
       const caption = draft.clip.captions[this.session.selection.index];
       if (caption) caption.text = value;
     } else if ((draft.field === 'chapter' || draft.field === 'subtitle') && draft.clip.chapter) {
@@ -580,18 +612,20 @@ export class StudioStore {
     this.session.edge = tx.before.edge;
 
     let committed = false;
-    if (commit && trimmed) {
+    if (commit && (trimmed || draft.field === 'subtitle')) {
+      if (!trimmed && draft.clip.chapter) delete draft.clip.chapter.subtitle;
       const ok = this.commitCut(cutDraft => {
         const clip = cutDraft.clips[draft.clipIndex];
         expect(clip, 'Missing edited clip');
         Object.assign(clip, draft.clip);
-      }, nextSelection);
+      }, nextSelection, false, tx.before);
       if (ok) {
         committed = true;
         if (draft.field === 'caption') this.session.edge = 'startMs';
       }
     }
 
+    if (!committed) this.session.outputMs = tx.before.outputMs;
     this.notify();
     return { field: draft.field, committed };
   }
@@ -625,11 +659,6 @@ export class StudioStore {
     this.session.outputMs = state.outputMs;
     this.session.selection = state.selection;
     this.session.edge = state.edge;
-    const recomputed = this.compute();
-    const active = recomputed.timeline.clips[recomputed.frame.clipIndex];
-    if (active) {
-      this.session.openingDuration = active.clip.chapter?.durationMs ?? 1400;
-    }
     this.notify();
   }
 }

@@ -9,6 +9,7 @@ import { mountFilmstrip } from './views/filmstrip.ts';
 import { mountHeader } from './views/header.ts';
 import { mountInspector } from './views/inspector.ts';
 import { mountMediaBin } from './views/media-bin.ts';
+import { mountFootage } from './views/rail/footage.ts';
 import { mountLanes } from './views/rail/lanes.ts';
 import { mountRuler } from './views/rail/ruler.ts';
 import { mountTransport } from './views/transport.ts';
@@ -54,14 +55,17 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
   const mediaBin = mountMediaBin(store, filmstrip.dragSource, client);
   const transport = mountTransport(store);
   const ruler = mountRuler(store);
-  const lanes = mountLanes(store);
-  const inspector = mountInspector(store);
   const stage = mountStage(store, client.mediaUrl);
+  const editCaption = () => stage.editText('caption');
+  const footage = mountFootage(store, client.mediaUrl, () => stage.editText('chapter'));
+  const lanes = mountLanes(store, editCaption);
+  const inspector = mountInspector(store, stage.editText);
 
   const stopKeymap = setupKeymap({
     root,
     store,
     scrub: ruler.scrub,
+    editCaption,
     togglePlayback: transport.togglePlayback,
     removeFocusedClip: filmstrip.removeFocusedClip,
   });
@@ -73,6 +77,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
     mediaBin.update(derived);
     transport.update(derived);
     ruler.update(derived);
+    footage.update(derived);
     lanes.update(derived);
     inspector.update(derived);
     stage.update(derived);
@@ -86,6 +91,8 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
     dispose() {
       unsubscribe();
       stopKeymap();
+      ruler.dispose();
+      footage.dispose();
       persistence.dispose();
       store.dispose();
     },
