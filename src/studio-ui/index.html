@@ -39,15 +39,28 @@
     <div class="desk-pref">
       <span class="desk-label">Stage actions</span>
       <div id="stage-action-style" role="radiogroup" aria-label="Stage actions display">
-        <label><input type="radio" name="stage-actions" value="labels" checked>Icons + labels</label>
-        <label><input type="radio" name="stage-actions" value="icons">Icons only</label>
+        <label title="Show icons and labels on Stage">
+          <input type="radio" name="stage-actions" value="labels" aria-label="Icons and labels" checked>
+          <span class="desk-preview" aria-hidden="true">
+            <span data-track="spotlights"><svg><use href="#spot"/></svg>Spotlight</span>
+            <span data-track="punches"><svg><use href="#punch"/></svg>Punch in</span>
+          </span>
+        </label>
+        <label title="Show icons only on Stage">
+          <input type="radio" name="stage-actions" value="icons" aria-label="Icons only">
+          <span class="desk-preview desk-preview-icons" aria-hidden="true">
+            <span data-track="spotlights"><svg><use href="#spot"/></svg></span>
+            <span data-track="punches"><svg><use href="#punch"/></svg></span>
+          </span>
+        </label>
       </div>
     </div>
     <dl class="desk-keys">
       <div><dt>Space</dt><dd>Play / Pause</dd></div>
       <div><dt>← →</dt><dd>Step frame</dd></div>
       <div><dt>C</dt><dd>Caption at playhead</dd></div>
-      <div><dt>⌘Z</dt><dd>Undo · ⇧⌘Z Redo</dd></div>
+      <div><dt>⌘Z</dt><dd>Undo</dd></div>
+      <div><dt>⇧⌘Z</dt><dd>Redo</dd></div>
       <div><dt>⌥ drag</dt><dd>Bypass snap</dd></div>
       <div><dt>Esc</dt><dd>Dismiss / Clear</dd></div>
     </dl>

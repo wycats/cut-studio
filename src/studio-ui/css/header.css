@@ -104,21 +104,17 @@ header button {
 
 #stage-action-style {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   background: var(--line);
 }
 
 #stage-action-style label {
   position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 1.75rem;
-  padding: 0 0.375rem;
-  background: var(--control);
-  color: var(--label);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.4375rem 0.5rem;
+  background: var(--well);
 }
 
 #stage-action-style input {
@@ -132,15 +128,46 @@ header button {
 
 #stage-action-style label:hover {
   background: var(--surface-raised);
-  color: var(--text);
 }
 
 #stage-action-style label:has(:checked) {
-  color: var(--text);
   box-shadow: inset 0 0 0 2px var(--text);
 }
 
 #stage-action-style input:focus-visible { z-index: var(--z-base); }
+
+.desk-preview {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  background: var(--line);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}
+
+.desk-preview > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 1.5rem;
+  padding: 0 0.5rem;
+  background: var(--control);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.desk-preview-icons > span {
+  padding: 0 0.4375rem;
+}
+
+.desk-preview svg {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  flex: none;
+  color: var(--color);
+}
 
 .desk-keys {
   margin: 0.75rem 0 0;
