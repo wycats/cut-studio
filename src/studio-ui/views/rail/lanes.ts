@@ -12,9 +12,11 @@ import { button, element, seconds, time } from '../../dom.ts';
 import { trackNames, type Track } from '../../policy.ts';
 import type { DerivedState } from '../../state/derive.ts';
 import type { StudioStore } from '../../state/store.ts';
+import { packSpotlights } from './spotlights.ts';
 import { attachTrimHandle } from './trim.ts';
 
 export function mountLanes(store: StudioStore, editCaption: () => void) {
+  const tracks = element('tracks');
   const rail = element('rail');
   const lanes = element('lanes');
   const addCaption = element<HTMLButtonElement>('add');
@@ -38,6 +40,9 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
     return { track, lane };
   });
 
+  let selectedRow: number | undefined;
+  let depth = 1;
+
   function update(derived: DerivedState) {
     const { clip, take, protectedWindows: protectedSpans } = derived.activeClip;
     const opening = clip.chapter?.durationMs ?? 0;
@@ -53,10 +58,23 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
 
     const { latencyWindows: windows, pacing } = derived.activeClip;
     addCaption.disabled = !derived.canEditSource;
-    speedLabel.hidden = take.media.kind === 'still';
-    addSpeed.hidden = speedLabel.hidden || pacing === 'strict';
+    speedLabel.hidden = take.media.kind === 'still' && clip.compression.length === 0 && windows.length === 0;
+    addSpeed.hidden = speedLabel.hidden || take.media.kind === 'still' || pacing === 'strict';
     addSpeed.disabled = !derived.canEditSource || Boolean(intervalAtPlayhead(clip.compression, derived.frame.sourceMs));
     const activeSel = derived.activeSelection;
+    const selectedSpot = activeSel?.track === 'spotlights' ? activeSel.index : undefined;
+    // Trim starts after selection and ends before the store's final render. The
+    // selected index can change on every move, but its row stays reserved.
+    const pinned = rail.classList.contains('trimming') && selectedSpot !== undefined && selectedRow !== undefined
+      ? { index: selectedSpot, row: selectedRow }
+      : undefined;
+    const packed = packSpotlights(clip.spotlights, pinned);
+    depth = pinned ? Math.max(depth, packed.depth) : packed.depth;
+    tracks.style.setProperty('--spotlight-depth', String(depth));
+    tracks.classList.toggle('scrollable', depth > 3);
+    const nextRow = selectedSpot === undefined ? undefined : packed.rows[selectedSpot];
+    const revealSpot = depth > 3 && nextRow !== undefined && nextRow !== selectedRow;
+    selectedRow = nextRow;
 
     for (const { track, lane } of rows) {
       if (track === 'compression') {
@@ -84,6 +102,7 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
       }
 
       const bars = Array.from(lane.querySelectorAll<HTMLButtonElement>('.bar'));
+      const followFocus = track === 'spotlights' && lane.querySelector('.bar[aria-selected=true]:focus');
       for (const extra of bars.slice(clip[track].length)) extra.remove();
 
       for (const [index, item] of clip[track].entries()) {
@@ -111,6 +130,7 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
         }
 
         placeBar(bar, item);
+        if (track === 'spotlights') bar.style.setProperty('--subrow', String(packed.rows[index]));
         const text = 'text' in item
           ? item.text
           : 'target' in item
@@ -140,6 +160,10 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
 
         const isSelected = Boolean(activeSel && activeSel.track === track && activeSel.index === index);
         bar.setAttribute('aria-selected', String(isSelected));
+        if (track === 'spotlights' && isSelected) {
+          if (followFocus && followFocus !== bar) bar.focus({ preventScroll: true });
+          if (revealSpot) bar.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
       }
     }
   }

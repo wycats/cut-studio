@@ -13,7 +13,7 @@ import {
 } from '../../core/index.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
 import type { Edge, IntervalSelection, Selection } from './history.ts';
-import { activeTool, type Mode } from './mode.ts';
+import type { Mode } from './mode.ts';
 
 export interface SaveConflict {
   message: string;
@@ -150,15 +150,16 @@ export function derive(
     : baseClip;
   const presentation = presentationFor(activeClip.clip, activeClip.take);
 
-  const tool = activeTool(session.mode);
+  const { mode } = session;
   let stageView = frame;
-  if (tool) {
+  if ((mode.kind === 'idle' || mode.kind === 'retargeting') && mode.fullTake) {
     const { width, height } = activeClip.take.media;
     stageView = {
       ...frame,
       crop: { x: 0, y: 0, width, height },
       spotlight: null,
       spotlightRects: null,
+      activeSpotlights: null,
       ring: null,
     };
   } else if (session.textDraft && session.textDraft.clipIndex === frame.clipIndex) {
@@ -187,7 +188,7 @@ export function derive(
     dirty,
     statusText,
     buildWarning: compositionWarnings(composition.diagnostics),
-    activeSelection: tool ? null : session.selection,
+    activeSelection: session.selection,
     canUndo: history.canUndo && !history.inTransaction,
     canRedo: history.canRedo && !history.inTransaction,
   };

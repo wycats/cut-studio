@@ -132,9 +132,10 @@ test('add a new preview recording from the library and reopen the saved sequence
     const blocks = page.locator('.timeline #clips .clip-select');
     assert.equal(await blocks.count(), 2);
     assert.equal(await blocks.last().getAttribute('aria-current'), 'true');
-    assert.equal(await page.getByLabel('Chapter title').inputValue(), 'Blob Connect');
-    assert.equal(await page.getByLabel('Boundary text').inputValue(), previewLabel);
-    assert.ok(await page.getByLabel('Boundary text').isDisabled());
+    assert.equal(await page.locator('#opening-title').textContent(), 'Blob Connect');
+    assert.equal(await page.locator('#policy').isVisible(), true);
+    assert.equal(await page.locator('#disclosure-text').textContent(), previewLabel);
+    assert.equal(await page.locator('#boundary-row').isVisible(), false);
     await page.locator('#viewport img[data-take="blob-connect@abc12345-6789"]').waitFor();
 
     const [intro, preview] = await blocks.evaluateAll(nodes => nodes.map(node => node.clientWidth));
@@ -231,14 +232,18 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
   await inStudio(t, async page => {
     const blocks = page.locator('#clips .clip-select');
     const titles = page.locator('#clips .clip-title');
-    const chapter = page.getByLabel('Chapter title');
+    const editor = page.locator('#stage-text');
 
     await blocks.nth(1).press('Enter');
-    await chapter.fill('Middle');
-    await chapter.blur();
+    await page.locator('#opening').click();
+    await page.locator('#edit-title').click();
+    await editor.fill('Middle');
+    await editor.press('Enter');
     await blocks.last().press('Enter');
-    await chapter.fill('Finale');
-    await chapter.blur();
+    await page.locator('#opening').click();
+    await page.locator('#edit-title').click();
+    await editor.fill('Finale');
+    await editor.press('Enter');
     assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle', 'Finale']);
 
     await blocks.first().press('Space');
@@ -251,15 +256,18 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
 
     await blocks.last().dragTo(blocks.first(), { targetPosition: { x: 10, y: 16 } });
     assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'Middle']);
-    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(await page.locator('#opening-title').textContent(), 'Finale');
 
     // Keyboard / single-pointer reorder parity buttons move clips without dragging,
     // keeping focus on the moved clip's button across repeated presses.
+    const openingTitle = async () => (await page.locator('#opening').isVisible()
+      ? (await page.locator('#opening-title').textContent()) ?? ''
+      : '');
     const moveFirstRight = page.getByRole('button', { name: 'Move clip 01 right: Finale' });
     await moveFirstRight.focus();
     await page.keyboard.press('Enter');
     assert.deepEqual(await titles.allTextContents(), ['Studio', 'Finale', 'Middle']);
-    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(await openingTitle(), 'Finale');
     assert.equal(
       await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
       'Move clip 02 right: Finale',
@@ -277,7 +285,7 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     await page.getByRole('button', { name: 'Move clip 03 left: Finale' }).click();
     await page.getByRole('button', { name: 'Move clip 02 left: Finale' }).click();
     assert.deepEqual(await titles.allTextContents(), ['Finale', 'Studio', 'Middle']);
-    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(await openingTitle(), 'Finale');
     assert.equal(
       await page.getByRole('button', { name: 'Move clip 01 left: Finale' }).getAttribute('aria-disabled'),
       'true',
@@ -287,19 +295,19 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     }
 
     await page.locator('#undo').click();
-    assert.equal(await chapter.inputValue(), '');
+    assert.equal(await openingTitle(), '');
     assert.equal(await page.locator('#scrub').inputValue(), '5900');
 
     await page.locator('#redo').click();
-    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(await openingTitle(), 'Finale');
 
     await blocks.first().hover();
     await page.getByRole('button', { name: 'Remove clip 01: Finale' }).click();
     assert.deepEqual(await titles.allTextContents(), ['Studio', 'Middle']);
-    assert.equal(await chapter.inputValue(), '');
+    assert.equal(await openingTitle(), '');
 
     await page.locator('#undo').click();
-    assert.equal(await chapter.inputValue(), 'Finale');
+    assert.equal(await openingTitle(), 'Finale');
 
     await page.locator('#redo').click();
     const last = await blocks.last().boundingBox();
@@ -309,13 +317,13 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
     assert.deepEqual(await titles.allTextContents(), ['Middle', 'Studio']);
     assert.equal(await blocks.last().locator('.clip-opening').isVisible(), false);
 
-    // Clearing the chapter title on a non-first clip makes it continue under the previous chapter.
+    // Deleting the opening card on a non-first clip makes it continue under the previous chapter.
     await blocks.first().click();
-    await chapter.fill('');
-    await chapter.blur();
+    await page.locator('#opening').click();
+    await page.locator('#delete').click();
     assert.equal(await blocks.first().locator('.clip-opening').isVisible(), false);
     await page.locator('#undo').click();
-    assert.equal(await chapter.inputValue(), 'Middle');
+    assert.equal(await openingTitle(), 'Middle');
 
     await blocks.last().hover();
     await page.getByRole('button', { name: /Remove clip 02/ }).click();
@@ -324,88 +332,67 @@ test('navigate, reorder at a drop edge and remove clips with undo and redo', asy
   }, { pins: Array(3).fill('studio@example') });
 });
 
-test('target on the full take, cancel back to the selection, and retarget without changing timing', async t => {
+async function pinTarget(page: Page, name: string | RegExp) {
+  await page.locator('#hint').click();
+  await page.locator('#target-browser').getByRole('button', { name, exact: true }).click();
+}
+
+test('discover in the composed shot, stack Spotlights and retarget only the selected edit', async t => {
   await inStudio(t, async page => {
-    const punch = page.locator('#punches');
-    const spot = page.locator('#spotlights');
-    const bars = page.locator('#lanes .bar[aria-selected=true]');
-    const inspector = page.locator('#inspector');
-    const project = page.getByRole('button', { name: 'project', exact: true });
-    const mask = page.locator('#overlay path[fill="black"]');
+    const spots = page.locator('#lanes [data-track=spotlights] .bar');
+    const selected = page.locator('#lanes .bar[aria-selected=true]');
+    const hint = page.locator('#hint');
     const media = page.locator('#viewport img');
+    await spots.click();
     const full = await media.boundingBox();
-
-    await page.locator('#lanes [data-track=spotlights] .bar').click();
-    await punch.click();
-    assert.equal(await bars.count(), 0);
-    assert.equal(await inspector.isVisible(), false);
-    assert.equal(await mask.count(), 0);
-    const region = await project.boundingBox();
-    await punch.click();
-    assert.equal(await project.count(), 0);
-    assert.equal(await mask.count(), 1);
-    assert.equal(await bars.textContent(), 'review');
-    assert.equal(await inspector.isVisible(), true);
-
-    await punch.click();
-    await page.getByLabel('Boundary text').fill('Edited disclosure');
-    await page.getByRole('button', { name: 'confirm', exact: true }).click();
-    assert.deepEqual(await media.boundingBox(), full);
-    for (let step = 0; step < 3; step += 1) {
-      await page.keyboard.press('ArrowRight');
-    }
+    expect(full, 'Missing take image');
+    assert.match(await hint.innerText(), /3 regions · 1 code pane/);
+    await page.mouse.move(full.x + full.width * 0.78, full.y + full.height * 0.60);
+    await page.locator('#target-actions').waitFor();
+    assert.equal(await page.locator('#target-name').textContent(), 'confirm');
+    assert.equal(await page.locator('.target-outline').count(), 1);
+    assert.equal(await selected.textContent(), 'review');
+    await page.locator('#add-punch').click();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
     const crop = await media.boundingBox();
     assert.notDeepEqual(crop, full);
-    await punch.click();
-    assert.match(await page.locator('#hint').innerText(), /Retarget Punch in/);
-    assert.deepEqual(await media.boundingBox(), full);
-    assert.deepEqual(await project.boundingBox(), region);
-    await spot.click();
-    assert.equal(await punch.getAttribute('aria-pressed'), 'false');
-    assert.match(await page.locator('#hint').innerText(), /Retarget Spotlight/);
-    await page.keyboard.press('Escape');
+    await hint.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('#target-name').textContent(), 'review');
+    await page.keyboard.press('Enter');
     assert.deepEqual(await media.boundingBox(), crop);
-    assert.equal(await bars.textContent(), 'confirm');
-
-    await spot.click();
-    await page.locator('#stage').click({ position: { x: 5, y: 5 } });
-    assert.equal(await spot.getAttribute('aria-pressed'), 'false');
-    assert.equal(await bars.textContent(), 'confirm');
-    await punch.click();
-    await page.locator('#play').click();
-    await page.keyboard.press('Space');
-    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play');
-    assert.equal(await punch.getAttribute('aria-pressed'), 'false');
-    assert.equal(await bars.textContent(), 'confirm');
-
-    await bars.click();
-    await page.keyboard.press('ArrowRight');
-    await punch.click();
-    await project.click();
+    assert.equal(await page.locator('#add-punch').textContent(), 'Retarget punch-in');
+    await page.keyboard.press('Escape');
+    assert.equal(await selected.textContent(), 'confirm');
+    await page.locator('#full-take').click();
+    assert.deepEqual(await media.boundingBox(), full);
+    await pinTarget(page, 'project');
+    await page.locator('#add-punch').click();
     assert.equal(await page.locator('#lanes [data-track=punches] .bar').count(), 1);
-    assert.equal(await bars.textContent(), 'project');
+    assert.equal(await selected.textContent(), 'project');
     assert.equal(await page.locator('#startMs').inputValue(), '3.00');
     assert.equal(await page.locator('#endMs').inputValue(), '4.80');
-    assert.equal(await page.locator('#scrub').inputValue(), '3033');
-
     await page.keyboard.press('Control+z');
-    assert.equal(await bars.textContent(), 'confirm');
-    await page.keyboard.press('Control+Shift+z');
-    assert.equal(await bars.textContent(), 'project');
-    await spot.click();
-    await project.click();
-    assert.equal(await page.locator('#endMs').inputValue(), '4.70');
-    await page.keyboard.press('Escape');
-    assert.equal(await bars.count(), 0);
-    assert.equal(await inspector.isVisible(), false);
+    assert.equal(await selected.textContent(), 'confirm');
 
-    await page.getByRole('button', { name: /^prompt-submitted ·/ }).click();
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
-    await spot.click();
-    assert.match(await page.locator('#hint').innerText(), /Add Spotlight/);
-    await project.click();
-    assert.equal(await page.locator('#startMs').inputValue(), '0.50');
-    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 2);
+    await pinTarget(page, 'confirm');
+    await page.locator('#add-spotlight').click();
+    assert.equal(await spots.count(), 2);
+    assert.equal(await selected.textContent(), 'confirm');
+    assert.notEqual((await spots.first().boundingBox())?.y, (await spots.last().boundingBox())?.y);
+    await page.locator('#anchors').getByRole('button', { name: /review · Start/ }).click();
+    assert.equal(await page.locator('#startMs').inputValue(), '3.00');
+    await page.locator('#change-target').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await selected.textContent(), 'confirm');
+    await page.locator('#change-target').click();
+    await pinTarget(page, 'project');
+    assert.equal(await page.locator('#add-punch').isVisible(), false);
+    await page.locator('#add-spotlight').click();
+    assert.deepEqual(await spots.allTextContents(), ['review', 'project']);
+    await page.locator('#play').click();
+    assert.equal(await hint.isVisible(), false);
+    assert.equal(await page.locator('#candidate').isVisible(), false);
   });
 });
 
@@ -416,7 +403,7 @@ test('scrub across lanes, type and remove captions, and restore editing context 
     const x = (ms: number) => rail.x + rail.width * ms / 7000;
     const y = rail.y + rail.height - 10;
     const position = async () => Number(await page.locator('#scrub').inputValue());
-    const caption = page.getByLabel('Caption text');
+    const caption = page.locator('#stage-text');
     const captions = page.locator('#lanes [data-track=captions] .bar');
 
     await page.mouse.click(x(3000), rail.y + 15);
@@ -448,7 +435,7 @@ test('scrub across lanes, type and remove captions, and restore editing context 
     await page.keyboard.press('Delete');
     assert.equal(await captions.count(), 1);
     await page.keyboard.press('Meta+z');
-    assert.equal(await caption.inputValue(), 'New text');
+    assert.equal(await captions.last().textContent(), 'New text');
     await page.keyboard.press('Meta+Shift+z');
     assert.equal(await captions.count(), 1);
     await page.locator('#undo').click();
@@ -456,14 +443,14 @@ test('scrub across lanes, type and remove captions, and restore editing context 
     assert.equal(await captions.count(), 1);
     assert.ok(await page.locator('#redo').isDisabled());
 
-    await page.locator('#punches').click();
+    await page.locator('#hint').click();
     await page.locator('#clips .clip-select').last().click();
-    assert.equal(await page.locator('#targets button').count(), 0);
+    assert.equal(await page.locator('#target-browser').isVisible(), false);
     assert.equal(await page.locator('#current-event').innerText(), 'Opening card');
     await page.keyboard.press('Control+z');
     assert.equal(await page.locator('#clips .clip-select').first().getAttribute('aria-current'), 'true');
     assert.equal(await position(), 5900);
-    assert.equal(await caption.inputValue(), 'New text');
+    assert.equal(await captions.last().textContent(), 'New text');
   }, { pins: ['studio@example', 'studio@example'] });
 });
 
@@ -503,7 +490,6 @@ async function assertAligned(page: Page) {
 
 test('stage text follows the playhead and edits the selected caption as one change', async t => {
   await inStudio(t, async page => {
-    const caption = page.getByLabel('Caption text');
     const bar = page.locator('#lanes [data-track=captions] .bar[aria-selected=true]');
     const editor = page.getByRole('textbox', { name: 'Caption on stage' });
     const label = page.locator('#overlay').getByText(/Choose a tracked/);
@@ -517,7 +503,7 @@ test('stage text follows the playhead and edits the selected caption as one chan
     await page.keyboard.press('Delete');
     await page.keyboard.press('Space');
     await page.keyboard.press('Backspace');
-    assert.equal(await caption.inputValue(), 'Review this');
+    assert.equal(await editor.inputValue(), 'Review this');
     assert.equal(await bar.textContent(), 'Review this');
     assert.equal(await page.locator('#scrub').inputValue(), position);
     assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play');
@@ -533,10 +519,9 @@ test('stage text follows the playhead and edits the selected caption as one chan
     assert.equal(await bar.textContent(), 'Review the change');
     await page.keyboard.press('Meta+z');
     assert.equal(await label.textContent(), original);
-    assert.equal(await caption.inputValue(), original);
     assert.ok(await page.locator('#undo').isDisabled());
     await page.keyboard.press('Meta+Shift+z');
-    assert.equal(await caption.inputValue(), 'Review the change');
+    assert.equal(await bar.textContent(), 'Review the change');
 
     await page.locator('#overlay').getByText('Review the change').click();
     await page.keyboard.type('Another draft');
@@ -544,15 +529,15 @@ test('stage text follows the playhead and edits the selected caption as one chan
     assert.notEqual(await editor.inputValue(), 'Another draft');
     assert.ok(await editor.isVisible());
     await editor.press('Escape');
-    assert.equal(await caption.inputValue(), 'Review the change');
+    assert.equal(await bar.textContent(), 'Review the change');
 
     await page.locator('#overlay').getByText('Review the change').click();
     await editor.fill('Committed before targeting');
-    await page.locator('#punches').click();
+    await page.locator('#hint').click();
     assert.equal(await editor.isVisible(), false);
-    assert.equal(await page.locator('#punches').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#hint').getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
-    assert.equal(await caption.inputValue(), 'Committed before targeting');
+    assert.equal(await bar.textContent(), 'Committed before targeting');
   });
 });
 
@@ -574,12 +559,12 @@ test('the empty gutter previews a new caption and commits creation with its text
 
     await gutter.click();
     await page.keyboard.type('Done');
-    await page.locator('#spotlights').click();
+    await page.locator('#hint').click();
     assert.equal(await editor.isVisible(), false);
-    assert.equal(await page.locator('#spotlights').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#hint').getAttribute('aria-expanded'), 'true');
     assert.equal(await gutter.isVisible(), false);
     await page.keyboard.press('Escape');
-    assert.equal(await page.getByLabel('Caption text').inputValue(), 'Done');
+    assert.equal(await bars.last().textContent(), 'Done');
     await page.locator('#undo').click();
     assert.equal(await bars.count(), 1);
     assert.ok(await gutter.isVisible());
@@ -606,26 +591,27 @@ test('the empty gutter previews a new caption and commits creation with its text
 test('edit a fitted opening title and boundary directly on the card, then play', async t => {
   await inStudio(t, async page => {
     await page.locator('#clips .clip-select').last().click();
-    const title = page.getByLabel('Chapter title');
+    await page.locator('#opening').click();
+    const titleValue = page.locator('#title-value');
     const editor = page.locator('#stage-text');
-    const original = await title.inputValue();
+    const original = (await titleValue.textContent()) ?? '';
     const opening = page.locator('#overlay').getByText(original);
     assert.equal(await page.locator('#add-on-stage').isVisible(), false);
 
     await opening.click();
     await editor.fill('Canceled');
-    assert.equal(await title.inputValue(), 'Canceled');
+    assert.equal(await titleValue.textContent(), 'Canceled');
     await editor.press('Escape');
-    assert.equal(await title.inputValue(), original);
+    assert.equal(await titleValue.textContent(), original);
     await opening.click();
     const revised = 'A longer opening title that shrinks to fit';
     await page.keyboard.type(revised);
     await page.setViewportSize({ width: 1040, height: 800 });
     await assertAligned(page);
     await editor.press('Enter');
-    assert.equal(await title.inputValue(), revised);
+    assert.equal(await titleValue.textContent(), revised);
     await page.locator('#undo').click();
-    assert.equal(await title.inputValue(), original);
+    assert.equal(await titleValue.textContent(), original);
 
     await page.locator('#overlay').getByText('Synthetic example').click();
     await editor.fill('Reviewed');
@@ -650,7 +636,7 @@ test('navigate repeated chapter titles past an unchaptered intro and add a subti
     const subtitle = stage.locator('[data-field=subtitle]');
 
     await clips.nth(1).click();
-    await page.locator('#show').click();
+    await page.locator('#opening').click();
     await stage.locator('[data-state=upcoming]').click();
     assert.equal(await clips.last().getAttribute('aria-current'), 'true');
     assert.equal(await stage.locator('[data-field=chapter]').getAttribute('opacity'), '1');
@@ -667,7 +653,7 @@ test('navigate repeated chapter titles past an unchaptered intro and add a subti
       node.setSelectionRange(start, start);
     });
     await editor.press('Backspace');
-    assert.equal(await page.locator('#subtitle').inputValue(), 'W'.repeat(119));
+    assert.equal(await page.locator('#subtitle-value').textContent(), 'W'.repeat(119));
     await editor.press('Escape');
     assert.equal(await subtitle.count(), 0);
 
@@ -691,21 +677,23 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
   const revised = 'Review the proposed changes together before approving the deployment and verifying it in production.';
   const regions: Rect[] = [];
   const root = await inStudio(t, async page => {
-    const title = page.getByLabel('Chapter title');
-    const subtitle = page.locator('#subtitle');
+    const titleValue = page.locator('#title-value');
     const editor = page.locator('#stage-text');
-    const show = page.locator('#show');
+    const opening = page.locator('#opening');
+    const preview = page.locator('#opening-preview');
     const stage = page.locator('#overlay');
     const active = stage.locator('[data-field=chapter]');
     const sentence = stage.locator('[data-field=subtitle]');
 
-    await title.fill('Connect');
-    await title.blur();
-    assert.equal(await stage.locator('[data-state]').count(), 0);
-    assert.equal(await show.locator('[data-state]').count(), 3);
+    await page.locator('#add-opening').click();
+    await editor.fill('Connect');
+    await editor.press('Enter');
+    assert.equal(await preview.locator('[data-state]').count(), 3);
     await page.locator('#clips .clip-select').nth(1).click();
-    await subtitle.fill(original);
-    await show.click();
+    await opening.click();
+    await page.locator('#edit-subtitle').click();
+    await editor.fill(original);
+    await editor.press('Enter');
     assert.equal(await stage.locator('[data-state=done]').textContent(), 'Connect');
     assert.ok(await stage.locator('[data-state=upcoming]').getByText('Studio').isVisible());
 
@@ -713,7 +701,7 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     await editor.fill('Review');
     await assertAligned(page);
     await editor.press('Enter');
-    assert.equal(await title.inputValue(), 'Review');
+    assert.equal(await titleValue.textContent(), 'Review');
     await sentence.click();
     await editor.fill('Discard this');
     await editor.press('Escape');
@@ -725,17 +713,18 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
     assert.equal(lines.length, 2);
     assert.equal(lines[1], await sentence.locator('tspan').textContent());
     assert.ok(await editor.evaluate(node => node.scrollWidth <= node.clientWidth));
-    assert.equal(await show.locator('[data-field=subtitle]').textContent(), revised);
+    assert.equal(await preview.locator('[data-field=subtitle]').textContent(), revised);
     await editor.blur();
     await page.locator('#undo').click();
     assert.equal(await sentence.textContent(), original);
     await page.locator('#redo').click();
     assert.equal(await sentence.textContent(), revised);
     assert.equal(await sentence.locator('tspan').count(), 1);
-    assert.equal(await stage.textContent(), await show.textContent());
+    assert.equal(await stage.textContent(), await preview.textContent());
 
-    await subtitle.fill('');
-    await subtitle.blur();
+    await sentence.click();
+    await editor.fill('');
+    await editor.press('Enter');
     assert.equal(await sentence.count(), 0);
     await page.locator('#undo').click();
     await page.getByRole('button', { name: 'Save cut' }).click();
@@ -788,9 +777,12 @@ test('edit the active outline on stage, reopen it and encode all three parts', a
 
 test('the internal preview disclosure stays locked on stage', async t => {
   await inStudio(t, async page => {
-    await page.locator('#overlay').getByText(previewLabel).click();
-    assert.equal(await page.locator('#stage-text').isVisible(), false);
-    assert.ok(await page.getByLabel('Boundary text').isDisabled());
+    assert.equal(await page.locator('#overlay [data-field=boundary]').getAttribute('role'), null);
+    assert.equal(await page.getByLabel('Boundary text').isVisible(), false);
+    await page.locator('#policy-info').click();
+    assert.match(await page.locator('#policy-help').innerText(), /cut-studio\.toml.*take\.json/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#policy-help').isVisible(), false);
 
     await page.locator('#overlay').getByText(/Choose a tracked/).click();
     assert.ok(await page.locator('#stage-text').isVisible());
@@ -846,12 +838,12 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     await drag('compression', 'startMs', rail.width * 0.5 / 7);
     const start = page.getByLabel('Start in seconds');
     assert.ok(Math.abs(Number(await start.inputValue()) - 1.4) < 0.02);
-    await page.getByRole('button', { name: /^Eligible latency/ }).click();
+    await page.getByRole('button', { name: /^Apply 4× to eligible latency/ }).click();
     assert.equal(await page.locator('#lanes [data-track=compression] .bar').count(), 2);
     assert.equal(await start.inputValue(), '0.90');
     await page.getByRole('button', { name: 'Delete selected item' }).click();
 
-    // Still takes hide the ad-hoc 4× Speed palette button while keeping eligible suggestions.
+    // Still takes hide the ad-hoc Speed + button while keeping eligible suggestions.
     assert.equal(await page.locator('#add-speed').isVisible(), false);
 
     // Under default advisory pacing, dragging 4× into a realtime beat succeeds with live + inspector warnings.
@@ -864,7 +856,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
       'realtime-override',
     );
     assert.match(await page.locator('#pacing-warning').innerText(), /Overrides realtime beat: approval/);
-    assert.match(await page.locator('#builds').innerText(), /4× overrides realtime beat: approval/);
+    assert.match(await page.locator('#builds').innerText(), /Speed overrides realtime beat: approval/);
 
     await start.fill('1.403');
     await end.focus();
@@ -878,20 +870,18 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
     assert.equal(await page.locator('#pacing-warning').isVisible(), false);
 
     await page.getByRole('button', { name: /^approval-visible ·/ }).click();
-    await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
-    assert.equal(await end.isVisible(), false);
-    assert.equal(await page.locator('#lanes [data-track=compression] .bar[aria-selected=true]').count(), 0);
-    await page.getByText('Spotlight — click a region on the stage.').waitFor();
+    await pinTarget(page, 'confirm');
     await page.keyboard.press('Escape');
-    assert.equal(await page.getByRole('button', { name: 'confirm', exact: true }).count(), 0);
-
-    await page.getByRole('button', { name: 'Punch in' }).click();
-    await page.getByRole('button', { name: 'confirm', exact: true }).click();
-    await page.getByLabel('Chapter title').fill('Opening');
-    const opening = page.getByRole('button', { name: 'View opening' });
+    assert.equal(await page.locator('#candidate').isVisible(), false);
+    await pinTarget(page, 'confirm');
+    await page.locator('#add-punch').click();
+    await page.locator('#add-opening').click();
+    await page.locator('#stage-text').fill('Opening');
+    await page.locator('#stage-text').press('Enter');
+    const opening = page.locator('#opening');
     await opening.click();
     await page.locator('#overlay').getByText('Opening').waitFor();
-    assert.equal(await opening.locator('[data-field=chapter]').getAttribute('opacity'), '1');
+    assert.equal(await page.locator('#opening-preview [data-field=chapter]').getAttribute('opacity'), '1');
     assert.equal(await page.locator('#overlay [data-field=chapter]').getAttribute('opacity'), '1');
     await page.getByRole('button', { name: 'Save cut' }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
@@ -940,7 +930,7 @@ test('edit in Chromium, reopen and encode an opaque card followed by an eased pu
   assert.match(captions, /00:00:00.100 --> 00:00:01.000/);
 });
 
-test('supports code-range spotlighting via tool drag, symbol picker, inline drag, and undo/redo', async t => {
+test('supports code-range spotlighting via Stage drag, symbol picker, inline drag, and undo/redo', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-code-smoke-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -975,21 +965,21 @@ test('supports code-range spotlighting via tool drag, symbol picker, inline drag
     await page.goto(server.origin);
     await page.locator('#lanes > div').first().waitFor();
 
-    // Arm Spotlight and drag across the code grid in tool mode to create a line spotlight.
-    await page.getByRole('button', { name: 'Spotlight', exact: true }).click();
     const grid = page.locator('#targets .code-grid');
     await grid.waitFor();
     const box = await grid.boundingBox();
     expect(box, 'Missing code grid');
 
-    // Hold Alt to drag whole lines across rows 10..12 in tool mode.
+    // Hold Alt to drag whole lines across rows 10..12.
     await page.keyboard.down('Alt');
     await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up('Alt');
-
+    assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
+    assert.equal(await page.locator('#select-symbol').textContent(), 'compute');
+    await page.locator('#add-spotlight').click();
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
     const afterTool = await page.locator('#detail-value').textContent();
     assert.ok(afterTool && /L10/.test(afterTool), `Expected line target label, got ${afterTool}`);
@@ -1480,7 +1470,7 @@ test('extractMonacoCodeMap captures split-pane multi-pane editors with left/righ
   }
 });
 
-test('Studio UI edits still duration with overhang trim/floor and multi-pane multi-target spotlight chips', async t => {
+test('Studio UI edits still duration with overhang trim/floor and independently timed multi-pane Spotlights', async t => {
   const root = await mkdtemp(join(tmpdir(), 'studio-v02-ui-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -1561,23 +1551,16 @@ test('Studio UI edits still duration with overhang trim/floor and multi-pane mul
     await page.locator('#lanes [data-track=spotlights] .bar').click();
     assert.equal(await page.locator('#endMs').inputValue(), '5.00');
 
-    // 2. Multi-pane tabs & Shift-click symbol pill adds a second simultaneous target chip.
+    await pinTarget(page, /^Capability ·/);
+    await page.locator('#add-spotlight').click();
+    const spots = page.locator('#lanes [data-track=spotlights] .bar');
+    assert.equal(await spots.count(), 2);
+    assert.match(await spots.first().innerText(), /right · Capability/);
+    assert.match(await spots.last().innerText(), /left · Caveats/);
+    await page.locator('#endMs').focus();
+    await page.locator('#anchors').getByRole('button', { name: /Caveats .* · End/ }).click();
+    assert.equal(await page.locator('#endMs').inputValue(), '5.00');
     assert.equal(await page.locator('#code-panes button').count(), 2);
-    await page.locator('#code-panes button[data-pane=right]').click();
-    await page.locator('#code-symbols button', { hasText: 'Capability' }).click({ modifiers: ['Shift'] });
-
-    const chips = page.locator('#target-chips .target-chip');
-    assert.equal(await chips.count(), 2);
-    assert.match(await page.locator('#detail-value').textContent() ?? '', /left · Caveats .* \+ right · Capability/);
-
-    // 3. Clicking '+ Target' appends a third target without holding Shift.
-    await page.locator('#target-chips .add-target').click();
-    await page.getByRole('button', { name: 'review', exact: true }).click();
-    assert.equal(await chips.count(), 3);
-
-    // 4. Clicking '×' removes a target chip cleanly.
-    await chips.nth(2).locator('button').click();
-    assert.equal(await chips.count(), 2);
 
     assert.deepEqual(errors, []);
   } finally {

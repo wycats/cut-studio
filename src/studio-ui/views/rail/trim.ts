@@ -1,15 +1,74 @@
 import {
   clipSourceDurationMs,
+  describeTarget,
   editableTrimLimits,
   overriddenRealtimeReasons,
   takeMarkers,
   targetBoxAt,
   type Clip,
+  type Interval,
   type Take,
+  type TakeMarker,
+  type TrimLimits,
 } from '../../../core/index.ts';
 import { selectedItem } from '../../state/derive.ts';
 import type { Edge, IntervalSelection } from '../../state/history.ts';
 import type { StudioStore } from '../../state/store.ts';
+
+export interface SnapStop extends TakeMarker {
+  edge?: Edge;
+  disabled?: boolean;
+}
+
+function trimRange(item: Interval, edge: Edge, { min, max }: TrimLimits) {
+  return edge === 'startMs'
+    ? { lower: min, upper: item.endMs - 1 }
+    : { lower: item.startMs + 1, upper: max };
+}
+
+export function snapCells(
+  clip: Clip,
+  take: Take,
+  selection: IntervalSelection,
+  edge: Edge,
+  limits = editableTrimLimits(clip, take, selection.track, selection.index),
+): SnapStop[] {
+  const item = selectedItem(clip, selection);
+  const start = edge === 'startMs';
+  const { lower, upper } = trimRange(item, edge, limits);
+  const stops: SnapStop[] = [...takeMarkers(take)];
+  if (selection.track === 'spotlights') {
+    for (const [index, sibling] of clip.spotlights.entries()) {
+      if (index === selection.index) continue;
+      const name = describeTarget(sibling.target, take.code);
+      stops.push(
+        { at: sibling.startMs, name, label: `${name} · Start`, edge: 'startMs' },
+        { at: sibling.endMs, name, label: `${name} · End`, edge: 'endMs' },
+      );
+    }
+  }
+  return stops.flatMap(stop => {
+    const valid = stop.at >= lower && stop.at <= upper &&
+      (!start || !('target' in item) || Boolean(targetBoxAt(take, item.target, stop.at)));
+    if (valid) return [stop];
+    return stop.edge ? [] : [{ ...stop, disabled: true }];
+  });
+}
+
+export function nearestSnapStop(stops: readonly SnapStop[], edge: Edge, proposed: number, threshold: number): SnapStop | undefined {
+  const priority = (stop: SnapStop) => stop.edge === edge ? 2 : stop.edge ? 1 : 0;
+  let nearest: SnapStop | undefined;
+  let distance = threshold;
+  for (const stop of stops) {
+    if (stop.disabled) continue;
+    const delta = Math.abs(stop.at - proposed);
+    if (delta > distance) continue;
+    if (nearest && delta === distance && priority(stop) <= priority(nearest)) continue;
+    nearest = stop;
+    distance = delta;
+  }
+  return nearest;
+}
 
 function boundaryLabel(clip: Clip, take: Take, { track, index }: IntervalSelection, edge: Edge, limit: number): string {
   const start = edge === 'startMs';
@@ -53,12 +112,13 @@ export function attachTrimHandle(
     const opening = clip.chapter?.durationMs ?? 0;
     const total = opening + clipSourceDurationMs(clip, take);
     let item: ReturnType<typeof selectedItem>;
-    let min: number;
-    let max: number;
+    let limits: TrimLimits;
+    let stops: SnapStop[];
     try {
       store.select(selection, edge, true);
       item = selectedItem(clip, selection);
-      ({ min, max } = editableTrimLimits(clip, take, selection.track, selection.index));
+      limits = editableTrimLimits(clip, take, selection.track, selection.index);
+      stops = snapCells(clip, take, selection, edge, limits);
     } catch (error) {
       if (rail.hasPointerCapture(event.pointerId)) {
         rail.releasePointerCapture(event.pointerId);
@@ -68,29 +128,21 @@ export function attachTrimHandle(
     }
 
     const start = edge === 'startMs';
-    const lower = start ? min : item.startMs + 1;
-    const upper = start ? item.endMs - 1 : max;
-    const boundary = boundaryLabel(clip, take, selection, edge, start ? min : max);
+    const { lower, upper } = trimRange(item, edge, limits);
+    const boundary = boundaryLabel(clip, take, selection, edge, start ? lower : upper);
     const protectedSpans = store.derived.activeClip.protectedWindows;
-    const unit = total / rail.clientWidth;
-    const stops = takeMarkers(take).map(pin => pin.at).filter(t => t >= lower && t <= upper);
+    const unit = total / rail.getBoundingClientRect().width;
     let currentSelection = selection;
+    if (selection.track === 'spotlights') bar.focus({ preventScroll: true });
     rail.classList.add('trimming');
 
-    rail.onpointermove = move => {
-      if (event.pointerId !== move.pointerId) return;
-
-      const proposed = item[edge] + Math.round((move.clientX - event.clientX) * unit);
-      let ms = Math.min(upper, Math.max(lower, proposed));
-      let distance = proposed > lower && proposed < upper ? 8 * unit : 0;
-      for (const stop of stops) {
-        if (Math.abs(stop - proposed) < distance) {
-          distance = Math.abs(stop - proposed);
-          ms = stop;
-        }
-      }
-
-      const missing = start && 'target' in item && !targetBoxAt(take, item.target, ms);
+    function trimTo(clientX: number, bypass: boolean) {
+      const proposed = item[edge] + (clientX - event.clientX) * unit;
+      const snap = !bypass && proposed >= lower && proposed <= upper
+        ? nearestSnapStop(stops, edge, proposed, 8 * unit)
+        : undefined;
+      const ms = snap?.at ?? Math.min(upper, Math.max(lower, Math.round(proposed)));
+      const missing = !snap && start && 'target' in item && !targetBoxAt(take, item.target, ms);
       const nextSpan = start
         ? { startMs: ms, endMs: item.endMs }
         : { startMs: item.startMs, endMs: ms };
@@ -99,7 +151,11 @@ export function attachTrimHandle(
         : [];
 
       let message = '';
-      if (missing) {
+      rail.classList.toggle('aligned', Boolean(snap?.edge));
+      if (snap?.edge) {
+        rail.style.setProperty('--alignment', `${100 * (opening + ms) / total}%`);
+        message = `Aligned with ${snap.name} · ${(ms / 1000).toFixed(3)}s`;
+      } else if (missing) {
         message = 'Region not tracked here';
       } else if (start ? proposed <= lower : proposed >= upper) {
         message = boundary;
@@ -114,10 +170,21 @@ export function attachTrimHandle(
         const updated = store.trim(currentSelection, edge, ms);
         if (updated) currentSelection = updated;
       }
-    };
+    }
 
+    let lastX: number | undefined;
+    rail.onpointermove = move => {
+      if (event.pointerId !== move.pointerId) return;
+      lastX = move.clientX;
+      trimTo(lastX, move.altKey);
+    };
+    rail.onkeydown = rail.onkeyup = key => {
+      if (key.key === 'Alt' && !key.repeat && lastX !== undefined) trimTo(lastX, key.altKey);
+    };
     rail.onlostpointercapture = () => {
-      rail.classList.remove('trimming');
+      rail.onkeydown = rail.onkeyup = null;
+      rail.classList.remove('trimming', 'aligned');
+      rail.style.removeProperty('--alignment');
       rail.onpointermove = null;
       rail.onlostpointercapture = null;
       store.endTransaction();

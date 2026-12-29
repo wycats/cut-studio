@@ -62,6 +62,12 @@
 }
 
 #trim-feedback { color: var(--warning); }
+.timeline:has(#rail.aligned) #trim-feedback {
+  color: var(--mint);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 
 #trim-feedback:empty, #current-event:empty, #builds:empty,
 #current-event:has(+ #trim-feedback:not(:empty)) { display: none; }
@@ -97,6 +103,13 @@
   border-block: 1px solid var(--line);
 }
 
+#tracks.scrollable {
+  --other-rows: 3;
+  max-height: calc(var(--scale) + var(--footage) + var(--events) + (3 + var(--other-rows)) * var(--row) + 2px);
+  overflow: hidden auto;
+}
+#tracks:has(#speed-label[hidden]) { --other-rows: 2; }
+
 .labels { padding-top: var(--scale); color: var(--label); font-weight: 500; }
 .labels span { gap: 0.375rem; padding-right: 0.375rem; }
 .labels .footage-label { height: var(--footage); gap: 0; }
@@ -107,8 +120,6 @@
 }
 
 .labels svg { opacity: 0.8; color: var(--color); }
-#spotlights svg { color: var(--spot); }
-#punches svg { color: var(--punch); }
 .labels button {
   margin-left: auto;
   min-width: 24px;
@@ -333,6 +344,27 @@
 }
 
 #lanes > div { position: relative; }
+
+#tracks [data-track=spotlights] { height: calc(var(--spotlight-depth, 1) * var(--row)); }
+#lanes [data-track=spotlights] {
+  background: linear-gradient(to top, var(--border-subtle) 1px, transparent 1px) 0 0 / 100% var(--row);
+}
+#lanes [data-track=spotlights] .bar {
+  top: calc(var(--subrow) * var(--row) + 1px);
+  bottom: auto;
+  height: calc(var(--row) - 3px);
+}
+#rail.aligned [data-track=spotlights]::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: var(--alignment);
+  width: 1px;
+  background: var(--mint);
+  pointer-events: none;
+  z-index: var(--z-pin);
+}
+
 .no-latency {
   position: absolute;
   left: var(--opening);

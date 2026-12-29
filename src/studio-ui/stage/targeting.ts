@@ -1,129 +1,248 @@
-import {
-  addTarget,
-  boxAt,
-  canvas,
-  clipSourceDurationMs,
-  describeTarget,
-  intervalAtPlayhead,
-  project,
-  type Interval,
-  type Rect,
-} from '../../core/index.ts';
-import { element, place } from '../dom.ts';
-import { trackNames } from '../policy.ts';
+import { canvas, intervalAtPlayhead, targetBoxAt } from '../../core/index.ts';
+import { activeElement, element, place } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
-import { activeTool, isAppendingTarget } from '../state/mode.ts';
+import { idleMode, type TargetTrack } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
+import { candidateFor, contains, evidenceAt } from './candidates.ts';
 import { createCodeRangeController } from './code-range.ts';
-
-function defaultInterval(items: Interval[], sourceMs: number, duration: number): Interval {
-  const startMs = Math.floor(sourceMs);
-  const next = items.find(item => item.startMs > startMs);
-  return { startMs, endMs: Math.min(startMs + 1800, next?.startMs ?? duration) };
-}
+import { mountTargetBrowser } from './target-browser.ts';
 
 export function mountTargeting(store: StudioStore) {
-  const targets = element('targets');
-  const hint = element('hint');
-  const codeRange = createCodeRangeController(targets, store);
+  const stage = element('stage');
+  const surface = element('target-surface');
+  const tools = element('monitor-tools');
+  const full = element('full-take');
+  const cancel = element('cancel-target');
+  const candidate = element('candidate');
+  const label = element('target-name');
+  const actions = element('target-actions');
+  const spot = element<HTMLButtonElement>('add-spotlight');
+  const punch = element<HTMLButtonElement>('add-punch');
+  const symbol = element('select-symbol');
+  const code = createCodeRangeController(surface, store);
+  const picker = mountTargetBrowser(target => show(target, 'preview'), target => {
+    picker.close();
+    show(target, 'pin');
+    candidate.focus({ preventScroll: true });
+  });
+  const { browser, hint } = picker;
+  let current: ReturnType<typeof candidateFor>;
+  let evidence: ReturnType<typeof evidenceAt> | undefined;
+  let pinned = false;
+  let timer: number | undefined;
+  let departure: number | undefined;
+  let previous: DerivedState | undefined;
+  let previousMode = store.session.mode;
 
-  targets.onclick = event => {
-    if (event.target === targets && activeTool(store.session.mode)) {
-      store.setTool(null);
-    }
-  };
+  function clear() {
+    window.clearTimeout(timer);
+    window.clearTimeout(departure);
+    current = undefined;
+    pinned = false;
+    const focused = activeElement();
+    if (focused instanceof HTMLElement && candidate.contains(focused)) focused.blur();
+    candidate.hidden = actions.hidden = true;
+    for (const outline of Array.from(candidate.querySelectorAll('.target-outline'))) outline.remove();
+  }
 
-  function update(derived: DerivedState) {
-    const tool = activeTool(store.session.mode);
-    hint.hidden = !tool;
-    if (!tool) {
-      for (const btn of Array.from(targets.querySelectorAll('button'))) btn.remove();
-      codeRange.renderInlineHandles(derived);
-      return;
-    }
+  function reset() {
+    picker.close();
+    code.cancelDrag();
+    clear();
+  }
 
-    const { take, clip } = derived.activeClip;
-    const { bounds, code } = take;
-    const duration = clipSourceDurationMs(clip, take);
-    const current = bounds.findLast(row => row.tMs <= derived.frame.sourceMs);
-    hint.textContent = 'No tracked regions here · Scrub to a region or Esc to cancel';
-    if (derived.frame.chapter || (!current && !code) || derived.frame.sourceMs >= duration) {
-      targets.replaceChildren();
-      return;
-    }
+  function dismiss() {
+    const { mode } = store.session;
+    if (!browser.hidden || code.selecting || (current && mode.kind !== 'retargeting')) {
+      const restore = !browser.hidden || candidate.contains(activeElement());
+      reset();
+      if (restore) hint.focus({ preventScroll: true });
+    } else if (mode.kind === 'retargeting' || (mode.kind === 'idle' && mode.fullTake)) {
+      store.setMode(idleMode);
+      if (mode.kind === 'retargeting') element('change-target').focus({ preventScroll: true });
+    } else return false;
+    return true;
+  }
 
-    const items = clip[tool];
-    const activeAtPlayhead = intervalAtPlayhead(items, derived.frame.sourceMs);
-    const replacing = Boolean(activeAtPlayhead);
-    const index = activeAtPlayhead
-      ? activeAtPlayhead.index
-      : items.filter(item => item.endMs <= derived.frame.sourceMs).length;
-    const existing = activeAtPlayhead?.item;
-    const span = existing ?? defaultInterval(items, derived.frame.sourceMs, duration);
+  function position() {
+    if (!current) return;
+    const { bounds } = current;
+    const { width, height } = stage.getBoundingClientRect();
+    const x = bounds ? bounds.x * width / canvas.width : 0;
+    const top = bounds ? bounds.y * height / canvas.height : height / 2;
+    const bottom = bounds ? (bounds.y + bounds.height) * height / canvas.height : top;
+    const clampX = (node: HTMLElement) => `${Math.max(0, Math.min(x, width - node.offsetWidth))}px`;
+    const { viewport } = store.derived.stageView;
+    const limit = (viewport.y + viewport.height) * height / canvas.height;
+    const above = bottom + actions.offsetHeight > limit && top >= actions.offsetHeight;
+    actions.style.left = clampX(actions);
+    actions.style.top = `${above ? top - actions.offsetHeight : Math.min(bottom, limit - actions.offsetHeight)}px`;
+    label.style.left = clampX(label);
+    label.style.top = `${above ? Math.min(bottom, height - label.offsetHeight) : Math.max(0, top - label.offsetHeight)}px`;
+  }
+  const resize = new ResizeObserver(position);
+  resize.observe(stage);
 
-    const activeTrack = tool;
-    const appendByDefault = isAppendingTarget(store.session.mode);
-    function commitTarget(target: string, append: boolean) {
-      const nextTarget = (append || appendByDefault) && existing ? addTarget(existing.target, target) : target;
-      store.setTool(null);
-      let nextIndex = index;
-      const inserted = { ...span, target: nextTarget };
-      const ok = store.editClip(
-        draft => {
-          draft[activeTrack].splice(index, replacing ? 1 : 0, inserted);
-          if (activeTrack === 'spotlights') {
-            draft.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-            nextIndex = draft.spotlights.indexOf(inserted);
-          }
-        },
-        { selection: { track: activeTrack, index }, edge: 'startMs' },
-      );
-      if (ok && nextIndex !== index) {
-        store.select({ track: activeTrack, index: nextIndex }, 'startMs', true);
+  function hover(target: string | undefined, event: PointerEvent) {
+    window.clearTimeout(departure);
+    if (pinned || !browser.hidden || current?.target === target) return;
+    const change = () => target ? show(target, 'hover') : clear();
+    // A diagonal path to a wide strip can briefly cross another region or line.
+    if (!actions.hidden) {
+      const strip = actions.getBoundingClientRect();
+      if (event.clientX >= strip.left && event.clientX <= strip.right &&
+        event.clientY >= strip.top - strip.height && event.clientY <= strip.bottom + strip.height) {
+        departure = window.setTimeout(change, 100);
+        return;
       }
     }
+    change();
+  }
 
-    const area = (r: Rect) => r.width * r.height;
-    const boxes = current ? Object.entries(current.boxes).sort((a, b) => area(b[1]) - area(a[1])) : [];
-
-    // Reuse region buttons in place so an inspector blur-commit between
-    // pointerdown and click never detaches the clicked button.
-    const buttons = Array.from(targets.querySelectorAll('button'));
-    let count = 0;
-
-    for (const [target] of boxes) {
-      const box = boxAt(bounds, target, derived.frame.sourceMs);
-      if (!box || !boxAt(bounds, target, span.startMs)) continue;
-
-      const node = buttons[count++] ?? document.createElement('button');
-      node.onclick = event => commitTarget(target, event.shiftKey);
-      if (!node.parentElement) targets.append(node);
-
-      node.title = target;
-      node.setAttribute('aria-label', target);
-      const region = project(box, take, derived.stageView);
-      place(node, region, canvas);
-      const topGap = region.y / canvas.height * targets.clientHeight;
-      node.classList.toggle('top-region', topGap < 22);
-      node.classList.toggle('right-region', region.x > canvas.width / 2);
+  function show(target: string, intent: 'hover' | 'selecting' | 'pin' | 'preview') {
+    clear();
+    const derived = store.derived;
+    current = candidateFor(derived, target);
+    if (!current) return;
+    pinned = intent === 'pin';
+    candidate.hidden = false;
+    candidate.setAttribute('aria-label', current.name);
+    label.textContent = current.bounds ? current.name : `${current.name} · Outside punch-in`;
+    for (const box of current.boxes) {
+      const outline = document.createElement('div');
+      outline.className = 'target-outline';
+      place(outline, box, canvas);
+      candidate.append(outline);
     }
-
-    for (const extra of buttons.slice(count)) extra.remove();
-
-    if (codeRange.renderToolGrid(derived, commitTarget)) {
-      count++;
-    }
-
-    if (count) {
-      const label = existing ? describeTarget(existing.target, code) : '';
-      const action = existing
-        ? (appendByDefault ? `Add target to ${trackNames[tool]} · ${label}` : `Retarget ${trackNames[tool]} · ${label}`)
-        : `Add ${trackNames[tool]}`;
-      const verb = code ? 'Drag code lines, click a region,' : 'Click a region';
-      const multi = existing && !appendByDefault ? ' (Shift to add)' : '';
-      hint.textContent = `${action} · ${verb}${multi} or Esc to cancel`;
+    symbol.hidden = !current.symbol || current.symbolTarget === target;
+    symbol.textContent = current.symbol?.name ?? '';
+    const { mode } = store.session;
+    const scope = mode.kind === 'retargeting' ? mode.track : null;
+    const { clip, take } = derived.activeClip;
+    const camera = intervalAtPlayhead(clip.punches, derived.frame.sourceMs)?.item;
+    spot.hidden = scope === 'punches';
+    spot.textContent = scope === 'spotlights' ? 'Retarget spotlight' : 'Spotlight';
+    punch.hidden = scope === 'spotlights';
+    punch.textContent = camera || scope === 'punches' ? 'Retarget punch-in' : 'Punch in';
+    punch.title = !scope && camera && Array.isArray(camera.target)
+      ? 'Select this multi-target punch-in and use Change target in the Inspector'
+      : camera && !targetBoxAt(take, target, camera.startMs) ? 'Not tracked at the start of this punch-in' : '';
+    punch.disabled = Boolean(punch.title);
+    actions.hidden = !pinned;
+    position();
+    if (intent === 'hover') {
+      timer = window.setTimeout(() => {
+        actions.hidden = false;
+        position();
+      }, 150);
     }
   }
 
-  return { update };
+  function commit(track: TargetTrack) {
+    if (!current) return;
+    const keyboard = candidate.contains(activeElement()) && activeElement()?.matches(':focus-visible');
+    if (store.applyTarget(track, current.target) && keyboard) hint.focus({ preventScroll: true });
+  }
+  spot.onclick = () => commit('spotlights');
+  punch.onclick = () => commit('punches');
+  symbol.onclick = () => {
+    if (!current?.symbolTarget) return;
+    show(current.symbolTarget, 'pin');
+    candidate.focus({ preventScroll: true });
+  };
+  actions.onpointerenter = () => window.clearTimeout(departure);
+  actions.addEventListener('focusin', () => {
+    window.clearTimeout(departure);
+    pinned = true;
+  });
+  actions.onkeydown = event => {
+    if (actions.hidden || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    event.preventDefault();
+    const buttons = Array.from(actions.querySelectorAll<HTMLButtonElement>('button:enabled:not([hidden])'));
+    const index = buttons.findIndex(button => button === event.target);
+    const delta = event.key === 'ArrowLeft' ? -1 : 1;
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus();
+  };
+  hint.onclick = () => {
+    if (!browser.hidden) return reset();
+    if (!evidence) return;
+    clear();
+    picker.open(evidence.regions.map(region => region.target), evidence.panes);
+  };
+  full.onclick = () => {
+    const { mode } = store.session;
+    if (mode.kind === 'idle' || mode.kind === 'retargeting') store.setMode({ ...mode, fullTake: !mode.fullTake });
+  };
+  cancel.onclick = () => store.setMode(idleMode);
+
+  function outside(event: Event) {
+    const path = event.composedPath();
+    if (!path.includes(browser) && !path.includes(hint) && !browser.hidden) reset();
+    if (pinned && !path.includes(candidate) && !path.includes(stage)) clear();
+  }
+  document.addEventListener('pointerdown', outside, true);
+  document.addEventListener('focusin', outside);
+
+  function regionAt(event: PointerEvent) {
+    const rect = stage.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width * canvas.width;
+    const y = (event.clientY - rect.top) / rect.height * canvas.height;
+    if (!contains(store.derived.stageView.viewport, x, y)) return;
+    return evidence?.regions.find(region => contains(region.rect, x, y))?.target;
+  }
+  stage.onpointermove = event => {
+    if (!evidence || pinned || !browser.hidden || event.buttons || event.pointerType === 'touch') return;
+    if (!(event.target instanceof Element) || event.target.closest('#target-actions, .code-grid:not(.inline-code-grid)')) return;
+    const blocked = event.target.closest('button, [role=button], .code-handle, textarea');
+    hover(blocked ? undefined : regionAt(event), event);
+  };
+  stage.onpointerleave = () => {
+    if (!pinned && browser.hidden && !code.selecting) clear();
+  };
+  stage.onpointerdown = event => {
+    if (!evidence || !event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest('button, [role=button], .code-grid, textarea, #target-actions')) return;
+    const target = regionAt(event);
+    if (target) show(target, 'pin');
+    else clear();
+  };
+
+  function update(derived: DerivedState) {
+    const { mode } = store.session;
+    const paused = mode.kind === 'idle' || mode.kind === 'retargeting';
+    tools.hidden = !paused && mode.kind !== 'editingText';
+    if (previous?.frame.outputMs === derived.frame.outputMs && previous.activeClip.clip === derived.activeClip.clip &&
+      previousMode === mode && previous.activeSelection === derived.activeSelection) return;
+    previous = derived;
+    previousMode = mode;
+    reset();
+    evidence = undefined;
+    for (const grid of Array.from(surface.querySelectorAll('.code-grid:not(.inline-code-grid)'))) grid.remove();
+    code.renderInlineHandles(derived);
+    if (tools.hidden) return;
+
+    const { clip } = derived.activeClip;
+    const scope = mode.kind === 'retargeting' ? mode : null;
+    const start = scope ? clip[scope.track][scope.index]?.startMs : undefined;
+    const available = evidenceAt(derived, start);
+    const prefix = scope ? `Change ${scope.track === 'punches' ? 'punch-in' : 'spotlight'} target · ` : '';
+    hint.textContent = prefix + available.summary;
+    hint.disabled = !available.regions.length && !available.panes.length;
+    cancel.hidden = !scope;
+    full.hidden = !derived.canEditSource || !intervalAtPlayhead(clip.punches, derived.frame.sourceMs);
+    full.setAttribute('aria-pressed', String(paused && Boolean(mode.fullTake)));
+    if (!paused || hint.disabled) return;
+    evidence = available;
+    const v = derived.stageView.viewport;
+    surface.style.clipPath = `inset(${100 * v.y / canvas.height}% ${100 - 100 * (v.x + v.width) / canvas.width}% ${100 - 100 * (v.y + v.height) / canvas.height}% ${100 * v.x / canvas.width}%)`;
+    code.renderSurfaces(derived, hover, show, clear);
+  }
+
+  function dispose() {
+    reset();
+    resize.disconnect();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('focusin', outside);
+  }
+  return { update, dismiss, dispose };
 }

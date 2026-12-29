@@ -39,7 +39,12 @@
       <div id="takes"></div>
     </section>
     <section class="workspace" aria-label="Cut preview and timeline">
-      <span id="hint" role="status" hidden></span>
+      <div id="monitor-tools" hidden>
+        <button id="hint" aria-expanded="false" aria-controls="target-browser"></button>
+        <button id="full-take" aria-pressed="false" hidden>View full take</button>
+        <button id="cancel-target" hidden>Cancel</button>
+        <div id="target-browser" role="group" aria-label="Recorded targets" hidden></div>
+      </div>
       <div class="monitor">
         <div id="stage">
           <div id="viewport"></div>
@@ -47,7 +52,17 @@
           <button id="add-on-stage" hidden>Click to add caption</button>
           <button id="add-subtitle" hidden>Add subtitle…</button>
           <textarea id="stage-text" rows="1" hidden autocomplete="off"></textarea>
-          <div id="targets"></div>
+          <div id="targets">
+            <div id="target-surface"></div>
+            <div id="candidate" role="group" tabindex="-1" hidden>
+              <span id="target-name"></span>
+              <div id="target-actions" hidden>
+                <button id="select-symbol" hidden></button>
+                <button id="add-spotlight" data-track="spotlights">Spotlight</button>
+                <button id="add-punch" data-track="punches">Punch in</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div class="timeline">
@@ -94,13 +109,6 @@
       </div>
     </section>
     <aside>
-      <section aria-label="Tool palette">
-        <h2>Tools <small>At playhead</small></h2>
-        <div class="palette" role="group" aria-label="Tools">
-          <button id="spotlights" aria-pressed="false"><svg><use href="#spot"/></svg>Spotlight</button>
-          <button id="punches" aria-pressed="false"><svg><use href="#punch"/></svg>Punch in</button>
-        </div>
-      </section>
       <section id="selection" aria-label="Selected item">
         <h2><span id="item-name">Selection</span><button id="delete" aria-label="Delete selected item" title="Delete selected item" hidden><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></h2>
         <p id="empty"></p>
@@ -117,7 +125,7 @@
           </div>
           <div id="detail"><span id="detail-label"></span><span id="detail-value"></span></div>
           <p id="pacing-warning" class="pacing-warning" role="status" hidden></p>
-          <div id="target-chips" role="group" aria-label="Targets" hidden></div>
+          <button id="change-target" hidden>Change target</button>
           <div id="code-picker" hidden>
             <div id="code-panes" role="group" aria-label="Code panes" hidden></div>
             <div id="code-symbols" role="group" aria-label="Code symbols"></div>
@@ -152,7 +160,8 @@
         <label id="still-duration-row" class="row still-duration" hidden><svg><use href="#clock"/></svg><span>Still duration</span><span class="seconds"><input id="still-duration" aria-label="Still duration in seconds" type="number" min="0.1" step="0.1">s</span></label>
       </section>
       <section id="policy" aria-label="Policy · Recorded" hidden>
-        <h2>Policy · Recorded</h2>
+        <h2>Policy · Recorded <button id="policy-info" aria-label="About recorded policy" popovertarget="policy-help">?</button></h2>
+        <p id="policy-help" popover>When you record a take, the stage profile in <code>cut-studio.toml</code> stamps its disclosure, tint and pacing policies into <code>take.json</code>. These policies travel with the take so channel disclosures stay accurate across cuts.</p>
         <div id="disclosure"><small>Required by this take</small><p id="disclosure-text"></p></div>
         <div id="required-tint" class="row metadata">Tint <span id="tint-value"></span></div>
         <div id="strict-pacing" class="row metadata">Pacing <span>Strict</span></div>

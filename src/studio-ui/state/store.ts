@@ -7,7 +7,9 @@ import {
   resizeStillClip,
   settledOpeningTime,
   sourceToOutput,
+  targetBoxAt,
   validateCut,
+  type AnchorSpan,
   type Clip,
   type CutManifest,
   type Interval,
@@ -27,9 +29,14 @@ import {
   type SessionState,
 } from './derive.ts';
 import { HistoryStack, type Edge, type HistorySnapshot, type IntervalSelection, type Selection } from './history.ts';
-import { activeTool, idleMode, type DragSource, type Mode, type TargetTool } from './mode.ts';
+import { idleMode, type DragSource, type Mode, type TargetTrack } from './mode.ts';
 
 export type StoreListener = (derived: DerivedState, store: StudioStore) => void;
+
+function sortSpotlights(clip: Clip, selected: AnchorSpan): number {
+  clip.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  return clip.spotlights.indexOf(selected);
+}
 
 interface ActiveTransaction {
   before: HistorySnapshot;
@@ -221,7 +228,7 @@ export class StudioStore {
     preserveMode = false,
     before = this.snapshot(),
   ): boolean {
-    if (!preserveMode && this.session.mode.kind === 'playing') {
+    if (!preserveMode) {
       this.session.mode = idleMode;
     }
 
@@ -247,7 +254,8 @@ export class StudioStore {
   }
 
   seek(outputMs: number, options: { keepPlaying?: boolean } = {}): void {
-    if (!options.keepPlaying && this.session.mode.kind === 'playing') {
+    if (this.session.mode.kind === 'idle' || this.session.mode.kind === 'retargeting' ||
+      (!options.keepPlaying && this.session.mode.kind === 'playing')) {
       this.session.mode = idleMode;
     }
 
@@ -258,9 +266,6 @@ export class StudioStore {
 
     if (nextFrame.clipIndex !== previousClipIndex) {
       this.session.selection = null;
-      if (this.session.mode.kind === 'targeting') {
-        this.session.mode = idleMode;
-      }
     }
 
     this.notify();
@@ -289,23 +294,50 @@ export class StudioStore {
     }, { selection: { track: 'opening' } });
   }
 
-  setTool(tool: TargetTool | null, append = false): void {
-    if (this.session.textDraft) this.finishText(true);
-    const sameTool = activeTool(this.session.mode) === tool;
-    const sameAppend = this.session.mode.kind === 'targeting' ? Boolean(this.session.mode.append) === append : !append;
-    if (sameTool && sameAppend) return;
+  changeTarget(): void {
+    const { selection } = this.session;
+    if (this.transaction || !selection || (selection.track !== 'spotlights' && selection.track !== 'punches')) return;
+    const { track, index } = selection;
+    const { frame, activeClip } = this.currentDerived;
+    const item = activeClip.clip[track][index];
+    if (!item) return;
+    if (frame.chapter || frame.sourceMs < item.startMs || frame.sourceMs >= item.endMs) this.go(item.startMs);
+    this.setMode({ kind: 'retargeting', track, index });
+  }
 
-    this.session.mode = tool ? { kind: 'targeting', tool, ...(append ? { append: true } : {}) } : idleMode;
-    if (tool && this.currentDerived.frame.chapter) {
-      this.go(0);
-      return;
+  applyTarget(track: TargetTrack, target: string): boolean {
+    const { mode } = this.session;
+    const { activeClip: { clip, take }, frame, canEditSource } = this.currentDerived;
+    if (!canEditSource || (mode.kind !== 'idle' && mode.kind !== 'retargeting')) return false;
+    if (mode.kind === 'retargeting' && mode.track !== track) return false;
+
+    const startMs = Math.floor(frame.sourceMs);
+    const replace = mode.kind === 'retargeting' ? mode.index
+      : track === 'punches' ? intervalAtPlayhead(clip.punches, startMs)?.index : undefined;
+    if (replace !== undefined) {
+      const existing = clip[track][replace];
+      if (!existing || !targetBoxAt(take, target, existing.startMs)) return false;
+      if (mode.kind !== 'retargeting' && Array.isArray(existing.target)) return false;
+      return this.editClip(draft => {
+        const item = draft[track][replace];
+        expect(item, 'Missing target interval');
+        item.target = target;
+      }, { selection: { track, index: replace } });
     }
 
-    this.notify();
+    const next = track === 'punches' ? clip.punches.find(item => item.startMs > startMs) : undefined;
+    const endMs = Math.min(startMs + 1800, next?.startMs ?? clipSourceDurationMs(clip, take));
+    const selection = { track, index: next ? clip.punches.indexOf(next) : clip[track].length };
+    return this.editClip(draft => {
+      const inserted = { startMs, endMs, target };
+      draft[track].splice(selection.index, 0, inserted);
+      if (track === 'spotlights') selection.index = sortSpotlights(draft, inserted);
+    }, { selection, edge: 'startMs' });
   }
 
   select(next: Selection | null, edge: Edge = 'startMs', seekToEdge = true): void {
     if (this.session.textDraft) this.finishText(true);
+    if (this.session.mode.kind === 'retargeting') this.session.mode = idleMode;
     if (!next) {
       this.session.selection = null;
       this.notify();
@@ -315,16 +347,12 @@ export class StudioStore {
     const active = this.currentDerived.activeClip;
     if (next.track === 'opening') {
       if (!active.clip.chapter) return;
-      if (this.session.mode.kind === 'targeting') this.session.mode = idleMode;
       this.session.selection = next;
       this.seek(active.offset + settledOpeningTime(active.clip));
       return;
     }
     if (!active.clip[next.track][next.index]) return;
 
-    if (this.session.mode.kind === 'targeting') {
-      this.session.mode = idleMode;
-    }
     this.session.selection = next;
     this.session.edge = edge;
     if (seekToEdge) {
@@ -391,32 +419,24 @@ export class StudioStore {
     const item = selectedItem(this.currentDerived.activeClip.clip, selection);
     if (item[edge] === ms) return selection;
 
-    let nextIndex = selection.index;
+    const resolved = { ...selection };
     const ok = this.editClip(
       clip => {
         if (selection.track === 'spotlights') {
           const spotlight = clip.spotlights[selection.index];
           expect(spotlight, 'Missing selected spotlight');
           spotlight[edge] = ms;
-          clip.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-          nextIndex = clip.spotlights.indexOf(spotlight);
+          resolved.index = sortSpotlights(clip, spotlight);
         } else {
           selectedItem(clip, selection)[edge] = ms;
         }
       },
-      { selection, edge, previewMs: edge === 'endMs' ? ms - 1 : ms },
+      { selection: resolved, edge, previewMs: edge === 'endMs' ? ms - 1 : ms },
     );
-    if (!ok) return null;
-    const resolved: IntervalSelection = { track: selection.track, index: nextIndex };
-    if (nextIndex !== selection.index) {
-      this.session.selection = resolved;
-      this.notify();
-    }
-    return resolved;
+    return ok ? resolved : null;
   }
 
   accelerate(span: Interval): boolean {
-    this.setTool(null);
     const items = this.currentDerived.activeClip.clip.compression;
     const index = items.filter(item => item.endMs <= span.startMs).length;
     const next: Selection = { track: 'compression', index };
@@ -434,7 +454,7 @@ export class StudioStore {
 
   removeSelection(): boolean {
     const { textDraft, selection } = this.session;
-    if (!selection || this.session.mode.kind === 'targeting') return false;
+    if (!selection || this.session.mode.kind === 'retargeting') return false;
     if (textDraft) {
       const original = this.doc.cut.clips[textDraft.clipIndex];
       const newCaption = textDraft.field === 'caption' && textDraft.clip.captions.length !== original?.captions.length;

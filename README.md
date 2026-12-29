@@ -173,7 +173,7 @@ Existing v1 takes using `provenance.json` remain readable transparently through 
 ## Studio editor highlights
 
 - **Stage-first editing:** Click captions, opening-card titles/subtitles, or unlocked boundary pills directly on the stage; hover below an active title to add a subtitle; click the empty bottom gutter to add a caption at the playhead.
-- **Tracked targeting, multi-pane code & multi-target intervals:** Arm **Spotlight** or **Punch in** to pick tracked DOM/`[data-cut-region]` regions or drag across single- or multi-pane code (`code.json`), or pick symbols directly from the inspector. Shift-click regions/symbols, Shift-drag code panes, or click **+ Target** to highlight multiple regions or code ranges simultaneously (spotlights cut out every rect; punches frame their union box). For still clips, adjust **Duration (s)** in the inspector without re-capturing.
+- **Tracked regions and code:** Pause and hover a recorded region or drag across code, then choose **Spotlight** or **Punch in**. Click to pin a candidate, or browse targets from the summary above the Stage. Overlap Spotlights to highlight several objects at once. Each has its own timing; **Change target** in the Inspector keeps that timing intact. Only one Punch-in controls the camera at a time.
 - **Optimistic concurrency:** External edits to `<root>/cuts/<name>.json` reload cleanly when the tab has no unsaved changes (saving pre-reload state in undo history), and surface explicit **Reload theirs** / **Overwrite with mine** actions on 409 conflict.
 - **Keyboard shortcuts:** `Space` play/pause, `←`/`→` step one 30 fps output frame, `Esc` deselect/cancel, `Delete`/`Backspace` remove selected detail bar or focused filmstrip clip, `⌘/Ctrl+Z` undo, `⌘/Ctrl+Shift+Z` redo.
 

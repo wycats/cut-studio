@@ -6,7 +6,7 @@ import {
 import { activeElement, element, focusStagePart } from '../dom.ts';
 import { fieldMaxLength, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
-import { activeTool, isPlaying } from '../state/mode.ts';
+import { idleMode, isPlaying } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 
 export function mountTextFields(store: StudioStore) {
@@ -22,7 +22,7 @@ export function mountTextFields(store: StudioStore) {
   function start(field: StageField) {
     const active = activeElement();
     if (active instanceof HTMLElement) active.blur();
-    if (activeTool(store.session.mode)) store.setTool(null);
+    if (store.session.mode.kind === 'retargeting') store.setMode(idleMode);
     if (isPlaying(store.session.mode)) store.seek(store.derived.frame.outputMs);
     if (!store.startText(field)) return;
     origin = active instanceof HTMLElement ? active : null;
@@ -112,11 +112,10 @@ export function mountTextFields(store: StudioStore) {
 
   function update(derived: DerivedState, labels: OverlayLayoutMetrics) {
     const mode = store.session.mode;
-    const tool = activeTool(mode);
-    const playing = isPlaying(mode);
+    const busy = isPlaying(mode) || mode.kind === 'dragging';
     const view = derived.stageView;
-    addOnStage.hidden = Boolean(tool) || playing || !derived.canEditSource || Boolean(view.caption);
-    addSubtitle.hidden = Boolean(tool) || playing || !view.chapter || Boolean(view.chapterSubtitle) ||
+    addOnStage.hidden = busy || !derived.canEditSource || Boolean(view.caption);
+    addSubtitle.hidden = busy || !view.chapter || Boolean(view.chapterSubtitle) ||
       !derived.activeClip.clip.chapter?.title.trim();
 
     addOnStage.style.height = `${labels.gutter / canvas.height * 100}%`;

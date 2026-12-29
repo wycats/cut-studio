@@ -16,12 +16,12 @@ Both the live Studio browser editor and the built-in native exporter evaluate th
 - **Inline text editing:** Click a caption, opening title, subtitle, or editable boundary on Stage. Click the bottom gutter, use **Captions +**, or press `C` to write at the playhead. Double-click a caption bar or press `Enter` on it to edit. `Enter` or leaving the field commits nonempty text; `Esc` cancels. Use Delete to remove a selected item.
 - **Speed:** Accept a hatched **+ 4×** suggestion or use **Speed +** to add an interval. Select the bar and choose 1.5×, 2×, 3×, 4×, 6×, or 8× in the Inspector. Strict takes allow speed changes only inside eligible latency; stills have a duration instead.
 - **Inspector:** Selection controls refine the current edit. Clip settings affect just the active clip. Recorded policy shows required disclosure, tint, or strict pacing when applicable. Cut inset applies to every clip.
-- **Region & code targeting:** Arm **Spotlight** or **Punch in** to click tracked DOM/`[data-cut-region]` regions or drag across single- or multi-pane code lines. Hold `Shift` (or click **+ Target** in the inspector) to combine multiple regions or cross-pane code ranges in one beat:
-
-![Cut Studio inspector showing multi-target spotlight chips, pane toggles, symbol pills, and line-range inputs](../media/studio-inspector-edit.png)
-
+- **Choose a target:** Pause and hover a tracked region, or click or tap to pin it. Open the summary above the Stage to browse targets with the arrow keys. Press `Enter` to pin one, then `Tab` to its actions. `Esc` dismisses discovery before clearing the timeline selection.
+- **Code:** Drag through the gutter for whole lines or through mapped text for columns. Hold `Option`/`Alt` to select whole lines from text. Choose the symbol name to select its full range, or enter line numbers in the target browser.
+- **Spotlights:** Each **Spotlight** creates an independent interval. Overlap them to highlight several objects together. Trim near a marker or another Spotlight edge to snap, or hold `Option`/`Alt` to bypass snapping. For precise alignment, focus Start or End and choose a snap cell in the Inspector.
+- **Camera:** **Punch in** creates a camera move. **Retarget punch-in** reframes an active one without changing its timing. Choose **View full take** to see outside the current crop. Use **Change target** in the Inspector to retarget a specific Spotlight or Punch-in. Existing multi-target cuts retain their recorded groups until you explicitly change them.
 - **Optimistic concurrency:** External edits to `<root>/cuts/<name>.json` auto-reload cleanly when you have no unsaved changes (preserving undo history), and prompt with **Reload theirs** / **Overwrite with mine** on ETag `409` conflicts.
-- **Keyboard shortcuts:** `Space` play/pause, `←`/`→` step one 30 fps frame, `Esc` deselect/cancel tool, `Delete`/`Backspace` delete selected item or focused clip, `⌘/Ctrl+Z` undo, `⌘/Ctrl+Shift+Z` redo.
+- **Keyboard shortcuts:** `Space` play/pause, `←`/`→` step one 30 fps frame, `Esc` dismiss or deselect, `Delete`/`Backspace` delete selected item or focused clip, `⌘/Ctrl+Z` undo, `⌘/Ctrl+Shift+Z` redo.
 
 ## Deterministic MP4 & WebVTT export
 

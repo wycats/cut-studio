@@ -65,6 +65,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
     root,
     store,
     scrub: ruler.scrub,
+    dismissStage: stage.dismiss,
     editCaption,
     togglePlayback: transport.togglePlayback,
     removeFocusedClip: filmstrip.removeFocusedClip,
@@ -91,6 +92,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
     dispose() {
       unsubscribe();
       stopKeymap();
+      stage.dispose();
       ruler.dispose();
       footage.dispose();
       persistence.dispose();

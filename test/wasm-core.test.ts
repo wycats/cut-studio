@@ -9,6 +9,7 @@ import {
   renderOverlay,
   renderOverlayWithLayout,
 } from '../src/core/node.ts';
+import { candidateFor, contains, evidenceAt } from '../src/studio-ui/stage/candidates.ts';
 import { StudioStore } from '../src/studio-ui/state/store.ts';
 import { loadSampleProject } from './helpers.ts';
 
@@ -154,6 +155,90 @@ describe('single WASM core and StudioStore lifetime', () => {
       store.previewText('Review');
       store.finishText(true);
       expect(store.derived.activeClip.clip.captions).toEqual([{ startMs: 2761, endMs: 3884, text: 'Review' }]);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('discovers nested targets and code without changing the composed camera or history', async () => {
+    const { project, cut } = await loadSampleProject();
+    cut.clips[0]!.punches = [{ startMs: 500, endMs: 2400, target: 'confirm' }];
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.go(1200);
+      const { regions, summary } = evidenceAt(store.derived);
+      expect(summary).toBe('3 regions · 1 code pane');
+      const box = candidateFor(store.derived, 'confirm')!.bounds!;
+      expect(regions.filter(({ rect }) => contains(rect, box.x + box.width / 2, box.y + box.height / 2))
+        .map(({ target }) => target)).toEqual(['confirm', 'review']);
+      const crop = store.derived.frame.crop;
+      expect(store.derived.stageView.crop).toEqual(crop);
+      store.setMode({ kind: 'idle', fullTake: true });
+      expect(store.derived.stageView.crop).not.toEqual(crop);
+      expect(candidateFor(store.derived, 'lines:2')?.symbolTarget).toBe('lines:1-4');
+      store.go(1200);
+      expect(store.derived.stageView.crop).toEqual(crop);
+      expect(store.derived.canUndo).toBe(false);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('adds independent Spotlights and keeps the edited interval selected through sorting and undo', async () => {
+    const { project, cut } = await loadSampleProject();
+    cut.clips[0]!.spotlights = [
+      { startMs: 100, endMs: 2300, target: ['review', 'project'] },
+      { startMs: 800, endMs: 1700, target: 'review' },
+    ];
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.go(100);
+      expect(store.applyTarget('spotlights', 'confirm')).toBe(true);
+      const spans = () => store.derived.activeClip.clip.spotlights;
+      expect(spans()[0]).toEqual({ startMs: 100, endMs: 1900, target: 'confirm' });
+      expect(spans()[1]?.target).toEqual(['review', 'project']);
+      const seen: unknown[] = [];
+      const stop = store.subscribe(({ activeSelection: sel }) => {
+        if (sel?.track === 'spotlights') seen.push(spans()[sel.index]?.target);
+      });
+      const selected = store.trim({ track: 'spotlights', index: 0 }, 'startMs', 900);
+      expect(selected?.index).toBe(2);
+      store.changeTarget();
+      expect(store.applyTarget('punches', 'project')).toBe(false);
+      expect(store.applyTarget('spotlights', 'project')).toBe(true);
+      stop();
+      expect(seen).toEqual(['confirm', 'confirm', 'project']);
+      expect(spans()[2]).toEqual({ startMs: 900, endMs: 1900, target: 'project' });
+      store.undo();
+      expect(spans()[2]?.target).toBe('confirm');
+      store.undo();
+      expect(store.derived.activeSelection).toEqual({ track: 'spotlights', index: 0 });
+      store.undo();
+      expect(store.doc.cut).toEqual(cut);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('bounds new punches by the next camera and preserves legacy unions until Change target', async () => {
+    const { project, cut } = await loadSampleProject();
+    cut.clips[0]!.punches = [{ startMs: 1500, endMs: 3100, target: ['review', 'project'] }];
+    const store = new StudioStore(project, 'rev');
+    try {
+      store.go(500);
+      store.applyTarget('punches', 'confirm');
+      store.go(600);
+      store.applyTarget('punches', 'project');
+      const cameras = () => store.derived.activeClip.clip.punches;
+      expect(cameras()[0]).toEqual({ startMs: 500, endMs: 1500, target: 'project' });
+      store.select({ track: 'punches', index: 1 });
+      expect(store.applyTarget('punches', 'confirm')).toBe(false);
+      expect(cameras()[1]?.target).toEqual(['review', 'project']);
+      store.changeTarget();
+      expect(store.applyTarget('punches', 'confirm')).toBe(true);
+      expect(cameras()[1]).toEqual({ startMs: 1500, endMs: 3100, target: 'confirm' });
+      store.undo();
+      expect(cameras()[1]?.target).toEqual(['review', 'project']);
     } finally {
       store.dispose();
     }

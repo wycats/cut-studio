@@ -2,7 +2,6 @@ import {
   canvas,
   codeLinesBox,
   codePanes,
-  codeRangeBoxes,
   codeSurfaceFor,
   describeTarget,
   formatLineTarget,
@@ -11,47 +10,13 @@ import {
   project,
   type CodeCursor,
   type CodeSurface,
-  type LineRangeTarget,
-  type Rect,
   type Take,
   type TimelineFrameState,
 } from '../../core/index.ts';
 import { place } from '../dom.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import type { IntervalSelection } from '../state/history.ts';
-import { activeTool } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
-
-function renderBandRects(
-  container: HTMLElement,
-  code: CodeSurface,
-  take: Take,
-  view: TimelineFrameState,
-  gridRegion: Rect,
-  range: LineRangeTarget,
-  label: string,
-) {
-  const boxes = codeRangeBoxes(code, range);
-  container.replaceChildren();
-  if (!boxes?.length) return;
-
-  boxes.forEach((box, index) => {
-    const projected = project(box, take, view);
-    const piece = document.createElement('div');
-    piece.className = 'code-band';
-    piece.style.left = `${(projected.x - gridRegion.x) / gridRegion.width * 100}%`;
-    piece.style.width = `${projected.width / gridRegion.width * 100}%`;
-    piece.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
-    piece.style.height = `${projected.height / gridRegion.height * 100}%`;
-    if (index === 0) {
-      const badge = document.createElement('span');
-      badge.className = 'code-badge';
-      badge.textContent = label;
-      piece.append(badge);
-    }
-    container.append(piece);
-  });
-}
 
 export function createCodeRangeController(targets: HTMLElement, store: StudioStore) {
   let inlineGrid: HTMLDivElement | null = null;
@@ -77,125 +42,85 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     inlineDragEdge = null;
     inlineSelection = null;
     inlinePane = undefined;
+    inlineGrid?.remove();
     inlineGrid = null;
-    for (const grid of Array.from(targets.querySelectorAll('.code-grid'))) {
-      grid.remove();
-    }
   }
 
-  function renderToolGrid(
+  let drag: { grid: HTMLElement; pointerId: number } | undefined;
+
+  function cancelDrag() {
+    if (!drag) return;
+    const { grid, pointerId } = drag;
+    drag = undefined;
+    if (grid.hasPointerCapture(pointerId)) grid.releasePointerCapture(pointerId);
+  }
+
+  function renderSurfaces(
     derived: DerivedState,
-    commitTarget: (target: string, append: boolean) => void,
-  ): boolean {
-    for (const existing of Array.from(targets.querySelectorAll('.code-grid'))) {
-      existing.remove();
-    }
-    inlineGrid = null;
-
+    hover: (target: string, event: PointerEvent) => void,
+    show: (target: string, intent: 'selecting' | 'pin') => void,
+    cancel: () => void,
+  ) {
     const { take } = derived.activeClip;
-    const { code } = take;
-    if (!code) return false;
-
+    if (!take.code) return;
     const view = derived.stageView;
-    let rendered = false;
-
-    for (const { id: paneId, surface } of codePanes(code)) {
-      const firstLine = surface.lines[0];
-      const lastLine = surface.lines.at(-1);
-      const fullBox = firstLine && lastLine ? codeLinesBox(surface, firstLine.line, lastLine.line) : undefined;
-      if (!fullBox) continue;
-
+    for (const { id, surface } of codePanes(take.code)) {
+      const first = surface.lines[0];
+      const last = surface.lines.at(-1);
+      const box = first && last && codeLinesBox(surface, first.line, last.line);
+      if (!box) continue;
       const grid = document.createElement('div');
       grid.className = 'code-grid';
-      if (paneId) grid.dataset.pane = paneId;
-      const gridRegion = project(fullBox, take, view);
-      place(grid, gridRegion, canvas);
+      if (id) grid.dataset.pane = id;
+      place(grid, project(box, take, view), canvas);
+      targets.append(grid);
 
-      const previewLayer = document.createElement('div');
-      previewLayer.className = 'code-preview-layer';
-      grid.append(previewLayer);
-
-      let anchor: CodeCursor | undefined;
-      let head: CodeCursor | undefined;
-      let wholeLineMode = false;
-      let appendMode = false;
-
-      function showSelection(from: CodeCursor, to: CodeCursor, asLines: boolean) {
-        const target = !asLines && from.col !== undefined && to.col !== undefined
-          ? formatLineTarget(from.line, to.line, from.col, to.col, paneId)
-          : formatLineTarget(from.line, to.line, undefined, undefined, paneId);
-        const parsed = parseLineTarget(target);
-        if (!parsed) return;
-
-        renderBandRects(previewLayer, surface, take, view, gridRegion, parsed, describeTarget(target, code));
+      let anchor: CodeCursor;
+      let wholeLines: boolean;
+      const hit = (event: PointerEvent) => hitTest(surface, take, view, event.clientX, event.clientY);
+      const line = (n: number) => formatLineTarget(n, n, undefined, undefined, id);
+      function selection(end: CodeCursor, alt: boolean) {
+        const precise = !wholeLines && !alt && anchor.col !== undefined && end.col !== undefined &&
+          (anchor.line !== end.line || anchor.col !== end.col);
+        return precise ? formatLineTarget(anchor.line, end.line, anchor.col, end.col, id)
+          : formatLineTarget(anchor.line, end.line, undefined, undefined, id);
       }
-
-      grid.onpointermove = event => {
-        const hit = hitTest(surface, take, view, event.clientX, event.clientY);
-        if (!hit) return;
-
-        head = hit;
-        if (anchor) {
-          showSelection(anchor, hit, wholeLineMode);
-        } else {
-          showSelection(hit, hit, true);
-        }
-      };
-
-      grid.onpointerleave = () => {
-        if (!anchor) previewLayer.replaceChildren();
-      };
 
       grid.onpointerdown = event => {
         if (!event.isPrimary || event.button !== 0) return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        const hit = hitTest(surface, take, view, event.clientX, event.clientY);
-        if (!hit) return;
-
-        anchor = hit;
-        head = hit;
-        appendMode = event.shiftKey;
-        wholeLineMode = !hit.inText || hit.col === undefined || event.altKey;
+        const cursor = hit(event);
+        if (!cursor) return;
+        anchor = cursor;
+        wholeLines = !cursor.inText || cursor.col === undefined || event.altKey;
         grid.setPointerCapture(event.pointerId);
-        showSelection(anchor, head, wholeLineMode);
+        drag = { grid, pointerId: event.pointerId };
+        show(line(cursor.line), 'selecting');
       };
-
+      grid.onpointermove = event => {
+        if (!event.isPrimary) return;
+        const cursor = hit(event);
+        if (!cursor) return;
+        if (drag?.pointerId === event.pointerId) show(selection(cursor, event.altKey), 'selecting');
+        else if (!drag && !event.buttons && event.pointerType !== 'touch') hover(line(cursor.line), event);
+      };
       grid.onpointerup = event => {
-        if (!anchor) return;
-
-        const end = hitTest(surface, take, view, event.clientX, event.clientY) ?? head ?? anchor;
-        const target = !wholeLineMode && anchor.col !== undefined && end.col !== undefined
-          ? formatLineTarget(anchor.line, end.line, anchor.col, end.col, paneId)
-          : formatLineTarget(anchor.line, end.line, undefined, undefined, paneId);
-        const append = appendMode || event.shiftKey;
-        anchor = undefined;
-        head = undefined;
-        appendMode = false;
-        if (grid.hasPointerCapture(event.pointerId)) grid.releasePointerCapture(event.pointerId);
-        commitTarget(target, append);
+        if (drag?.pointerId !== event.pointerId) return;
+        cancelDrag();
+        show(selection(hit(event) ?? anchor, event.altKey), 'pin');
       };
-
-      grid.onpointercancel = () => {
-        anchor = undefined;
-        head = undefined;
-        appendMode = false;
-        previewLayer.replaceChildren();
+      grid.onlostpointercapture = () => {
+        if (drag?.grid !== grid) return;
+        drag = undefined;
+        cancel();
       };
-
-      targets.append(grid);
-      rendered = true;
     }
-
-    return rendered;
   }
 
   function renderInlineHandles(derived: DerivedState) {
     const mode = store.session.mode;
     const isCodeDrag = mode.kind === 'dragging' && mode.source === 'code';
 
-    if (activeTool(mode) || mode.kind === 'playing' || mode.kind === 'editingText' || derived.frame.chapter) {
+    if ((mode.kind !== 'idle' && !isCodeDrag) || derived.frame.chapter) {
       clear();
       return;
     }
@@ -224,7 +149,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     }
 
     const range = parseLineTarget(item.target);
-    if (!range) {
+    if (!range || range.startCol !== undefined || range.endCol !== undefined) {
       clear();
       return;
     }
@@ -250,16 +175,16 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
 
     const view = derived.stageView;
     const gridRegion = project(fullBox, take, view);
-    const isWholeLines = range.startCol === undefined && range.endCol === undefined;
 
     if (!inlineGrid || !inlineGrid.isConnected || !isCodeDrag) {
-      targets.replaceChildren();
+      inlineGrid?.remove();
       const grid = document.createElement('div');
       grid.className = 'code-grid inline-code-grid';
+      grid.dataset.track = sel.track;
       if (range.pane) grid.dataset.pane = range.pane;
 
       const band = document.createElement('div');
-      band.className = 'code-band inline-code-band';
+      band.className = 'inline-code-band';
       grid.append(band);
 
       const badge = document.createElement('span');
@@ -277,10 +202,6 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
       bottomHandle.dataset.edge = 'end';
       bottomHandle.title = 'Drag bottom edge to adjust end line';
       band.append(bottomHandle);
-
-      const previewLayer = document.createElement('div');
-      previewLayer.className = 'code-preview-layer';
-      grid.append(previewLayer);
 
       function startEdgeDrag(edge: 'start' | 'end', event: PointerEvent) {
         if (!event.isPrimary || event.button !== 0) return;
@@ -366,30 +287,18 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     place(inlineGrid, gridRegion, canvas);
     const band = inlineGrid.querySelector<HTMLElement>('.inline-code-band');
     const badge = inlineGrid.querySelector<HTMLElement>('.inline-code-band .code-badge');
-    const previewLayer = inlineGrid.querySelector<HTMLElement>('.code-preview-layer');
-    if (!band || !badge || !previewLayer) return;
-
-    if (isWholeLines) {
-      previewLayer.replaceChildren();
-      const box = codeLinesBox(surface, range.startLine, range.endLine);
-      if (box) {
-        const projected = project(box, take, view);
-        band.hidden = false;
-        band.style.left = '0%';
-        band.style.width = '100%';
-        band.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
-        band.style.height = `${projected.height / gridRegion.height * 100}%`;
-        badge.textContent = describeTarget(item.target, code);
-      }
-    } else {
-      band.hidden = true;
-      renderBandRects(previewLayer, surface, take, view, gridRegion, range, describeTarget(item.target, code));
-    }
+    const box = codeLinesBox(surface, range.startLine, range.endLine);
+    if (!band || !badge || !box) return;
+    const projected = project(box, take, view);
+    band.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
+    band.style.height = `${projected.height / gridRegion.height * 100}%`;
+    badge.textContent = describeTarget(item.target, code);
   }
 
   return {
-    renderToolGrid,
+    renderSurfaces,
+    cancelDrag,
     renderInlineHandles,
-    clear,
+    get selecting() { return Boolean(drag); },
   };
 }

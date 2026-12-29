@@ -9,7 +9,7 @@ import {
 import { activeElement, element, focusStagePart, place, stagePartKey } from '../dom.ts';
 import { isStageFieldEditable, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
-import { activeTool, isPlaying } from '../state/mode.ts';
+import { isPlaying } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 import { mountTargeting } from './targeting.ts';
 import { mountTextFields } from './text-fields.ts';
@@ -86,9 +86,8 @@ export function mountStage(
   }
 
   function wireStageParts(derived: DerivedState) {
-    const tool = activeTool(store.session.mode);
-    const playing = isPlaying(store.session.mode);
-    if (tool || playing) return;
+    const { mode } = store.session;
+    if (isPlaying(mode) || mode.kind === 'dragging') return;
 
     const { clip, take } = derived.activeClip;
     const rows = overlay.querySelectorAll<SVGGElement>('[data-clip-index]');
@@ -122,7 +121,7 @@ export function mountStage(
     const { svg: nextSvg, layout: labels } = renderOverlayWithLayout(view);
 
     const mode = store.session.mode;
-    const interactiveKey = `${activeTool(mode) ?? ''}|${isPlaying(mode)}|${store.session.textDraft?.field ?? ''}|${derived.presentation.editable.boundary}|${derived.frame.clipIndex}`;
+    const interactiveKey = `${mode.kind}|${store.session.textDraft?.field ?? ''}|${derived.presentation.editable.boundary}|${derived.frame.clipIndex}`;
 
     if (nextSvg !== lastSvg || interactiveKey !== lastInteractiveKey) {
       const focusedKey = stagePartKey(activeElement(), overlay);
@@ -144,5 +143,5 @@ export function mountStage(
     targeting.update(derived);
   }
 
-  return { update, editText: textFields.start };
+  return { update, editText: textFields.start, dismiss: targeting.dismiss, dispose: targeting.dispose };
 }

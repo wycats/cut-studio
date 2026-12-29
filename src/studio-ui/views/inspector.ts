@@ -1,5 +1,4 @@
 import {
-  addTarget,
   clipSourceDurationMs,
   codePanes,
   codeSurfaceFor,
@@ -11,32 +10,28 @@ import {
   overriddenRealtimeReasons,
   palettes,
   parseLineTarget,
-  removeTarget,
-  takeMarkers,
   targetList,
   textLimits,
   type Clip,
   type Take,
 } from '../../core/index.ts';
-import { activeElement, button, element, input, seconds, time, toolHost } from '../dom.ts';
+import { activeElement, button, element, input, seconds, time } from '../dom.ts';
 import { trackNames, type StageField } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
-import { activeTool } from '../state/mode.ts';
+import { idleMode } from '../state/mode.ts';
+import { snapCells, type SnapStop } from './rail/trim.ts';
 import type { StudioStore } from '../state/store.ts';
 
 export function mountInspector(store: StudioStore, editText: (field: StageField) => void) {
-  const spotBtn = element<HTMLButtonElement>('spotlights');
-  const punchBtn = element<HTMLButtonElement>('punches');
+  const changeTarget = element('change-target');
   const deleteBtn = element<HTMLButtonElement>('delete');
   const selectionSection = element('selection');
   const itemNameEl = element('item-name');
   const emptyEl = element('empty');
   const inspectorEl = element('inspector');
-  const detailEl = element('detail');
   const detailLabelEl = element('detail-label');
   const detailValueEl = element('detail-value');
   const pacingWarningEl = element('pacing-warning');
-  const targetChipsEl = element('target-chips');
   const codePickerEl = element('code-picker');
   const codePanesEl = element('code-panes');
   const codeSymbolsEl = element('code-symbols');
@@ -82,17 +77,20 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
 
   boundaryInput.maxLength = textLimits.boundary;
 
-  let lastAnchorTake: Take | undefined;
+  let lastAnchorClip: Clip | undefined;
+  let lastAnchorKey = '';
   let lastCodeTake: Take | undefined;
   let activePaneId: string | undefined;
   let renderedSymbolsPane: string | undefined = '__unset__';
   let lastSelectionKey = '';
 
-  for (const key of ['spotlights', 'punches'] as const) {
-    element(key).onclick = () => {
-      store.setTool(activeTool(store.session.mode) === key ? null : key);
-    };
-  }
+  changeTarget.onclick = () => {
+    if (store.session.mode.kind === 'retargeting') store.setMode(idleMode);
+    else {
+      store.changeTarget();
+      element('hint').focus();
+    }
+  };
 
   deleteBtn.onmousedown = event => {
     if (store.session.textDraft) event.preventDefault();
@@ -180,20 +178,25 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
     clip.boundary = boundaryInput.value || null;
   });
 
-  function rebuildAnchors(take: Take) {
-    lastAnchorTake = take;
-    anchorsEl.replaceChildren();
-    for (const { name, label: text, at } of takeMarkers(take)) {
-      const snap = button(anchorsEl, text, () => {
+  function updateAnchors(stops: SnapStop[], atMs: number, edgeLabel: string) {
+    anchorsEl.setAttribute('aria-label', edgeLabel);
+    const cells = Array.from(anchorsEl.querySelectorAll('button'));
+    for (const extra of cells.slice(stops.length)) extra.remove();
+    for (const [index, { name, label, at, edge, disabled }] of stops.entries()) {
+      const snap = cells[index] ?? document.createElement('button');
+      if (!cells[index]) anchorsEl.append(snap);
+      snap.onclick = () => {
         const sel = store.session.selection;
         if (sel && sel.track !== 'opening') store.trim(sel, store.session.edge, at);
-      });
-      snap.dataset.ms = String(at);
-      snap.setAttribute('aria-label', name);
-
+      };
       const timestamp = document.createElement('small');
       timestamp.textContent = `${seconds(at)}s`;
-      snap.append(timestamp);
+      snap.replaceChildren(label, timestamp);
+      snap.dataset.ms = String(at);
+      snap.disabled = Boolean(disabled);
+      snap.title = `${edgeLabel} to ${edge ? label : name} · ${timestamp.textContent}`;
+      snap.setAttribute('aria-label', snap.title);
+      snap.setAttribute('aria-pressed', String(at === atMs));
     }
   }
 
@@ -240,83 +243,28 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = sym.name;
-      btn.onclick = event => {
+      btn.onclick = () => {
         const sel = store.session.selection;
         if (!sel || sel.track === 'opening') return;
 
         store.editClip(draft => {
           const targetItem = selectedItem(draft, sel);
           if ('target' in targetItem) {
-            targetItem.target = event.shiftKey ? addTarget(targetItem.target, target) : target;
+            targetItem.target = target;
           }
         });
       };
       btn.dataset.target = target;
-      btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine} (Shift-click to add)`;
+      btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine}`;
       codeSymbolsEl.append(btn);
     }
   }
 
-  function renderTargetChips(
-    track: 'spotlights' | 'punches',
-    index: number,
-    take: Take,
-    targets: readonly string[],
-  ) {
-    targetChipsEl.replaceChildren();
-    targetChipsEl.hidden = false;
-
-    for (const [targetIndex, single] of targets.entries()) {
-      const chip = document.createElement('span');
-      chip.className = 'target-chip';
-      const label = document.createElement('span');
-      label.textContent = describeTarget(single, take.code);
-      chip.append(label);
-
-      if (targets.length > 1) {
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.textContent = '×';
-        removeBtn.setAttribute('aria-label', `Remove ${label.textContent}`);
-        removeBtn.onclick = () => {
-          store.editClip(
-            draft => {
-              const targetItem = draft[track][index];
-              if (!targetItem) return;
-              const next = removeTarget(targetItem.target, targetIndex);
-              if (next) targetItem.target = next;
-            },
-            { selection: { track, index } },
-          );
-        };
-        chip.append(removeBtn);
-      }
-
-      targetChipsEl.append(chip);
-    }
-
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'add-target';
-    addBtn.textContent = '+ Target';
-    addBtn.title = 'Click a region or drag code to add another simultaneous target';
-    addBtn.onclick = () => store.setTool(track, true);
-    targetChipsEl.append(addBtn);
-  }
-
   return {
     update(derived: DerivedState) {
-      const tool = activeTool(store.session.mode);
-      const host = toolHost();
-      if (tool) {
-        host.dataset.tool = tool;
-      } else {
-        delete host.dataset.tool;
-      }
-
-      spotBtn.setAttribute('aria-pressed', String(tool === 'spotlights'));
-      punchBtn.setAttribute('aria-pressed', String(tool === 'punches'));
-
+      const changing = store.session.mode.kind === 'retargeting';
+      changeTarget.setAttribute('aria-pressed', String(changing));
+      changeTarget.textContent = changing ? 'Cancel change' : 'Change target';
       const { clip, take, pacing, protectedWindows: protectedSpans } = derived.activeClip;
       const duration = clipSourceDurationMs(clip, take);
       const presentation = derived.presentation;
@@ -355,19 +303,16 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
         preset.setAttribute('aria-pressed', String(Number(preset.value) === insetPercent));
       }
 
-      if (lastAnchorTake !== take) rebuildAnchors(take);
       if (lastCodeTake !== take) rebuildCodePanes(take);
 
       // Selection inspector
       const active = derived.activeSelection;
       const opening = active?.track === 'opening';
       emptyEl.hidden = Boolean(active);
-      emptyEl.textContent = tool
-        ? `${trackNames[tool]} — click a region on the stage.`
-        : 'Select an item on Stage or Tracks.';
+      emptyEl.textContent = 'Select an item on Stage or Tracks.';
       inspectorEl.hidden = !active || opening;
       openingInspector.hidden = !opening;
-      deleteBtn.hidden = !active;
+      deleteBtn.hidden = !active || changing;
       itemNameEl.textContent = !active ? 'Selection' : opening ? 'Opening card' : trackNames[active.track];
       selectionSection.dataset.track = active?.track ?? '';
 
@@ -390,16 +335,15 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       const item = selectedItem(clip, active);
       speedDetails.hidden = !('rate' in item);
       pacingWarningEl.hidden = true;
-      if ('target' in item && (active.track === 'spotlights' || active.track === 'punches')) {
+      changeTarget.hidden = !('target' in item);
+      if ('target' in item) {
         const targets = targetList(item.target);
-        detailLabelEl.textContent = targets.length > 1 ? 'Targets' : 'Region';
+        const firstRange = typeof item.target === 'string' && parseLineTarget(item.target);
+        detailLabelEl.textContent = targets.length > 1 ? 'Targets' : firstRange ? 'Code' : 'Region';
         detailValueEl.textContent = describeTarget(item.target, take.code);
-        renderTargetChips(active.track, active.index, take, targets);
-
-        codePickerEl.hidden = !take.code;
-        if (take.code) {
-          const firstRange = targets.map(parseLineTarget).find(Boolean);
-          if (firstRange && firstRange.pane !== activePaneId && codeSurfaceFor(take.code, firstRange.pane)) {
+        codePickerEl.hidden = !take.code || !firstRange || changing;
+        if (take.code && firstRange && !changing) {
+          if (firstRange.pane !== activePaneId && codeSurfaceFor(take.code, firstRange.pane)) {
             activePaneId = firstRange.pane;
           }
           if (renderedSymbolsPane !== activePaneId) {
@@ -414,7 +358,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
           const maxLine = surface?.lines.at(-1)?.line ?? minLine;
           codeStartInput.min = codeEndInput.min = String(minLine);
           codeStartInput.max = codeEndInput.max = String(maxLine);
-          const activePaneRange = targets.map(parseLineTarget).find(r => r && r.pane === activePaneId);
+          const activePaneRange = firstRange.pane === activePaneId ? firstRange : undefined;
           if (focused !== codeStartInput) {
             codeStartInput.value = activePaneRange ? String(activePaneRange.startLine) : '';
           }
@@ -426,7 +370,6 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
           }
         }
       } else {
-        targetChipsEl.hidden = true;
         codePickerEl.hidden = true;
         const source = item.endMs - item.startMs;
         const outputAt = (ms: number) => derived.composition.outputAt(derived.frame.clipIndex, ms);
@@ -460,14 +403,12 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       endInput.max = String(max / 1000);
       const edge = store.session.edge;
       const edgeLabel = edge === 'startMs' ? 'Snap start' : 'Snap end';
-      anchorsEl.setAttribute('aria-label', edgeLabel);
-      for (const snap of Array.from(anchorsEl.querySelectorAll<HTMLButtonElement>('button'))) {
-        const tMs = Number(snap.dataset.ms);
-        snap.title = `${edgeLabel} to ${seconds(tMs)}s`;
-        snap.disabled = edge === 'startMs'
-          ? tMs < min || tMs >= item.endMs
-          : tMs <= item.startMs || tMs > max;
-        snap.setAttribute('aria-pressed', String(tMs === item[edge]));
+      const anchorKey = `${selKey}:${edge}`;
+      if (lastAnchorClip !== clip || lastAnchorKey !== anchorKey) {
+        lastAnchorClip = clip;
+        lastAnchorKey = anchorKey;
+        const stops = snapCells(clip, take, active, edge, { min, max });
+        updateAnchors(stops, item[edge], edgeLabel);
       }
     },
   };
