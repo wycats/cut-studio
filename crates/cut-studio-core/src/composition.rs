@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::{CANVAS_HEIGHT, CANVAS_WIDTH, FPS, TICKS_PER_FRAME, TICKS_PER_MS};
+use crate::constants::{
+    CANVAS_HEIGHT, CANVAS_WIDTH, FPS, TICKS_PER_FRAME, TICKS_PER_MS, format_speed_rate,
+    serialize_speed_rate,
+};
 use crate::cut::{Clip, CutManifest, Interval, SpanInterval};
 use crate::error::{CoreError, Result};
 use crate::evidence::{EvidenceEvent, MediaScale, PacingPolicy, PaletteId, Rect, Take, Takes};
@@ -10,7 +13,7 @@ use crate::geometry::{
     CanvasRect, PixelRect, compute_geometry, ease_in_out_cubic, ease_out_cubic, envelope, js_round,
     project,
 };
-use crate::targets::resolve_target;
+use crate::targets::{resolve_target, union_rects};
 use crate::time::{
     ProtectedWindow, clip_output_ticks, clip_source_duration_ms, clip_source_exact_duration_ms,
     contains_interval, latency_windows, output_to_source, overridden_realtime_reasons,
@@ -135,12 +138,20 @@ pub struct PressRingState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActiveSpotlight {
+    pub rects: Vec<CanvasRect>,
+    pub opacity: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineFrameState {
     pub clip_index: usize,
     pub take: String,
     pub source_ms: f64,
     pub output_ms: f64,
-    pub rate: u32,
+    #[serde(serialize_with = "serialize_speed_rate")]
+    pub rate: f64,
     pub accelerated: bool,
     pub inset: f64,
     pub tint: PaletteId,
@@ -157,6 +168,8 @@ pub struct TimelineFrameState {
     pub spotlight: Option<CanvasRect>,
     pub spotlight_rects: Option<Vec<CanvasRect>>,
     pub spotlight_opacity: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_spotlights: Option<Vec<ActiveSpotlight>>,
     pub ring: Option<PressRingState>,
 }
 
@@ -284,7 +297,8 @@ fn build_diagnostics(clips: &[ResolvedClip]) -> Vec<CompositionDiagnostic> {
                     span: interval,
                     reasons,
                     message: format!(
-                        "4× speed ({start}s–{end}s) overrides realtime beat {reason_list} in {}",
+                        "{} speed ({start}s–{end}s) overrides realtime beat {reason_list} in {}",
+                        format_speed_rate(span.rate),
                         entry.clip.take
                     ),
                 },
@@ -468,14 +482,35 @@ fn evaluate_resolved(
     });
     let view = compute_geometry(take, cut.inset, focus, zoom);
 
-    let spotlight = if in_chapter {
-        None
+    let resolved_spotlights: Vec<(ActiveSpotlight, CanvasRect)> = if in_chapter {
+        Vec::new()
     } else {
         clip.spotlights
             .iter()
-            .find(|s| contains_interval(*s, source_ms))
+            .filter(|s| contains_interval(*s, source_ms))
+            .filter_map(|s| {
+                let resolved = resolve_target(take, &s.target, source_ms)?;
+                let rects: Vec<CanvasRect> = resolved
+                    .regions
+                    .iter()
+                    .map(|b| project(*b, take, view))
+                    .collect();
+                if rects.is_empty() {
+                    return None;
+                }
+                let bounds = project(resolved.bounds, take, view);
+                let opacity = motion(
+                    s.start_ms,
+                    s.end_ms,
+                    180.0,
+                    160.0,
+                    ease_out_cubic,
+                    ease_out_cubic,
+                );
+                Some((ActiveSpotlight { rects, opacity }, bounds))
+            })
+            .collect()
     };
-    let resolved_spotlight = spotlight.and_then(|s| resolve_target(take, &s.target, source_ms));
     let caption = if in_chapter {
         None
     } else {
@@ -547,16 +582,37 @@ fn evaluate_resolved(
         None
     };
 
-    let spotlight_opacity = match (spotlight, &resolved_spotlight) {
-        (Some(s), Some(_)) => motion(
-            s.start_ms,
-            s.end_ms,
-            180.0,
-            160.0,
-            ease_out_cubic,
-            ease_out_cubic,
-        ),
-        _ => 0.0,
+    let spotlight_opacity = resolved_spotlights
+        .iter()
+        .map(|(item, _)| item.opacity)
+        .fold(0.0_f64, f64::max);
+    let spotlight = if resolved_spotlights.is_empty() {
+        None
+    } else if resolved_spotlights.len() == 1 {
+        Some(resolved_spotlights[0].1)
+    } else {
+        let all_bounds: Vec<CanvasRect> = resolved_spotlights.iter().map(|(_, b)| *b).collect();
+        union_rects(&all_bounds)
+    };
+    let spotlight_rects = if resolved_spotlights.is_empty() {
+        None
+    } else {
+        Some(
+            resolved_spotlights
+                .iter()
+                .flat_map(|(item, _)| item.rects.iter().copied())
+                .collect(),
+        )
+    };
+    let active_spotlights = if resolved_spotlights.is_empty() {
+        None
+    } else {
+        Some(
+            resolved_spotlights
+                .into_iter()
+                .map(|(item, _)| item)
+                .collect(),
+        )
     };
 
     Ok(TimelineFrameState {
@@ -578,13 +634,10 @@ fn evaluate_resolved(
         caption_offset_y: 4.0 * (1.0 - caption_opacity),
         viewport: view.viewport,
         crop: view.crop,
-        spotlight: resolved_spotlight
-            .as_ref()
-            .map(|r| project(r.bounds, take, view)),
-        spotlight_rects: resolved_spotlight
-            .as_ref()
-            .map(|r| r.regions.iter().map(|b| project(*b, take, view)).collect()),
+        spotlight,
+        spotlight_rects,
         spotlight_opacity,
+        active_spotlights,
         ring,
     })
 }

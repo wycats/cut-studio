@@ -188,8 +188,10 @@ export interface CaptionSpan extends Interval {
   text: string;
 }
 
+export type CompressionRate = 1.5 | 2 | 3 | 4 | 6 | 8;
+
 export interface CompressionSpan extends Interval {
-  rate: 4;
+  rate: CompressionRate;
 }
 
 export interface ChapterCard {
@@ -289,12 +291,17 @@ export interface PressRingState {
   readonly dotOpacity: number;
 }
 
+export interface ActiveSpotlight {
+  readonly rects: readonly Rect[];
+  readonly opacity: number;
+}
+
 export interface TimelineFrameState {
   readonly outputMs: number;
   readonly clipIndex: number;
   readonly take: string;
   readonly sourceMs: number;
-  readonly rate: 1 | 4;
+  readonly rate: 1 | CompressionRate;
   readonly accelerated: boolean;
   readonly inset: number;
   readonly tint: PaletteId;
@@ -310,6 +317,7 @@ export interface TimelineFrameState {
   readonly spotlight: Rect | null;
   readonly spotlightRects: readonly Rect[] | null;
   readonly spotlightOpacity: number;
+  readonly activeSpotlights?: readonly ActiveSpotlight[] | null;
   readonly ring: PressRingState | null;
 }
 

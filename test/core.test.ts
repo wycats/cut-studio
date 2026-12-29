@@ -21,6 +21,7 @@ import {
   settledOpeningTime,
   takeFor,
   takeMarkers,
+  validateCut,
   webVtt,
 } from '../src/core/node.ts';
 
@@ -257,6 +258,39 @@ describe('core composition and targets', () => {
     });
     const comp = compose(cut, { 'short@one': take });
     expect(comp.output.frameCount).toBe(1010);
+    comp.free();
+  });
+
+  it('supports configurable speed presets and overlapping spotlights through WASM', async () => {
+    const { cut, takes } = await loadSampleProject('speed-and-spotlights');
+    const take = takeFor(takes, 'studio@example');
+    const clip = cut.clips[0]!;
+    clip.chapter = undefined;
+    clip.compression = [
+      { startMs: 0, endMs: 600, rate: 1.5 },
+      { startMs: 1000, endMs: 1800, rate: 8 },
+    ];
+    clip.spotlights = [
+      { startMs: 2000, endMs: 4000, target: 'review' },
+      { startMs: 2600, endMs: 4600, target: 'confirm' },
+    ];
+    const parsed = parseCut(cut);
+    validateCut(parsed, takes);
+
+    const comp = compose(parsed, takes);
+    expect(comp.frameAt(100).rate).toBe(1.5);
+    expect(comp.frameAt(850).rate).toBe(8);
+    expect(editableTrimLimits(parsed.clips[0]!, take, 'spotlights', 0)).toEqual({
+      min: 0,
+      max: 7000,
+    });
+
+    const overlapFrame = comp.frameAt(comp.outputAt(0, 2650));
+    expect(overlapFrame.spotlightOpacity).toBe(1);
+    expect(overlapFrame.activeSpotlights).toHaveLength(2);
+    expect(overlapFrame.activeSpotlights![0]!.opacity).toBe(1);
+    expect(overlapFrame.activeSpotlights![1]!.opacity).toBeGreaterThan(0);
+    expect(overlapFrame.activeSpotlights![1]!.opacity).toBeLessThan(1);
     comp.free();
   });
 });

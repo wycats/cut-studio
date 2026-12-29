@@ -333,11 +333,10 @@ describe('simultaneous multi-target spotlights and punches', () => {
     const frame = evaluateCutAt(cut, takes, 1000);
     expect(frame.spotlightRects).toHaveLength(2);
     const svg = renderOverlay(frame);
-    expect(svg).toContain('fill-rule="evenodd"');
-    // Spotlight path has outer canvas subpath + 2 cutout subpaths (3 M commands) and 2 outlines
-    const pathMatch = svg.match(/<path fill="black" fill-opacity="\.35" fill-rule="evenodd" d="([^"]+)"/);
-    expect(pathMatch?.[1]?.match(/M/g)).toHaveLength(3);
-    expect(svg.match(/stroke-opacity="\.75"/g)).toHaveLength(2);
+    expect(svg).toContain('id="product-spot-mask"');
+    // Spotlight mask has 2 union cutouts and 2 accent outlines around a single shared dim veil
+    expect(svg.match(/fill="black" fill-opacity="1"/g)).toHaveLength(2);
+    expect(svg.match(/stroke-opacity="0\.75"/g)).toHaveLength(2);
 
     expect(describeTarget(['left:lines:10-12', 'right:lines:40-42'], splitCode)).toBe(
       'left · Caveats (L10–12) + right · Capability (L40–42)',

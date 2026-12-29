@@ -10,8 +10,8 @@ use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::{Format, Vector};
 use swash::{CacheKey, FontRef};
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
-    Point, RadialGradient, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
+    Pixmap, PixmapPaint, Point, RadialGradient, SpreadMode, Stroke, Transform,
 };
 
 use crate::color::parse_hex_rgb;
@@ -224,36 +224,73 @@ impl OverlayRasterizer {
                 }
 
                 if let Some(spot) = &scene.spotlight {
-                    let op = spot.opacity.clamp(0.0, 1.0) as f32;
-                    let mut pb = PathBuilder::new();
-                    push_rect(
-                        &mut pb,
-                        spot.viewport.x as f32,
-                        spot.viewport.y as f32,
-                        spot.viewport.width as f32,
-                        spot.viewport.height as f32,
-                    );
-                    for focus in &spot.focuses {
-                        push_rounded_rect(&mut pb, *focus);
-                    }
-                    if let Some(dim_path) = pb.finish() {
-                        let dim_paint = solid_paint([0, 0, 0], 0.35 * op);
-                        pixmap.fill_path(
-                            &dim_path,
-                            &dim_paint,
-                            FillRule::EvenOdd,
-                            root_tx,
+                    let veil_op = spot.opacity.clamp(0.0, 1.0) as f32;
+                    if veil_op > 0.0
+                        && let Some(mut veil) = Pixmap::new(width, height)
+                    {
+                        let mut vp_pb = PathBuilder::new();
+                        push_rect(
+                            &mut vp_pb,
+                            spot.viewport.x as f32,
+                            spot.viewport.y as f32,
+                            spot.viewport.width as f32,
+                            spot.viewport.height as f32,
+                        );
+                        if let Some(vp_path) = vp_pb.finish() {
+                            let dim_paint = solid_paint([0, 0, 0], 0.35 * veil_op);
+                            veil.fill_path(&vp_path, &dim_paint, FillRule::Winding, root_tx, None);
+                        }
+
+                        // Punch each active focus out of the shared dim veil using DestinationOut
+                        // so overlapping focuses form a clean union and staggered fades lift smoothly.
+                        for (index, focus) in spot.focuses.iter().enumerate() {
+                            let focus_op = spot
+                                .focus_opacities
+                                .get(index)
+                                .copied()
+                                .unwrap_or(spot.opacity)
+                                .clamp(0.0, 1.0) as f32;
+                            let cutout_op = (focus_op / veil_op).clamp(0.0, 1.0);
+                            if cutout_op > 0.0
+                                && let Some(focus_path) = rounded_rect_path(*focus)
+                            {
+                                let mut cut_paint = solid_paint([0, 0, 0], cutout_op);
+                                cut_paint.blend_mode = BlendMode::DestinationOut;
+                                veil.fill_path(
+                                    &focus_path,
+                                    &cut_paint,
+                                    FillRule::Winding,
+                                    root_tx,
+                                    None,
+                                );
+                            }
+                        }
+
+                        pixmap.draw_pixmap(
+                            0,
+                            0,
+                            veil.as_ref(),
+                            &PixmapPaint::default(),
+                            Transform::identity(),
                             Some(&clip_mask),
                         );
                     }
 
-                    let outline_paint = solid_paint(accent_rgb, 0.75 * op);
                     let outline_stroke = Stroke {
                         width: 1.5,
                         ..Stroke::default()
                     };
-                    for focus in &spot.focuses {
-                        if let Some(focus_path) = rounded_rect_path(*focus) {
+                    for (index, focus) in spot.focuses.iter().enumerate() {
+                        let focus_op = spot
+                            .focus_opacities
+                            .get(index)
+                            .copied()
+                            .unwrap_or(spot.opacity)
+                            .clamp(0.0, 1.0) as f32;
+                        if focus_op > 0.0
+                            && let Some(focus_path) = rounded_rect_path(*focus)
+                        {
+                            let outline_paint = solid_paint(accent_rgb, 0.75 * focus_op);
                             pixmap.stroke_path(
                                 &focus_path,
                                 &outline_paint,

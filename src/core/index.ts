@@ -73,6 +73,7 @@ import type {
   CodeSurface,
   Composition,
   CompositionDiagnostic,
+  CompressionRate,
   CutManifest,
   EvidenceEvent,
   Interval,
@@ -115,11 +116,16 @@ export const canvas = {
 
 export const fps = 30 as const;
 export const compressionRate = 4 as const;
+export const compressionRates: readonly CompressionRate[] = [1.5, 2, 3, 4, 6, 8] as const;
 export const subtitleLeading = 1.32;
 
-/** Exact internal clock: 12 ticks/ms = 12,000 ticks/s = 400 ticks per 30 fps frame = 3 ticks per 4× compressed ms. */
-export const TICKS_PER_MS = 12;
-export const TICKS_PER_FRAME = (1000 * TICKS_PER_MS) / fps; // 400
+export function formatSpeedRate(rate: number): string {
+  return Number.isInteger(rate) ? `${rate}×` : `${rate}×`;
+}
+
+/** Exact internal clock: 24 ticks/ms = 24,000 ticks/s = 800 ticks per 30 fps frame. */
+export const TICKS_PER_MS = 24;
+export const TICKS_PER_FRAME = (1000 * TICKS_PER_MS) / fps; // 800
 
 export const textLimits = {
   caption: 86,
@@ -523,13 +529,13 @@ export function sourceToOutput(clip: Clip, sourceMs: number): number {
 
 export function outputToSource(clip: Clip, localMs: number): {
   sourceMs: number;
-  rate: 1 | 4;
+  rate: 1 | CompressionRate;
   accelerated: boolean;
   chapter: string | null;
 } {
   return JSON.parse(callWasm(() => outputToSourceJson(JSON.stringify(clip), localMs))) as {
     sourceMs: number;
-    rate: 1 | 4;
+    rate: 1 | CompressionRate;
     accelerated: boolean;
     chapter: string | null;
   };

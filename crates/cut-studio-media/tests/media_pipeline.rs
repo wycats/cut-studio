@@ -273,7 +273,7 @@ fn overlay_rasterizer_renders_opening_card_and_video_scene_at_1x_and_2x() {
     clip1.compression = vec![CompressionSpan {
         start_ms: 500,
         end_ms: 1500,
-        rate: 4,
+        rate: 4.0,
     }];
     clip1.captions = vec![CaptionSpan {
         start_ms: 200,
@@ -340,7 +340,7 @@ fn overlay_rasterizer_renders_opening_card_and_video_scene_at_1x_and_2x() {
     // 2. Active video playback frame during compression + spotlight + caption (at output_ms = 1500ms).
     let video_state = comp.frame_at(1500.0).unwrap();
     assert!(video_state.chapter.is_none());
-    assert_eq!(video_state.rate, 4);
+    assert_eq!(video_state.rate, 4.0);
     assert!(video_state.caption.is_some());
     assert!(video_state.spotlight.is_some());
 
@@ -605,7 +605,7 @@ fn export_composition_across_backends_with_psnr_and_ffprobe() {
         compression: vec![CompressionSpan {
             start_ms: 600,
             end_ms: 1000,
-            rate: 4,
+            rate: 4.0,
         }],
         press_rings: true,
     };
@@ -1280,4 +1280,78 @@ fn frame_scaler_preserves_alpha_aware_edges_for_transparent_png_inputs() {
             );
         }
     }
+}
+
+#[test]
+fn overlapping_spotlight_focuses_rasterize_as_union_without_dark_intersection() {
+    let (sample_take, _) = load_sample_take();
+    let mut clip = initial_clip("studio@example", &sample_take, None).unwrap();
+    clip.chapter = None;
+    clip.compression.clear();
+    clip.spotlights = vec![
+        AnchorSpan {
+            start_ms: 0,
+            end_ms: 1000,
+            target: TargetValue::Single("review".to_string()),
+        },
+        AnchorSpan {
+            start_ms: 0,
+            end_ms: 1000,
+            target: TargetValue::Single("confirm".to_string()),
+        },
+    ];
+    let mut takes = Takes::new();
+    takes.insert("studio@example".to_string(), sample_take);
+    let mut cut = CutManifest {
+        schema_version: 1,
+        inset: 0.88,
+        clips: vec![clip],
+    };
+    cut.normalize().unwrap();
+    let comp = compose(&cut, &takes).unwrap();
+
+    let state = comp.frame_at(500.0).unwrap();
+    let mut scene = build_overlay_scene(&state);
+    // Force two explicitly overlapping focus rectangles to verify union (not even-odd double-negative).
+    let spot = scene.spotlight.as_mut().unwrap();
+    let vp = spot.viewport;
+    spot.focuses = vec![
+        cut_studio_core::RoundedRect {
+            x: vp.x + 120.0,
+            y: vp.y + 120.0,
+            width: 240.0,
+            height: 180.0,
+            radius: 8.0,
+        },
+        cut_studio_core::RoundedRect {
+            x: vp.x + 220.0,
+            y: vp.y + 160.0,
+            width: 240.0,
+            height: 180.0,
+            radius: 8.0,
+        },
+    ];
+    spot.focus_opacities = vec![1.0, 1.0];
+    spot.opacity = 1.0;
+
+    let mut rasterizer = OverlayRasterizer::new();
+    let pm = rasterizer.rasterize(&scene, 1).unwrap();
+
+    // Intersection interior (vp.x + 280, vp.y + 220) must be completely transparent (alpha == 0).
+    let ix = (vp.x + 280.0) as usize;
+    let iy = (vp.y + 220.0) as usize;
+    let overlap_alpha = pm.data()[(iy * 1280 + ix) * 4 + 3];
+    assert_eq!(
+        overlap_alpha, 0,
+        "overlapping spotlight intersection must remain transparent union"
+    );
+
+    // Outside both focuses inside the viewport must retain the 0.35 dim veil (~89 alpha).
+    let ox = (vp.x + 40.0) as usize;
+    let oy = (vp.y + 40.0) as usize;
+    let outside_alpha = pm.data()[(oy * 1280 + ox) * 4 + 3];
+    assert!(
+        (75..=105).contains(&outside_alpha),
+        "expected steady dim veil alpha ~89 outside focuses, got {outside_alpha}"
+    );
 }

@@ -7,7 +7,8 @@ use cut_studio_core::{
     CodeMap, CodePosition, CodeSurface, CodeSymbol, CompositionDiagnostic, CompressionSpan,
     CutManifest, DisclosurePolicy, EvidenceEvent, GeistMetrics, Interval, Media, MediaScale,
     MultiCodeMap, PREVIEW_LABEL, PacingPolicy, PaletteId, PresentationPolicy, ProjectionView, Rect,
-    SingleCodeMap, SvgProjectionOptions, Take, Takes, Target, TargetValue, TrackKey, VideoMedia,
+    SingleCodeMap, SvgProjectionOptions, Take, Takes, Target, TargetValue, TrackKey, TrimLimits,
+    VideoMedia,
     add_target, available_latency, box_at, build_overlay_scene, clip_source_duration_ms,
     code_panes, code_range_boxes, code_surface_for, compact_targets, compose, describe_target,
     editable_trim_limits, evaluate_cut_at, format_line_target, format_target, hit_test_code_cursor,
@@ -311,7 +312,7 @@ fn pacing_defaults_advisory_override_and_strict_policy() {
         vec![CompressionSpan {
             start_ms: 1000,
             end_ms: 3000,
-            rate: 4
+            rate: 4.0
         }]
     );
 
@@ -319,7 +320,7 @@ fn pacing_defaults_advisory_override_and_strict_policy() {
     seeded.compression = vec![CompressionSpan {
         start_ms: 3400,
         end_ms: 5000,
-        rate: 4,
+        rate: 4.0,
     }];
     let mut tmap = Takes::new();
     tmap.insert("deploy@take1".to_string(), take.clone());
@@ -425,7 +426,8 @@ fn overlay_scene_preserves_studio_invariants_and_id_scoping() {
         &SvgProjectionOptions::with_prefix("thumbnail"),
     );
     assert!(video_svg.contains("id=\"thumbnail-product\""));
-    assert!(video_svg.contains("<path fill=\"black\""));
+    assert!(video_svg.contains("id=\"thumbnail-product-spot-mask\""));
+    assert!(video_svg.contains("fill=\"black\""));
 }
 
 #[test]
@@ -744,12 +746,12 @@ fn timeline_source_output_roundtrip_and_layout() {
         CompressionSpan {
             start_ms: 900,
             end_ms: 1300,
-            rate: 4,
+            rate: 4.0,
         },
         CompressionSpan {
             start_ms: 1700,
             end_ms: 2900,
-            rate: 4,
+            rate: 4.0,
         },
     ];
     let mut second = clip.clone();
@@ -786,4 +788,118 @@ fn timeline_source_output_roundtrip_and_layout() {
         t_ms: 0,
         boxes: BTreeMap::new(),
     };
+}
+
+#[test]
+fn configurable_speed_presets_exact_ticks_and_json_compat() {
+    let (mut cut, takes) = sample_fixture();
+    let take = takes.get("studio@example").unwrap();
+
+    // Odd-millisecond 8× and 1.5× spans remain exact integer ticks under 24 ticks/ms.
+    let clip = &mut cut.clips[0];
+    clip.chapter = None;
+    clip.compression = vec![
+        CompressionSpan {
+            start_ms: 100,
+            end_ms: 700, // 600ms at 1.5× -> 400ms output (saves 200ms = 4800 ticks)
+            rate: 1.5,
+        },
+        CompressionSpan {
+            start_ms: 1000,
+            end_ms: 1001, // 1ms at 8× -> 3 ticks (saves 21 ticks)
+            rate: 8.0,
+        },
+    ];
+    cut.normalize().unwrap();
+
+    let comp = compose(&cut, &takes).unwrap();
+    let expected_ticks = 7000 * 24 - 600 * 8 - 21;
+    assert_eq!(comp.duration_ticks, expected_ticks);
+
+    // JSON serializes integer rates as integers and 1.5 as 1.5, and reads both back cleanly.
+    let json = serde_json::to_string(&cut).unwrap();
+    assert!(json.contains("\"rate\":1.5"));
+    assert!(json.contains("\"rate\":8}"));
+    let reparsed: CutManifest = serde_json::from_str(&json).unwrap();
+    assert_eq!(reparsed, cut);
+
+    // Stage speed badge formats fractional and integer rates without trailing `.0`.
+    let f_15 = comp.frame_at(200.0).unwrap();
+    assert_eq!(f_15.rate, 1.5);
+    let svg_15 = project_overlay_svg(&build_overlay_scene(&f_15), &SvgProjectionOptions::default());
+    assert!(svg_15.contains("1.5×"));
+
+    let f_8 = comp.frame_at(800.05).unwrap();
+    assert_eq!(f_8.rate, 8.0);
+    let svg_8 = project_overlay_svg(&build_overlay_scene(&f_8), &SvgProjectionOptions::default());
+    assert!(svg_8.contains("8×"));
+
+    // Unsupported rates fail validation.
+    let mut bad = cut.clone();
+    bad.clips[0].compression = vec![CompressionSpan {
+        start_ms: 100,
+        end_ms: 500,
+        rate: 5.0,
+    }];
+    assert!(bad.normalize().is_err());
+
+    // Trim limits still enforce strict pacing windows while allowing any preset rate.
+    let _ = editable_trim_limits(&cut.clips[0], take, TrackKey::Compression, 0).unwrap();
+}
+
+#[test]
+fn overlapping_spotlights_share_max_opacity_veil_and_full_trim_range() {
+    let (mut cut, takes) = sample_fixture();
+    let take = takes.get("studio@example").unwrap();
+
+    let clip = &mut cut.clips[0];
+    clip.chapter = None;
+    clip.compression.clear();
+    clip.spotlights = vec![
+        AnchorSpan {
+            start_ms: 1000,
+            end_ms: 3000,
+            target: TargetValue::Single("review".to_string()),
+        },
+        AnchorSpan {
+            start_ms: 2000,
+            end_ms: 4000,
+            target: TargetValue::Single("confirm".to_string()),
+        },
+    ];
+    cut.normalize().unwrap();
+
+    // Overlapping spotlights can trim across the full clip duration.
+    assert_eq!(
+        editable_trim_limits(&cut.clips[0], take, TrackKey::Spotlights, 0).unwrap(),
+        TrimLimits { min: 0, max: 7000 }
+    );
+    assert_eq!(
+        editable_trim_limits(&cut.clips[0], take, TrackKey::Spotlights, 1).unwrap(),
+        TrimLimits { min: 0, max: 7000 }
+    );
+
+    let comp = compose(&cut, &takes).unwrap();
+
+    // During staggered fade-in of spotlight B (t = 2050ms), spotlight A is at full 1.0
+    // so the shared veil stays steady at max(1.0, op_B) = 1.0 while B has its own partial opacity.
+    let stagger = comp.frame_at(2050.0).unwrap();
+    assert_eq!(stagger.spotlight_opacity, 1.0);
+    let active = stagger.active_spotlights.as_ref().unwrap();
+    assert_eq!(active.len(), 2);
+    assert_eq!(active[0].opacity, 1.0);
+    assert!(active[1].opacity > 0.0 && active[1].opacity < 1.0);
+
+    let scene = build_overlay_scene(&stagger);
+    let spot = scene.spotlight.as_ref().unwrap();
+    assert_eq!(spot.opacity, 1.0);
+    assert_eq!(spot.focuses.len(), 2);
+    assert_eq!(spot.focus_opacities.len(), 2);
+    assert_eq!(spot.focus_opacities[0], 1.0);
+    assert!(spot.focus_opacities[1] > 0.0 && spot.focus_opacities[1] < 1.0);
+
+    // Out-of-order starts still fail validation.
+    let mut unordered = cut.clone();
+    unordered.clips[0].spotlights.reverse();
+    assert!(unordered.normalize().is_err());
 }

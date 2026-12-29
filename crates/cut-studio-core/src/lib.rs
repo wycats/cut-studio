@@ -19,15 +19,16 @@ pub mod time;
 pub use captions::{format_webvtt, webvtt};
 pub use clips::{initial_clip, scene_title};
 pub use composition::{
-    CaptionCue, ChapterItem, ChapterState, Composition, CompositionDiagnostic,
+    ActiveSpotlight, CaptionCue, ChapterItem, ChapterState, Composition, CompositionDiagnostic,
     MixedBuildDiagnostic, OutputSpec, PresentationEditable, PressRingState,
     RealtimeOverrideDiagnostic, ResolvedClip, ResolvedPresentation, SourcePosition,
     TimelineFrameState, chapter_outline, compose, evaluate_cut_at, layout, resolve_presentation,
     take_for, validate_cut,
 };
 pub use constants::{
-    CANVAS_HEIGHT, CANVAS_WIDTH, COMPRESSION_RATE, FPS, TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION,
-    TEXT_LIMIT_CHAPTER_SUBTITLE, TEXT_LIMIT_CHAPTER_TITLE, TICKS_PER_FRAME, TICKS_PER_MS,
+    CANVAS_HEIGHT, CANVAS_WIDTH, COMPRESSION_RATE, COMPRESSION_RATES, FPS, TEXT_LIMIT_BOUNDARY,
+    TEXT_LIMIT_CAPTION, TEXT_LIMIT_CHAPTER_SUBTITLE, TEXT_LIMIT_CHAPTER_TITLE, TICKS_PER_FRAME,
+    TICKS_PER_MS, format_speed_rate, ticks_per_compressed_ms,
 };
 pub use cut::{
     AnchorSpan, CaptionSpan, ChapterCard, Clip, CompressionSpan, CutManifest, Interval,
