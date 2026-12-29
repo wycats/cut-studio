@@ -13,8 +13,10 @@ import type { StudioStore } from '../../state/store.ts';
 
 function boundaryLabel(clip: Clip, take: Take, { track, index }: IntervalSelection, edge: Edge, limit: number): string {
   const start = edge === 'startMs';
-  const neighbor = start ? clip[track][index - 1]?.endMs : clip[track][index + 1]?.startMs;
-  if (neighbor === limit) return 'Adjacent bar';
+  if (track !== 'spotlights') {
+    const neighbor = start ? clip[track][index - 1]?.endMs : clip[track][index + 1]?.startMs;
+    if (neighbor === limit) return 'Adjacent bar';
+  }
   if (track === 'compression' && take.policy?.pacing === 'strict') return 'Speed limited to eligible latency';
 
   return start ? 'Start of take' : 'End of take';
@@ -72,6 +74,7 @@ export function attachTrimHandle(
     const protectedSpans = store.derived.activeClip.protectedWindows;
     const unit = total / rail.clientWidth;
     const stops = takeMarkers(take).map(pin => pin.at).filter(t => t >= lower && t <= upper);
+    let currentSelection = selection;
     rail.classList.add('trimming');
 
     rail.onpointermove = move => {
@@ -91,7 +94,7 @@ export function attachTrimHandle(
       const nextSpan = start
         ? { startMs: ms, endMs: item.endMs }
         : { startMs: item.startMs, endMs: ms };
-      const overridden = selection.track === 'compression'
+      const overridden = currentSelection.track === 'compression'
         ? overriddenRealtimeReasons(nextSpan, protectedSpans)
         : [];
 
@@ -107,7 +110,10 @@ export function attachTrimHandle(
       }
 
       store.setTrimFeedback(message);
-      if (!missing) store.trim(selection, edge, ms);
+      if (!missing) {
+        const updated = store.trim(currentSelection, edge, ms);
+        if (updated) currentSelection = updated;
+      }
     };
 
     rail.onlostpointercapture = () => {

@@ -130,8 +130,8 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       const sel = store.session.selection;
       if (!sel || sel.track === 'opening') return;
       const ms = Math.round(input(prop).valueAsNumber * 1000);
-      if (Number.isFinite(ms)) store.trim(sel, prop, ms);
-      input(prop).value = seconds(selectedItem(store.derived.activeClip.clip, sel)[prop]);
+      const active = (Number.isFinite(ms) ? store.trim(sel, prop, ms) : null) ?? sel;
+      input(prop).value = seconds(selectedItem(store.derived.activeClip.clip, active)[prop]);
     };
   }
 
@@ -338,6 +338,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       }
       pillSwitch.checked = Boolean(presentation.boundary);
       ringsSwitch.checked = clip.pressRings;
+      element('rings-row').hidden = take.media.kind === 'still';
       stillDurationRow.hidden = take.media.kind !== 'still';
       if (take.media.kind === 'still' && focused !== stillDurationInput) {
         stillDurationInput.value = seconds(duration);

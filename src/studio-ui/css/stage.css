@@ -91,10 +91,16 @@ body:not([data-tool]) #targets, :host(:not([data-tool])) #targets { pointer-even
   field-sizing: content;
   text-rendering: geometricPrecision;
   min-width: 1em;
+  padding: 0 0.25em;
   border-radius: 0.2em;
   outline: 1px solid var(--accent);
   outline-offset: 1px;
   caret-color: var(--accent);
+}
+
+#stage-text::placeholder {
+  color: var(--ink);
+  opacity: 0.42;
 }
 
 /* Tool-mode region buttons */

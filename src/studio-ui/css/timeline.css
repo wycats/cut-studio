@@ -217,12 +217,33 @@
   background: var(--line);
 }
 
-#frames > * {
+#frames > canvas {
   flex: 1 1 0;
   min-width: 0;
   height: 100%;
   object-fit: cover;
   background: var(--well);
+}
+
+#frames > .still-thumb {
+  flex: none;
+  height: 100%;
+  width: auto;
+  object-fit: contain;
+  background: var(--well);
+}
+
+#frames > .still-hold {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      #ffffff06 0 1px,
+      transparent 1px 7px
+    ),
+    var(--well);
 }
 
 #opening {

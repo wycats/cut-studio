@@ -387,16 +387,32 @@ export class StudioStore {
     );
   }
 
-  trim(selection: IntervalSelection, edge: Edge, ms: number): boolean {
+  trim(selection: IntervalSelection, edge: Edge, ms: number): IntervalSelection | null {
     const item = selectedItem(this.currentDerived.activeClip.clip, selection);
-    if (item[edge] === ms) return true;
+    if (item[edge] === ms) return selection;
 
-    return this.editClip(
+    let nextIndex = selection.index;
+    const ok = this.editClip(
       clip => {
-        selectedItem(clip, selection)[edge] = ms;
+        if (selection.track === 'spotlights') {
+          const spotlight = clip.spotlights[selection.index];
+          expect(spotlight, 'Missing selected spotlight');
+          spotlight[edge] = ms;
+          clip.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+          nextIndex = clip.spotlights.indexOf(spotlight);
+        } else {
+          selectedItem(clip, selection)[edge] = ms;
+        }
       },
       { selection, edge, previewMs: edge === 'endMs' ? ms - 1 : ms },
     );
+    if (!ok) return null;
+    const resolved: IntervalSelection = { track: selection.track, index: nextIndex };
+    if (nextIndex !== selection.index) {
+      this.session.selection = resolved;
+      this.notify();
+    }
+    return resolved;
   }
 
   accelerate(span: Interval): boolean {

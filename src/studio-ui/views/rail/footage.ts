@@ -43,9 +43,13 @@ function sourceFrames(container: HTMLElement, mediaUrl: (pin: string) => string)
     }
     if (still) {
       const image = new Image();
+      image.className = 'still-thumb';
       image.src = src;
-      tiles.push(image);
-      container.replaceChildren(image);
+      image.style.aspectRatio = `${media.width} / ${media.height}`;
+      const hold = document.createElement('span');
+      hold.className = 'still-hold';
+      tiles.push(image, hold);
+      container.replaceChildren(image, hold);
       remember();
       return;
     }

@@ -64,15 +64,23 @@ export function mountTargeting(store: StudioStore) {
     const activeTrack = tool;
     const appendByDefault = isAppendingTarget(store.session.mode);
     function commitTarget(target: string, append: boolean) {
-      const next = { track: activeTrack, index } as const;
       const nextTarget = (append || appendByDefault) && existing ? addTarget(existing.target, target) : target;
       store.setTool(null);
-      store.editClip(
+      let nextIndex = index;
+      const inserted = { ...span, target: nextTarget };
+      const ok = store.editClip(
         draft => {
-          draft[activeTrack].splice(index, replacing ? 1 : 0, { ...span, target: nextTarget });
+          draft[activeTrack].splice(index, replacing ? 1 : 0, inserted);
+          if (activeTrack === 'spotlights') {
+            draft.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+            nextIndex = draft.spotlights.indexOf(inserted);
+          }
         },
-        { selection: next, edge: 'startMs' },
+        { selection: { track: activeTrack, index }, edge: 'startMs' },
       );
+      if (ok && nextIndex !== index) {
+        store.select({ track: activeTrack, index: nextIndex }, 'startMs', true);
+      }
     }
 
     const area = (r: Rect) => r.width * r.height;

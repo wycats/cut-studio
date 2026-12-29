@@ -138,6 +138,13 @@ export function mountTextFields(store: StudioStore) {
     if (lastEditingField !== draft.field) {
       lastEditingField = draft.field;
       editor.setAttribute('aria-label', `${stageFields[draft.field]} on stage`);
+      editor.placeholder = draft.field === 'chapter'
+        ? 'Chapter title…'
+        : draft.field === 'subtitle'
+          ? 'Subtitle…'
+          : draft.field === 'boundary'
+            ? 'Boundary…'
+            : 'Type caption…';
     }
     editor.hidden = false;
     positionEditor(draft.field, labels);
