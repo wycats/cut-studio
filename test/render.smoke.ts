@@ -388,8 +388,23 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     await page.locator('#change-target').click();
     await pinTarget(page, 'project');
     assert.equal(await page.locator('#add-punch').isVisible(), false);
+    assert.equal(await page.locator('#add-spotlight .action-label').isVisible(), true);
     await page.locator('#add-spotlight').click();
     assert.deepEqual(await spots.allTextContents(), ['review', 'project']);
+    assert.equal(await page.locator('#undo').getAttribute('title'), 'Undo Retarget spotlight (⌘/Ctrl+Z)');
+
+    await page.locator('#desk-prefs').click();
+    await page.locator('#desk-popover').waitFor({ state: 'visible' });
+    await page.getByLabel('Icons only').click();
+    await page.locator('#desk-prefs').click();
+    await pinTarget(page, 'confirm');
+    assert.equal(await page.locator('#add-spotlight .action-label').isVisible(), false);
+    assert.equal(await page.locator('#add-spotlight svg').isVisible(), true);
+    await page.locator('#change-target').click();
+    await pinTarget(page, 'confirm');
+    assert.equal(await page.locator('#add-spotlight .action-label').isVisible(), true);
+    await page.keyboard.press('Escape');
+
     await page.locator('#play').click();
     assert.equal(await hint.isVisible(), false);
     assert.equal(await page.locator('#candidate').isVisible(), false);

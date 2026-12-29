@@ -45,7 +45,7 @@ main {
 @media (max-width: 580px) {
   header {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) repeat(4, auto);
+    grid-template-columns: auto auto minmax(0, 1fr) repeat(5, auto);
     height: auto;
     min-height: var(--header);
     padding-block: 0.5rem;
@@ -61,7 +61,7 @@ main {
 }
 
 @media (max-width: 380px) {
-  header { grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); }
+  header { grid-template-columns: auto minmax(0, 1fr) repeat(5, auto); }
   header .mark { display: none; }
   #library, #save { padding-inline: 0.375rem; }
 }

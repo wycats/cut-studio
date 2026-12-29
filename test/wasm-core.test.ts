@@ -270,4 +270,47 @@ describe('single WASM core and StudioStore lifetime', () => {
     // Repeated dispose() is idempotent.
     storeB.dispose();
   });
+
+  it('tracks undo/redo labels, keeps playhead on cut-global Inset undo, and notes cross-clip jumps', async () => {
+    const sample = await loadSampleProject('undo-scope');
+    const firstClip = sample.project.cut.clips[0]!;
+    sample.project.cut.clips.push(structuredClone(firstClip));
+    const store = new StudioStore(sample.project, 'rev-undo');
+
+    try {
+      const clip2Start = store.derived.timeline.clips[1]!.offset + 400;
+
+      // Edit clip 1, then edit cut-global inset on clip 1, then move to clip 2.
+      expect(store.applyTarget('spotlights', 'confirm')).toBe(true);
+      expect(store.derived.undoLabel).toBe('Spotlight');
+
+      expect(store.setInset(85)).toBe(true);
+      expect(store.derived.undoLabel).toBe('Inset');
+
+      store.seek(clip2Start);
+      expect(store.derived.frame.clipIndex).toBe(1);
+
+      // Undoing cut-global Inset stays on clip 2 at the same playhead.
+      expect(store.undo()).toBe(true);
+      expect(store.derived.frame.clipIndex).toBe(1);
+      expect(store.derived.frame.outputMs).toBeCloseTo(clip2Start, 1);
+      expect(store.derived.statusText).toBe('Undid Inset');
+      expect(store.derived.redoLabel).toBe('Inset');
+      expect(store.derived.undoLabel).toBe('Spotlight');
+
+      // Redoing Inset also stays put.
+      expect(store.redo()).toBe(true);
+      expect(store.derived.frame.clipIndex).toBe(1);
+      expect(store.derived.statusText).toBe('Redid Inset');
+
+      // Undo Inset again, then undo Spotlight (which lives on clip 1) and verify cross-clip feedback.
+      expect(store.undo()).toBe(true);
+      expect(store.undo()).toBe(true);
+      expect(store.derived.frame.clipIndex).toBe(0);
+      expect(store.derived.statusText).toBe('Undid Spotlight · Clip 01');
+      expect(store.derived.redoLabel).toBe('Spotlight');
+    } finally {
+      store.dispose();
+    }
+  });
 });

@@ -46,6 +46,7 @@ export interface SessionState {
   edge: Edge;
   mode: Mode;
   errorStatus: string;
+  historyStatus: string;
   trimFeedback: string;
   textDraft: TextDraftState | null;
 }
@@ -64,6 +65,8 @@ export interface DerivedState {
   activeSelection: Selection | null;
   canUndo: boolean;
   canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
 }
 
 /**
@@ -135,7 +138,13 @@ function previewFrameAt(composition: Composition, outputMs: number): TimelineFra
 export function derive(
   doc: DocumentState,
   session: SessionState,
-  history: { canUndo: boolean; canRedo: boolean; inTransaction: boolean },
+  history: {
+    canUndo: boolean;
+    canRedo: boolean;
+    undoLabel: string | null;
+    redoLabel: string | null;
+    inTransaction: boolean;
+  },
   cache: CompositionCache,
 ): DerivedState {
   const composition = cache.get(session.textDraft?.previewCut ?? doc.cut, doc.takes);
@@ -174,7 +183,7 @@ export function derive(
 
   const dirty = JSON.stringify(doc.cut) !== doc.cleanCut;
   const statusText = session.errorStatus
-    || (doc.conflict ? doc.conflict.message : dirty ? 'Unsaved' : doc.cleanStatus);
+    || (doc.conflict ? doc.conflict.message : session.historyStatus || (dirty ? 'Unsaved' : doc.cleanStatus));
 
   return {
     composition,
@@ -191,6 +200,8 @@ export function derive(
     activeSelection: session.selection,
     canUndo: history.canUndo && !history.inTransaction,
     canRedo: history.canRedo && !history.inTransaction,
+    undoLabel: history.inTransaction ? null : history.undoLabel,
+    redoLabel: history.inTransaction ? null : history.redoLabel,
   };
 }
 

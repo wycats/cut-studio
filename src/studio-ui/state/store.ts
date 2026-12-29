@@ -28,10 +28,25 @@ import {
   type SaveConflict,
   type SessionState,
 } from './derive.ts';
-import { HistoryStack, type Edge, type HistorySnapshot, type IntervalSelection, type Selection } from './history.ts';
+import {
+  HistoryStack,
+  type Edge,
+  type HistoryEntry,
+  type HistoryMeta,
+  type HistorySnapshot,
+  type IntervalSelection,
+  type Selection,
+} from './history.ts';
 import { idleMode, type DragSource, type Mode, type TargetTrack } from './mode.ts';
 
 export type StoreListener = (derived: DerivedState, store: StudioStore) => void;
+
+const trackActionNoun: Record<IntervalSelection['track'], string> = {
+  captions: 'caption',
+  spotlights: 'spotlight',
+  punches: 'punch-in',
+  compression: 'speed',
+};
 
 function sortSpotlights(clip: Clip, selected: AnchorSpan): number {
   clip.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
@@ -41,6 +56,7 @@ function sortSpotlights(clip: Clip, selected: AnchorSpan): number {
 interface ActiveTransaction {
   before: HistorySnapshot;
   kind: 'drag' | 'text';
+  meta?: HistoryMeta;
 }
 
 export class StudioStore {
@@ -70,6 +86,7 @@ export class StudioStore {
       edge: 'startMs',
       mode: idleMode,
       errorStatus: '',
+      historyStatus: '',
       trimFeedback: '',
       textDraft: null,
     };
@@ -103,6 +120,8 @@ export class StudioStore {
       {
         canUndo: this.history.canUndo,
         canRedo: this.history.canRedo,
+        undoLabel: this.history.undoLabel,
+        redoLabel: this.history.redoLabel,
         inTransaction: this.transaction !== null,
       },
       this.compositionCache,
@@ -153,12 +172,14 @@ export class StudioStore {
     this.doc.cleanStatus = 'Saved';
     this.doc.conflict = null;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.notify();
   }
 
   setConflict(conflict: SaveConflict | null): void {
     this.doc.conflict = conflict;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.notify();
   }
 
@@ -174,22 +195,23 @@ export class StudioStore {
     this.doc.cleanStatus = statusLabel;
     this.doc.conflict = null;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.session.mode = idleMode;
     this.session.selection = null;
     this.session.textDraft = null;
     this.transaction = null;
-    this.history.remember(before, this.doc.cut);
+    this.history.remember(before, this.doc.cut, { label: statusLabel, scope: 'sequence' });
 
     const next = this.compute();
     this.session.outputMs = Math.min(this.session.outputMs, next.timeline.durationMs);
     this.notify();
   }
 
-  beginTransaction(source: DragSource): void {
+  beginTransaction(source: DragSource, meta?: HistoryMeta): void {
     if (this.session.textDraft) this.finishText(true);
     if (this.transaction) return;
 
-    this.transaction = { before: this.snapshot(), kind: 'drag' };
+    this.transaction = { before: this.snapshot(), kind: 'drag', ...(meta && { meta }) };
     this.session.mode = { kind: 'dragging', source };
     this.notify();
   }
@@ -197,12 +219,12 @@ export class StudioStore {
   endTransaction(): void {
     if (!this.transaction || this.transaction.kind !== 'drag') return;
 
-    const { before } = this.transaction;
+    const { before, meta } = this.transaction;
     this.transaction = null;
     this.session.mode = idleMode;
     this.session.trimFeedback = '';
     if (this.doc.cut !== before.cut) {
-      this.history.remember(before, this.doc.cut);
+      this.history.remember(before, this.doc.cut, meta);
     }
     this.notify();
   }
@@ -227,6 +249,7 @@ export class StudioStore {
     nextSelection: Selection | null,
     preserveMode = false,
     before = this.snapshot(),
+    meta?: HistoryMeta,
   ): boolean {
     if (!preserveMode) {
       this.session.mode = idleMode;
@@ -241,9 +264,12 @@ export class StudioStore {
       this.doc.cut = parsed;
       this.doc.conflict = null;
       this.session.errorStatus = '';
+      this.session.historyStatus = '';
       this.session.selection = nextSelection;
-      if (!this.transaction) {
-        this.history.remember(before, this.doc.cut);
+      if (this.transaction) {
+        if (meta && !this.transaction.meta) this.transaction.meta = meta;
+      } else {
+        this.history.remember(before, this.doc.cut, meta);
       }
       return true;
     } catch (error) {
@@ -262,6 +288,7 @@ export class StudioStore {
     const previousClipIndex = this.currentDerived.frame.clipIndex;
     const clamped = Math.max(0, Math.min(this.currentDerived.timeline.durationMs, outputMs));
     this.session.outputMs = clamped;
+    this.session.historyStatus = '';
     const nextFrame = this.currentDerived.composition.frameAt(clamped);
 
     if (nextFrame.clipIndex !== previousClipIndex) {
@@ -291,7 +318,7 @@ export class StudioStore {
     if (ms === chapter.durationMs) return true;
     return this.editClip(clip => {
       clip.chapter = { ...chapter, durationMs: ms };
-    }, { selection: { track: 'opening' } });
+    }, { selection: { track: 'opening' }, label: 'Opening length' });
   }
 
   changeTarget(): void {
@@ -322,7 +349,7 @@ export class StudioStore {
         const item = draft[track][replace];
         expect(item, 'Missing target interval');
         item.target = target;
-      }, { selection: { track, index: replace } });
+      }, { selection: { track, index: replace }, label: `Retarget ${trackActionNoun[track]}` });
     }
 
     const next = track === 'punches' ? clip.punches.find(item => item.startMs > startMs) : undefined;
@@ -332,12 +359,13 @@ export class StudioStore {
       const inserted = { startMs, endMs, target };
       draft[track].splice(selection.index, 0, inserted);
       if (track === 'spotlights') selection.index = sortSpotlights(draft, inserted);
-    }, { selection, edge: 'startMs' });
+    }, { selection, edge: 'startMs', label: track === 'spotlights' ? 'Spotlight' : 'Punch in' });
   }
 
   select(next: Selection | null, edge: Edge = 'startMs', seekToEdge = true): void {
     if (this.session.textDraft) this.finishText(true);
     if (this.session.mode.kind === 'retargeting') this.session.mode = idleMode;
+    this.session.historyStatus = '';
     if (!next) {
       this.session.selection = null;
       this.notify();
@@ -366,18 +394,24 @@ export class StudioStore {
 
   editClip(
     change: (clip: Clip) => void,
-    options: { selection?: Selection | null; previewMs?: number; edge?: Edge } = {},
+    options: { selection?: Selection | null; previewMs?: number; edge?: Edge; label?: string } = {},
   ): boolean {
     const clipIndex = this.currentDerived.frame.clipIndex;
     const nextSelection = options.selection !== undefined ? options.selection : this.session.selection;
     const preserveMode = this.transaction !== null;
     if (options.edge) this.session.edge = options.edge;
 
-    const ok = this.commitCut(draft => {
-      const clip = draft.clips[clipIndex];
-      expect(clip, 'Missing edited clip');
-      change(clip);
-    }, nextSelection, preserveMode);
+    const ok = this.commitCut(
+      draft => {
+        const clip = draft.clips[clipIndex];
+        expect(clip, 'Missing edited clip');
+        change(clip);
+      },
+      nextSelection,
+      preserveMode,
+      this.snapshot(),
+      options.label ? { label: options.label, scope: 'clip' } : undefined,
+    );
     if (!ok) return false;
 
     const recomputed = this.compute();
@@ -393,9 +427,15 @@ export class StudioStore {
   }
 
   setInset(percent: number): boolean {
-    const ok = this.commitCut(draft => {
-      draft.inset = percent / 100;
-    }, this.session.selection, this.transaction !== null);
+    const ok = this.commitCut(
+      draft => {
+        draft.inset = percent / 100;
+      },
+      this.session.selection,
+      this.transaction !== null,
+      this.snapshot(),
+      { label: 'Inset', scope: 'cut' },
+    );
     if (!ok) return false;
 
     this.notify();
@@ -411,7 +451,7 @@ export class StudioStore {
       clip => {
         resizeStillClip(clip, durationMs);
       },
-      { previewMs: clampedPreview },
+      { previewMs: clampedPreview, label: 'Still duration' },
     );
   }
 
@@ -431,7 +471,12 @@ export class StudioStore {
           selectedItem(clip, selection)[edge] = ms;
         }
       },
-      { selection: resolved, edge, previewMs: edge === 'endMs' ? ms - 1 : ms },
+      {
+        selection: resolved,
+        edge,
+        previewMs: edge === 'endMs' ? ms - 1 : ms,
+        label: `Trim ${trackActionNoun[selection.track]}`,
+      },
     );
     return ok ? resolved : null;
   }
@@ -444,7 +489,7 @@ export class StudioStore {
       clip => {
         clip.compression.splice(index, 0, { ...span, rate: compressionRate });
       },
-      { selection: next, edge: 'startMs' },
+      { selection: next, edge: 'startMs', label: 'Speed' },
     );
     if (changed) {
       this.select(next, 'startMs', true);
@@ -465,20 +510,20 @@ export class StudioStore {
     if (selection.track === 'opening') {
       return this.editClip(clip => {
         delete clip.chapter;
-      }, { selection: null, previewMs: 0 });
+      }, { selection: null, previewMs: 0, label: 'Delete opening card' });
     }
     const { track, index } = selection;
     return this.editClip(clip => {
       clip[track].splice(index, 1);
-    }, { selection: null });
+    }, { selection: null, label: `Delete ${trackActionNoun[track]}` });
   }
 
-  editSequence(change: (clips: Clip[]) => void, activeIndex: number, localMs = 0): boolean {
+  editSequence(change: (clips: Clip[]) => void, activeIndex: number, localMs = 0, label = 'Sequence'): boolean {
     if (this.session.textDraft) this.finishText(true);
 
     const ok = this.commitCut(({ clips }) => {
       change(clips);
-    }, null);
+    }, null, false, this.snapshot(), { label, scope: 'sequence' });
     if (!ok) return false;
 
     this.session.mode = idleMode;
@@ -498,7 +543,7 @@ export class StudioStore {
     const localMs = index === active
       ? 0
       : this.currentDerived.frame.outputMs - this.currentDerived.activeClip.offset;
-    return this.editSequence(clips => clips.splice(index, 1), next, localMs);
+    return this.editSequence(clips => clips.splice(index, 1), next, localMs, 'Remove clip');
   }
 
   reorderClip(from: number, to: number): boolean {
@@ -508,7 +553,7 @@ export class StudioStore {
       const [moved] = clips.splice(from, 1);
       expect(moved, 'Missing dragged clip');
       clips.splice(to, 0, moved);
-    }, to);
+    }, to, 0, 'Move clip');
   }
 
   addTakeClip(pin: string, take: Take, clip: Clip, edge?: number): boolean {
@@ -518,6 +563,7 @@ export class StudioStore {
       clips => clips.splice(index, 0, clip),
       index,
       settledOpeningTime(clip),
+      'Add clip',
     );
   }
 
@@ -650,11 +696,14 @@ export class StudioStore {
     let committed = false;
     if (commit && (trimmed || draft.field === 'subtitle')) {
       if (!trimmed && draft.clip.chapter) delete draft.clip.chapter.subtitle;
+      const label = draft.field === 'caption' ? 'Caption'
+        : draft.field === 'boundary' ? 'Boundary'
+          : 'Opening card';
       const ok = this.commitCut(cutDraft => {
         const clip = cutDraft.clips[draft.clipIndex];
         expect(clip, 'Missing edited clip');
         Object.assign(clip, draft.clip);
-      }, nextSelection, false, tx.before);
+      }, nextSelection, false, tx.before, { label, scope: 'clip' });
       if (ok) {
         committed = true;
         if (draft.field === 'caption') this.session.edge = 'startMs';
@@ -669,32 +718,46 @@ export class StudioStore {
   undo(): boolean {
     if (this.transaction) return false;
 
-    const state = this.history.undo(this.snapshot());
-    if (!state) return false;
+    const entry = this.history.undo(this.snapshot());
+    if (!entry) return false;
 
-    this.applySnapshot(state);
+    this.applyHistory(entry, 'Undid');
     return true;
   }
 
   redo(): boolean {
     if (this.transaction) return false;
 
-    const state = this.history.redo(this.snapshot());
-    if (!state) return false;
+    const entry = this.history.redo(this.snapshot());
+    if (!entry) return false;
 
-    this.applySnapshot(state);
+    this.applyHistory(entry, 'Redid');
     return true;
   }
 
-  private applySnapshot(state: HistorySnapshot): void {
-    this.doc.cut = state.cut;
+  private applyHistory(entry: HistoryEntry, verb: 'Undid' | 'Redid'): void {
+    const previousClipIndex = this.currentDerived.frame.clipIndex;
+    const { snapshot, label, scope } = entry;
+    this.doc.cut = snapshot.cut;
     this.doc.conflict = null;
     this.session.errorStatus = '';
     this.session.mode = idleMode;
     this.session.textDraft = null;
-    this.session.outputMs = state.outputMs;
-    this.session.selection = state.selection;
-    this.session.edge = state.edge;
+
+    if (scope === 'cut') {
+      const next = this.compute();
+      this.session.outputMs = Math.min(this.session.outputMs, next.timeline.durationMs);
+      this.session.historyStatus = `${verb} ${label}`;
+    } else {
+      this.session.outputMs = snapshot.outputMs;
+      this.session.selection = snapshot.selection;
+      this.session.edge = snapshot.edge;
+      const nextClipIndex = this.compute().frame.clipIndex;
+      this.session.historyStatus = nextClipIndex !== previousClipIndex
+        ? `${verb} ${label} · Clip ${String(nextClipIndex + 1).padStart(2, '0')}`
+        : '';
+    }
+
     this.notify();
   }
 }

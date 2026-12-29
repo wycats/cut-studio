@@ -181,8 +181,30 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
-#target-actions button { background: var(--control); border-radius: 0; }
+#target-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  background: var(--control);
+  border-radius: 0;
+}
+#target-actions svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  color: var(--color);
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+#targets[data-stage-actions=icons] #target-actions:not(.retargeting) .action-label { display: none; }
+#targets[data-stage-actions=icons] #target-actions:not(.retargeting) :is(#add-spotlight, #add-punch) {
+  padding-inline: 0.4375rem;
+}
 #target-actions button:disabled { color: var(--muted); }
+#target-actions button:disabled svg { opacity: 0.45; }
 #target-actions button:is(:hover, :focus-visible):enabled {
   background: var(--surface-raised);
   color: var(--color, var(--text));

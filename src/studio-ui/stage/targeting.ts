@@ -18,6 +18,8 @@ export function mountTargeting(store: StudioStore) {
   const actions = element('target-actions');
   const spot = element<HTMLButtonElement>('add-spotlight');
   const punch = element<HTMLButtonElement>('add-punch');
+  const spotLabel = spot.querySelector<HTMLElement>('.action-label')!;
+  const punchLabel = punch.querySelector<HTMLElement>('.action-label')!;
   const symbol = element('select-symbol');
   const code = createCodeRangeController(surface, store);
   const picker = mountTargetBrowser(target => show(target, 'preview'), target => {
@@ -120,14 +122,21 @@ export function mountTargeting(store: StudioStore) {
     const scope = mode.kind === 'retargeting' ? mode.track : null;
     const { clip, take } = derived.activeClip;
     const camera = intervalAtPlayhead(clip.punches, derived.frame.sourceMs)?.item;
+    const spotText = scope === 'spotlights' ? 'Retarget spotlight' : 'Spotlight';
     spot.hidden = scope === 'punches';
-    spot.textContent = scope === 'spotlights' ? 'Retarget spotlight' : 'Spotlight';
+    spotLabel.textContent = spotText;
+    spot.setAttribute('aria-label', spotText);
+    spot.title = spotText;
+    const punchText = camera || scope === 'punches' ? 'Retarget punch-in' : 'Punch in';
     punch.hidden = scope === 'spotlights';
-    punch.textContent = camera || scope === 'punches' ? 'Retarget punch-in' : 'Punch in';
-    punch.title = !scope && camera && Array.isArray(camera.target)
+    punchLabel.textContent = punchText;
+    punch.setAttribute('aria-label', punchText);
+    const punchReason = !scope && camera && Array.isArray(camera.target)
       ? 'Select this multi-target punch-in and use Change target in the Inspector'
       : camera && !targetBoxAt(take, target, camera.startMs) ? 'Not tracked at the start of this punch-in' : '';
-    punch.disabled = Boolean(punch.title);
+    punch.disabled = Boolean(punchReason);
+    punch.title = punchReason || punchText;
+    actions.classList.toggle('retargeting', Boolean(scope));
     actions.hidden = !pinned;
     position();
     if (intent === 'hover') {

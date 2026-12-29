@@ -68,7 +68,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       store.editClip(clip => {
         const span = clip.compression[sel.index];
         if (span) span.rate = rate;
-      });
+      }, { label: 'Speed rate' });
     };
     label.append(radio, formatSpeedRate(rate));
     rates.append(label);
@@ -116,7 +116,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
     store.editClip(clip => {
       const item = selectedItem(clip, sel);
       if ('target' in item) item.target = target;
-    });
+    }, { label: 'Code lines' });
   }
 
   codeStartInput.onchange = commitCodeLines;
@@ -135,7 +135,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
 
   insetInput.oninput = () => {
     const value = insetInput.valueAsNumber;
-    if (!store.inTransaction) store.beginTransaction('inset');
+    if (!store.inTransaction) store.beginTransaction('inset', { label: 'Inset', scope: 'cut' });
     store.setInset(value);
   };
   insetInput.onchange = () => store.endTransaction();
@@ -152,12 +152,12 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
     tile.style.setProperty('--ink', palettes[tint].ink);
     tile.onclick = () => store.editClip(clip => {
       clip.tint = tint;
-    });
+    }, { label: 'Tint' });
   }
 
   ringsSwitch.onchange = () => store.editClip(clip => {
     clip.pressRings = ringsSwitch.checked;
-  });
+  }, { label: 'Press rings' });
 
   stillDurationInput.onchange = () => {
     const durationMs = Math.round(stillDurationInput.valueAsNumber * 1000);
@@ -172,11 +172,11 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
 
   pillSwitch.onchange = () => store.editClip(clip => {
     clip.boundary = pillSwitch.checked ? boundaryInput.value.trim() || 'Draft' : null;
-  });
+  }, { label: 'Boundary' });
 
   boundaryInput.onchange = () => store.editClip(clip => {
     clip.boundary = boundaryInput.value || null;
-  });
+  }, { label: 'Boundary' });
 
   function updateAnchors(stops: SnapStop[], atMs: number, edgeLabel: string) {
     anchorsEl.setAttribute('aria-label', edgeLabel);
@@ -252,7 +252,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
           if ('target' in targetItem) {
             targetItem.target = target;
           }
-        });
+        }, { label: 'Code target' });
       };
       btn.dataset.target = target;
       btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine}`;

@@ -230,7 +230,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
         inlineSelection = currentSel;
         inlinePane = currentRange.pane;
         inlineFixedLine = edge === 'start' ? currentRange.endLine : currentRange.startLine;
-        store.beginTransaction('code');
+        store.beginTransaction('code', { label: 'Code lines' });
         grid.setPointerCapture(event.pointerId);
         applyLineEdge(hit.line);
       }
@@ -248,7 +248,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
             const draftItem = selectedItem(draft, selCopy);
             if ('target' in draftItem) draftItem.target = nextTarget;
           },
-          { selection: selCopy },
+          { selection: selCopy, label: 'Code lines' },
         );
       }
 
