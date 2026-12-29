@@ -16,6 +16,8 @@
     <symbol id="speed" viewBox="0 0 24 24"><path d="m4 5 8 7-8 7zm9 0 8 7-8 7z"/></symbol>
     <symbol id="press" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="surface-region" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></symbol>
+    <symbol id="surface-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-5 2 2-12"/></symbol>
   </svg>
   <header>
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h11L6 20H2zm20 0h-4l-7 16h11z"/></svg>
@@ -65,6 +67,15 @@
       <div><dt>Esc</dt><dd>Dismiss / Clear</dd></div>
     </dl>
   </div>
+  <div id="target-kind-help" popover>
+    <div class="surface-head">
+      <span id="target-kind-icon" class="surface-badge" aria-hidden="true"><svg><use href="#surface-region"/></svg></span>
+      <strong id="target-kind-title"></strong>
+      <span id="target-kind-subject"></span>
+    </div>
+    <p id="target-kind-detail"></p>
+    <p id="target-kind-limit" class="surface-limit" hidden></p>
+  </div>
   <main>
     <section id="library-panel" aria-label="Media bin" hidden>
       <h2>Recorded takes</h2>
@@ -87,7 +98,10 @@
           <div id="targets">
             <div id="target-surface"></div>
             <div id="candidate" role="group" tabindex="-1" hidden>
-              <span id="target-name"></span>
+              <div id="target-tag">
+                <button id="target-kind" type="button" popovertarget="target-kind-help" aria-label="Surface enrichment"><svg aria-hidden="true"><use href="#surface-region"/></svg></button>
+                <span id="target-name"></span>
+              </div>
               <div id="target-actions" hidden>
                 <button id="select-symbol" hidden></button>
                 <button id="add-spotlight" data-track="spotlights"><svg aria-hidden="true"><use href="#spot"/></svg><span class="action-label">Spotlight</span></button>

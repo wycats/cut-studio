@@ -13,22 +13,31 @@ export function mountTargetBrowser(preview: (target: string) => void, pin: (targ
 
   function open(regions: readonly string[], panes: readonly CodePaneEntry[]) {
     const choices: HTMLButtonElement[] = [];
-    function choice(name: string, target: string) {
-      const item = button(browser, name, () => pin(target));
+    function choice(name: string, target: string, kind: 'region' | 'code') {
+      const item = button(browser, '', () => pin(target));
+      item.dataset.kind = kind;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', kind === 'code' ? '#surface-code' : '#surface-region');
+      svg.append(use);
+      const text = document.createElement('span');
+      text.textContent = name;
+      item.append(svg, text);
       item.onfocus = () => preview(target);
       item.onpointerenter = event => {
         if (event.pointerType === 'mouse') item.focus({ preventScroll: true });
       };
       choices.push(item);
     }
-    for (const region of regions) choice(region, region);
+    for (const region of regions) choice(region, region, 'region');
     for (const { id, surface } of panes) {
       const first = surface.lines[0]?.line;
       const last = surface.lines.at(-1)?.line;
       if (!first || !last) continue;
       const range = (from: number, to: number) => formatLineTarget(from, to, undefined, undefined, id);
       const pane = id ? `${id} · ${surface.file}` : surface.file;
-      choice(pane, range(first, last));
+      choice(pane, range(first, last), 'code');
       const form = document.createElement('form');
       form.className = 'code-lines';
       function field(label: string) {
@@ -61,7 +70,7 @@ export function mountTargetBrowser(preview: (target: string) => void, pin: (targ
       };
       browser.append(form);
       for (const symbol of surface.symbols) {
-        choice(`${symbol.name} · L${symbol.startLine}–${symbol.endLine}`, range(symbol.startLine, symbol.endLine));
+        choice(`${symbol.name} · L${symbol.startLine}–${symbol.endLine}`, range(symbol.startLine, symbol.endLine), 'code');
       }
     }
     browser.onkeydown = event => {

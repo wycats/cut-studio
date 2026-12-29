@@ -400,6 +400,13 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     await pinTarget(page, 'confirm');
     assert.equal(await page.locator('#add-spotlight .action-label').isVisible(), false);
     assert.equal(await page.locator('#add-spotlight svg').isVisible(), true);
+    assert.equal(await page.locator('#target-kind').getAttribute('data-kind'), 'region');
+    await page.locator('#target-kind').click();
+    await page.locator('#target-kind-help').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#target-kind-title').textContent(), 'Region box');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#target-kind-help').isVisible(), false);
+    assert.equal(await page.locator('#candidate').isVisible(), true);
     await page.locator('#change-target').click();
     await pinTarget(page, 'confirm');
     assert.equal(await page.locator('#add-spotlight .action-label').isVisible(), true);
@@ -992,6 +999,11 @@ test('supports code-range spotlighting via Stage drag, symbol picker, inline dra
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up('Alt');
+    assert.equal(await page.locator('#target-kind').getAttribute('data-kind'), 'code');
+    await page.locator('#target-kind').click();
+    await page.locator('#target-kind-help').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#target-kind-title').textContent(), 'Code surface');
+    await page.locator('#target-kind').click();
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
     assert.equal(await page.locator('#select-symbol').textContent(), 'compute');
     await page.locator('#add-spotlight').click();

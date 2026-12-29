@@ -14,6 +14,16 @@ export function mountTargeting(store: StudioStore) {
   const full = element('full-take');
   const cancel = element('cancel-target');
   const candidate = element('candidate');
+  const tag = element('target-tag');
+  const kindBtn = element<HTMLButtonElement>('target-kind');
+  const kindUse = kindBtn.querySelector('use')!;
+  const kindHelp = element('target-kind-help');
+  const kindHelpIcon = element('target-kind-icon');
+  const kindHelpUse = kindHelpIcon.querySelector('use')!;
+  const kindHelpTitle = element('target-kind-title');
+  const kindHelpSubject = element('target-kind-subject');
+  const kindHelpDetail = element('target-kind-detail');
+  const kindHelpLimit = element('target-kind-limit');
   const label = element('target-name');
   const actions = element('target-actions');
   const spot = element<HTMLButtonElement>('add-spotlight');
@@ -36,9 +46,14 @@ export function mountTargeting(store: StudioStore) {
   let previous: DerivedState | undefined;
   let previousMode = store.session.mode;
 
+  function closeKindHelp() {
+    if (kindHelp.matches(':popover-open')) kindHelp.hidePopover();
+  }
+
   function clear() {
     window.clearTimeout(timer);
     window.clearTimeout(departure);
+    closeKindHelp();
     current = undefined;
     pinned = false;
     const focused = activeElement();
@@ -54,6 +69,11 @@ export function mountTargeting(store: StudioStore) {
   }
 
   function dismiss() {
+    if (kindHelp.matches(':popover-open')) {
+      closeKindHelp();
+      kindBtn.focus({ preventScroll: true });
+      return true;
+    }
     const { mode } = store.session;
     if (!browser.hidden || code.selecting || (current && mode.kind !== 'retargeting')) {
       const restore = !browser.hidden || candidate.contains(activeElement());
@@ -79,8 +99,8 @@ export function mountTargeting(store: StudioStore) {
     const above = bottom + actions.offsetHeight > limit && top >= actions.offsetHeight;
     actions.style.left = clampX(actions);
     actions.style.top = `${above ? top - actions.offsetHeight : Math.min(bottom, limit - actions.offsetHeight)}px`;
-    label.style.left = clampX(label);
-    label.style.top = `${above ? Math.min(bottom, height - label.offsetHeight) : Math.max(0, top - label.offsetHeight)}px`;
+    tag.style.left = clampX(tag);
+    tag.style.top = `${above ? Math.min(bottom, limit - tag.offsetHeight) : Math.max(0, top - tag.offsetHeight)}px`;
   }
   const resize = new ResizeObserver(position);
   resize.observe(stage);
@@ -89,14 +109,16 @@ export function mountTargeting(store: StudioStore) {
     window.clearTimeout(departure);
     if (pinned || !browser.hidden || current?.target === target) return;
     const change = () => target ? show(target, 'hover') : clear();
-    // A diagonal path to a wide strip can briefly cross another region or line.
-    if (!actions.hidden) {
-      const strip = actions.getBoundingClientRect();
-      if (event.clientX >= strip.left && event.clientX <= strip.right &&
-        event.clientY >= strip.top - strip.height && event.clientY <= strip.bottom + strip.height) {
-        departure = window.setTimeout(change, 100);
-        return;
-      }
+    // A diagonal path to the action strip or enrichment badge can briefly cross another region or line.
+    const within = (node: HTMLElement) => {
+      if (node.hidden) return false;
+      const strip = node.getBoundingClientRect();
+      return event.clientX >= strip.left && event.clientX <= strip.right &&
+        event.clientY >= strip.top - strip.height && event.clientY <= strip.bottom + strip.height;
+    };
+    if (within(actions) || within(tag)) {
+      departure = window.setTimeout(change, 100);
+      return;
     }
     change();
   }
@@ -110,6 +132,20 @@ export function mountTargeting(store: StudioStore) {
     candidate.hidden = false;
     candidate.setAttribute('aria-label', current.name);
     label.textContent = current.bounds ? current.name : `${current.name} · Outside punch-in`;
+    const { enrichment } = current;
+    const iconHref = enrichment.kind === 'code' ? '#surface-code' : '#surface-region';
+    kindBtn.dataset.kind = enrichment.kind;
+    kindUse.setAttribute('href', iconHref);
+    const kindLabel = `${enrichment.title} · About this surface`;
+    kindBtn.setAttribute('aria-label', kindLabel);
+    kindBtn.title = kindLabel;
+    kindHelpIcon.dataset.kind = enrichment.kind;
+    kindHelpUse.setAttribute('href', iconHref);
+    kindHelpTitle.textContent = enrichment.title;
+    kindHelpSubject.textContent = enrichment.subject;
+    kindHelpDetail.textContent = enrichment.detail;
+    kindHelpLimit.textContent = enrichment.limit ?? '';
+    kindHelpLimit.hidden = !enrichment.limit;
     for (const box of current.boxes) {
       const outline = document.createElement('div');
       outline.className = 'target-outline';
@@ -160,6 +196,12 @@ export function mountTargeting(store: StudioStore) {
     candidate.focus({ preventScroll: true });
   };
   actions.onpointerenter = () => window.clearTimeout(departure);
+  tag.onpointerenter = () => window.clearTimeout(departure);
+  kindBtn.onclick = () => {
+    pinned = true;
+    actions.hidden = false;
+    position();
+  };
   actions.addEventListener('focusin', () => {
     window.clearTimeout(departure);
     pinned = true;
@@ -187,7 +229,7 @@ export function mountTargeting(store: StudioStore) {
   function outside(event: Event) {
     const path = event.composedPath();
     if (!path.includes(browser) && !path.includes(hint) && !browser.hidden) reset();
-    if (pinned && !path.includes(candidate) && !path.includes(stage)) clear();
+    if (pinned && !path.includes(candidate) && !path.includes(stage) && !path.includes(kindHelp)) clear();
   }
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('focusin', outside);
@@ -201,7 +243,7 @@ export function mountTargeting(store: StudioStore) {
   }
   stage.onpointermove = event => {
     if (!evidence || pinned || !browser.hidden || event.buttons || event.pointerType === 'touch') return;
-    if (!(event.target instanceof Element) || event.target.closest('#target-actions, .code-grid:not(.inline-code-grid)')) return;
+    if (!(event.target instanceof Element) || event.target.closest('#target-actions, #target-tag, .code-grid:not(.inline-code-grid)')) return;
     const blocked = event.target.closest('button, [role=button], .code-handle, textarea');
     hover(blocked ? undefined : regionAt(event), event);
   };
@@ -210,7 +252,7 @@ export function mountTargeting(store: StudioStore) {
   };
   stage.onpointerdown = event => {
     if (!evidence || !event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
-    if (event.target.closest('button, [role=button], .code-grid, textarea, #target-actions')) return;
+    if (event.target.closest('button, [role=button], .code-grid, textarea, #target-actions, #target-tag')) return;
     const target = regionAt(event);
     if (target) show(target, 'pin');
     else clear();

@@ -40,6 +40,14 @@ export function evidenceAt({ activeClip: { take }, stageView: view, canEditSourc
   return { regions, panes, summary: summary || empty };
 }
 
+export interface SurfaceEnrichment {
+  kind: 'region' | 'code';
+  title: string;
+  subject: string;
+  detail: string;
+  limit?: string;
+}
+
 export function candidateFor({ activeClip: { take }, stageView: view }: DerivedState, target: string) {
   const resolved = resolveTarget(take, target, view.sourceMs);
   if (!resolved) return;
@@ -52,7 +60,25 @@ export function candidateFor({ activeClip: { take }, stageView: view }: DerivedS
     .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0];
   const symbolTarget = symbol && formatLineTarget(symbol.startLine, symbol.endLine, undefined, undefined, range?.pane);
   const label = describeTarget(target, take.code);
-  const name = [surface && !range?.pane && surface.file.split('/').at(-1), label,
+  const fileName = surface ? surface.file.split('/').at(-1) ?? surface.file : undefined;
+  const name = [surface && !range?.pane && fileName, label,
     symbol && !label.includes(symbol.name) && symbol.name].filter(Boolean).join(' · ');
-  return { target, name, symbol, symbolTarget, boxes, bounds: clipped(resolved.bounds) };
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  const enrichment: SurfaceEnrichment = surface
+    ? {
+      kind: 'code',
+      title: 'Code surface',
+      subject: fileName ?? surface.file,
+      detail: surface.symbols.length
+        ? `${count(surface.lines.length, 'line')} · ${count(surface.symbols.length, 'symbol')} recorded. Drag across lines or words on Stage, or snap to a symbol.`
+        : `${count(surface.lines.length, 'line')} recorded. Drag across lines or words on Stage.`,
+    }
+    : {
+      kind: 'region',
+      title: 'Region box',
+      subject: label,
+      detail: 'Tracked as a bounding rectangle across recorded frames. Spotlight or punch in on the whole region.',
+      limit: 'Line and text selection is not recorded for this surface.',
+    };
+  return { target, name, symbol, symbolTarget, boxes, bounds: clipped(resolved.bounds), enrichment };
 }
