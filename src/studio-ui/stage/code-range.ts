@@ -22,7 +22,7 @@ import { enrichmentForCode, type SurfaceEnrichment } from './candidates.ts';
 
 export function createCodeRangeController(targets: HTMLElement, store: StudioStore) {
   let inlineGrid: HTMLDivElement | null = null;
-  let punchFrame: HTMLDivElement | null = null;
+  let selectionFrame: HTMLDivElement | null = null;
   let inlineDragEdge: 'start' | 'end' | null = null;
   let inlineFixedLine = 1;
   let inlinePane: string | undefined;
@@ -47,8 +47,8 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     inlinePane = undefined;
     inlineGrid?.remove();
     inlineGrid = null;
-    punchFrame?.remove();
-    punchFrame = null;
+    selectionFrame?.remove();
+    selectionFrame = null;
   }
 
   let drag: { grid: HTMLElement; pointerId: number } | undefined;
@@ -178,34 +178,30 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     if (!canInlineLines) {
       inlineGrid?.remove();
       inlineGrid = null;
-      if (sel.track !== 'punches') {
-        punchFrame?.remove();
-        punchFrame = null;
-        return;
-      }
       const resolved = resolveTarget(take, item.target, view.sourceMs);
       if (!resolved) {
-        punchFrame?.remove();
-        punchFrame = null;
+        selectionFrame?.remove();
+        selectionFrame = null;
         return;
       }
-      if (!punchFrame || !punchFrame.isConnected) {
-        punchFrame = document.createElement('div');
-        punchFrame.className = 'punch-frame';
-        punchFrame.dataset.track = 'punches';
+      if (!selectionFrame || !selectionFrame.isConnected) {
+        selectionFrame = document.createElement('div');
+        selectionFrame.className = 'selection-frame';
         const badge = document.createElement('span');
         badge.className = 'code-badge';
-        punchFrame.append(badge);
-        targets.append(punchFrame);
+        selectionFrame.append(badge);
+        targets.append(selectionFrame);
       }
-      place(punchFrame, project(resolved.bounds, take, view), canvas);
-      const badge = punchFrame.querySelector<HTMLElement>('.code-badge');
-      if (badge) badge.textContent = `Punch in · ${describeTarget(item.target, code)}`;
+      selectionFrame.dataset.track = sel.track;
+      place(selectionFrame, project(resolved.bounds, take, view), canvas);
+      const badge = selectionFrame.querySelector<HTMLElement>('.code-badge');
+      const prefix = sel.track === 'punches' ? 'Punch in' : 'Spotlight';
+      if (badge) badge.textContent = `${prefix} · ${describeTarget(item.target, code)}`;
       return;
     }
 
-    punchFrame?.remove();
-    punchFrame = null;
+    selectionFrame?.remove();
+    selectionFrame = null;
     const surface = codeSurfaceFor(code!, range!.pane)!;
 
     const firstLine = surface.lines[0];
@@ -340,7 +336,8 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     band.style.top = `${(projected.y - gridRegion.y) / gridRegion.height * 100}%`;
     band.style.height = `${projected.height / gridRegion.height * 100}%`;
     const targetText = describeTarget(item.target, code);
-    badge.textContent = sel.track === 'punches' ? `Punch in · ${targetText}` : targetText;
+    const prefix = sel.track === 'punches' ? 'Punch in' : 'Spotlight';
+    badge.textContent = `${prefix} · ${targetText}`;
   }
 
   return {

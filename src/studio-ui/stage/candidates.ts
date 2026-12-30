@@ -99,8 +99,10 @@ export function candidateFor({ activeClip: { take }, stageView: view }: DerivedS
   const boxes = resolved.regions.map(clipped).filter(box => box !== undefined);
   const range = parseLineTarget(target);
   const surface = range && codeSurfaceFor(take.code, range.pane);
+  const wholeLines = Boolean(range && range.startCol === undefined && range.endCol === undefined);
   const symbol = range && surface && surface.symbols
-    .filter(s => s.startLine <= range.startLine && s.endLine >= range.endLine)
+    .filter(s => s.startLine <= range.startLine && s.endLine >= range.endLine &&
+      !(wholeLines && s.startLine === range.startLine && s.endLine === range.endLine))
     .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0];
   const symbolTarget = symbol && formatLineTarget(symbol.startLine, symbol.endLine, undefined, undefined, range?.pane);
   const canExpandSymbol = Boolean(symbol && symbolTarget && symbolTarget !== target);
