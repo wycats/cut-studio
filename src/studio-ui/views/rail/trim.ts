@@ -18,6 +18,7 @@ import type { StudioStore } from '../../state/store.ts';
 
 export interface SnapStop extends TakeMarker {
   edge?: Edge;
+  siblingIndex?: number;
   disabled?: boolean;
 }
 
@@ -43,8 +44,8 @@ export function snapCells(
       if (index === selection.index) continue;
       const name = describeTarget(sibling.target, take.code);
       stops.push(
-        { at: sibling.startMs, name, label: `${name} · Start`, edge: 'startMs' },
-        { at: sibling.endMs, name, label: `${name} · End`, edge: 'endMs' },
+        { at: sibling.startMs, name, label: `${name} · Start`, edge: 'startMs', siblingIndex: index },
+        { at: sibling.endMs, name, label: `${name} · End`, edge: 'endMs', siblingIndex: index },
       );
     }
   }

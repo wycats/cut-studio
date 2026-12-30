@@ -493,32 +493,65 @@ aside .row svg { flex: none; }
 .seconds:hover, aside input:not([type]):enabled:hover { border-color: #505050; }
 
 #anchors:not(:empty) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px;
+  display: grid;
+  gap: 0.5rem;
   margin-top: 0.625rem;
 }
 
 #anchors:not(:empty)::before {
   content: attr(aria-label);
-  flex-basis: 100%;
-  margin-bottom: 0.25rem;
   color: var(--muted);
 }
 
-#anchors button {
-  flex: 1 0 5rem;
-  overflow-wrap: anywhere;
-  padding: 0.3125rem 0.125rem;
+.anchor-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
 }
 
-#anchors small { display: block; }
+.anchor-markers button {
+  flex: 1 0 4.5rem;
+  padding: 0.3125rem 0.375rem;
+}
 
-#anchors button:only-child {
+.anchor-markers button small { display: block; }
+
+.anchor-markers button:only-child {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding-inline: 0.5625rem;
 }
+
+.anchor-group {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.anchor-target {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anchor-edges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+
+.anchor-edges button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.anchor-edges button:only-child { grid-column: 1 / -1; }
 
 #anchors button:disabled small { color: inherit; }

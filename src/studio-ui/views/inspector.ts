@@ -181,23 +181,60 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
 
   function updateAnchors(stops: SnapStop[], atMs: number, edgeLabel: string) {
     anchorsEl.setAttribute('aria-label', edgeLabel);
-    const cells = Array.from(anchorsEl.querySelectorAll('button'));
-    for (const extra of cells.slice(stops.length)) extra.remove();
-    for (const [index, { name, label, at, edge, disabled }] of stops.entries()) {
-      const snap = cells[index] ?? document.createElement('button');
-      if (!cells[index]) anchorsEl.append(snap);
+    anchorsEl.replaceChildren();
+    if (!stops.length) return;
+
+    function createStopButton(stop: SnapStop, visibleLabel: string) {
+      const snap = document.createElement('button');
+      snap.type = 'button';
       snap.onclick = () => {
         const sel = store.session.selection;
-        if (sel && sel.track !== 'opening') store.trim(sel, store.session.edge, at);
+        if (sel && sel.track !== 'opening') store.trim(sel, store.session.edge, stop.at);
       };
+      const text = document.createElement('span');
+      text.textContent = visibleLabel;
       const timestamp = document.createElement('small');
-      timestamp.textContent = `${seconds(at)}s`;
-      snap.replaceChildren(label, timestamp);
-      snap.dataset.ms = String(at);
-      snap.disabled = Boolean(disabled);
-      snap.title = `${edgeLabel} to ${edge ? label : name} · ${timestamp.textContent}`;
+      timestamp.textContent = `${seconds(stop.at)}s`;
+      snap.append(text, timestamp);
+      snap.dataset.ms = String(stop.at);
+      snap.disabled = Boolean(stop.disabled);
+      snap.title = `${edgeLabel} to ${stop.edge ? stop.label : stop.name} · ${timestamp.textContent}`;
       snap.setAttribute('aria-label', snap.title);
-      snap.setAttribute('aria-pressed', String(at === atMs));
+      snap.setAttribute('aria-pressed', String(stop.at === atMs));
+      return snap;
+    }
+
+    const markers = stops.filter(stop => !stop.edge);
+    if (markers.length) {
+      const strip = document.createElement('div');
+      strip.className = 'anchor-markers';
+      for (const marker of markers) strip.append(createStopButton(marker, marker.label));
+      anchorsEl.append(strip);
+    }
+
+    const siblingGroups = new Map<number, { name: string; stops: SnapStop[] }>();
+    for (const stop of stops) {
+      if (!stop.edge) continue;
+      const key = stop.siblingIndex ?? -1;
+      const group = siblingGroups.get(key) ?? { name: stop.name, stops: [] };
+      group.stops.push(stop);
+      siblingGroups.set(key, group);
+    }
+
+    for (const { name, stops: groupStops } of siblingGroups.values()) {
+      const group = document.createElement('div');
+      group.className = 'anchor-group';
+      const heading = document.createElement('span');
+      heading.className = 'anchor-target';
+      heading.textContent = name;
+      heading.title = name;
+      const pair = document.createElement('div');
+      pair.className = 'anchor-edges';
+      for (const stop of groupStops) {
+        pair.append(createStopButton(stop, stop.edge === 'startMs' ? 'Start' : 'End'));
+      }
+      group.append(heading, pair);
+      anchorsEl.append(group);
     }
   }
 
