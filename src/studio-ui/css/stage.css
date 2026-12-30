@@ -2,7 +2,7 @@
 #monitor-tools, .monitor { grid-area: 1 / 1; }
 #monitor-tools {
   position: relative;
-  z-index: var(--z-pin);
+  z-index: calc(var(--z-pin) + 1);
   place-self: start center;
   display: flex;
   align-items: center;
@@ -61,8 +61,28 @@
 }
 #target-browser > button[data-kind=code] svg { color: var(--mint); }
 #target-browser > button > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+#target-browser > button .choice-range {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+#target-browser > button.nested-choice {
+  padding-inline-start: calc(0.5rem + var(--depth, 0) * 0.625rem);
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 0.25rem,
+    var(--border-subtle) 0.25rem calc(0.25rem + 1px),
+    transparent calc(0.25rem + 1px) 0.625rem
+  );
+  background-position: 0.5rem 0;
+  background-size: calc(var(--depth, 0) * 0.625rem) 100%;
+  background-repeat: no-repeat;
 }
 #target-browser > button:focus { background: var(--surface-raised); color: var(--text); }
 #target-browser .code-lines {
@@ -189,6 +209,13 @@
 }
 #candidate:has(#select-symbol:is(:hover, :focus-visible)) .symbol-preview-outline {
   opacity: 1;
+}
+.inspector-preview-outline {
+  border: 1px dashed var(--color, var(--mint));
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color, var(--mint)) 8%, transparent);
+  pointer-events: none;
+  z-index: var(--z-playhead);
 }
 #target-tag, #target-actions {
   position: absolute;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { initialClip, takeFor } from '../src/core/node.ts';
+import { buildSymbolTree, flattenSymbolTree } from '../src/studio-ui/symbol-tree.ts';
 import { packSpotlights } from '../src/studio-ui/views/rail/spotlights.ts';
 import { nearestSnapStop, snapCells } from '../src/studio-ui/views/rail/trim.ts';
 import { loadSampleProject } from './helpers.ts';
@@ -58,5 +59,44 @@ describe('Magnetic trims', () => {
     clip.punches = [clip.spotlights[1]!];
     const camera = snapCells(clip, take, { track: 'punches', index: 0 }, 'startMs');
     expect(camera.filter(stop => !stop.disabled).map(stop => stop.at)).toEqual([1500]);
+  });
+});
+
+describe('Nested symbol tree', () => {
+  it('derives containment hierarchy across shared edges and keeps identical ranges as siblings', () => {
+    const flat = buildSymbolTree([
+      { name: 'alpha', kind: 'function', startLine: 1, endLine: 5 },
+      { name: 'beta', kind: 'function', startLine: 6, endLine: 10 },
+    ]);
+    expect(flat.map(node => ({ name: node.symbol.name, depth: node.depth, children: node.children.length }))).toEqual([
+      { name: 'alpha', depth: 0, children: 0 },
+      { name: 'beta', depth: 0, children: 0 },
+    ]);
+
+    const nested = buildSymbolTree([
+      { name: 'defineChange', kind: 'declaration', startLine: 33, endLine: 77 },
+      { name: 'reads / write / target', kind: 'property', startLine: 36, endLine: 39 },
+      { name: 'targetId', kind: 'property', startLine: 41, endLine: 45 },
+      { name: 'plan', kind: 'method', startLine: 47, endLine: 77 },
+      { name: 'refuse / done', kind: 'branch', startLine: 47, endLine: 59 },
+      { name: 'propose', kind: 'call', startLine: 61, endLine: 76 },
+      { name: 'description', kind: 'property', startLine: 69, endLine: 75 },
+      { name: 'descriptionAlias', kind: 'property', startLine: 69, endLine: 75 },
+    ]);
+
+    expect(flattenSymbolTree(nested).map(node => ({
+      name: node.symbol.name,
+      depth: node.depth,
+      path: node.path.join(' › '),
+    }))).toEqual([
+      { name: 'defineChange', depth: 0, path: 'defineChange' },
+      { name: 'reads / write / target', depth: 1, path: 'defineChange › reads / write / target' },
+      { name: 'targetId', depth: 1, path: 'defineChange › targetId' },
+      { name: 'plan', depth: 1, path: 'defineChange › plan' },
+      { name: 'refuse / done', depth: 2, path: 'defineChange › plan › refuse / done' },
+      { name: 'propose', depth: 2, path: 'defineChange › plan › propose' },
+      { name: 'description', depth: 3, path: 'defineChange › plan › propose › description' },
+      { name: 'descriptionAlias', depth: 3, path: 'defineChange › plan › propose › descriptionAlias' },
+    ]);
   });
 });

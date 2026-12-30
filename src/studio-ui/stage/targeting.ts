@@ -105,8 +105,30 @@ export function mountTargeting(store: StudioStore) {
     for (const outline of Array.from(candidate.querySelectorAll('.target-outline, .symbol-preview-outline'))) outline.remove();
   }
 
+  function clearPreviewRange() {
+    for (const outline of Array.from(surface.querySelectorAll('.inspector-preview-outline'))) outline.remove();
+  }
+
+  function previewRange(target: string | null) {
+    clearPreviewRange();
+    if (!target) return;
+    const derived = store.derived;
+    if (!derived.canEditSource) return;
+    const info = candidateFor(derived, target);
+    if (!info) return;
+    const track = derived.activeSelection?.track;
+    for (const box of info.boxes) {
+      const outline = document.createElement('div');
+      outline.className = 'inspector-preview-outline';
+      if (track === 'spotlights' || track === 'punches') outline.dataset.track = track;
+      place(outline, box, canvas);
+      surface.append(outline);
+    }
+  }
+
   function reset() {
     closeKindHelp();
+    clearPreviewRange();
     picker.close();
     code.cancelDrag();
     clear();
@@ -370,5 +392,5 @@ export function mountTargeting(store: StudioStore) {
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('focusin', outside);
   }
-  return { update, dismiss, dispose };
+  return { update, dismiss, previewRange, dispose };
 }

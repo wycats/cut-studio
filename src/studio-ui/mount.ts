@@ -59,7 +59,7 @@ export async function mountStudio({ client, root, wasmUrl }: MountStudioOptions)
   const editCaption = () => stage.editText('caption');
   const footage = mountFootage(store, client.mediaUrl, () => stage.editText('chapter'));
   const lanes = mountLanes(store, editCaption);
-  const inspector = mountInspector(store, stage.editText);
+  const inspector = mountInspector(store, stage.editText, stage.previewTarget);
 
   const stopKeymap = setupKeymap({
     root,

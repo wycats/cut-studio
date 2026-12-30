@@ -20,10 +20,15 @@ import { trackNames, type StageField } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import { idleMode } from '../state/mode.ts';
 import { symbolIconId } from '../symbol-icons.ts';
+import { buildSymbolTree, type SymbolNode } from '../symbol-tree.ts';
 import { snapCells, type SnapStop } from './rail/trim.ts';
 import type { StudioStore } from '../state/store.ts';
 
-export function mountInspector(store: StudioStore, editText: (field: StageField) => void) {
+export function mountInspector(
+  store: StudioStore,
+  editText: (field: StageField) => void,
+  previewTarget?: (target: string | null) => void,
+) {
   const changeTarget = element('change-target');
   const deleteBtn = element<HTMLButtonElement>('delete');
   const selectionSection = element('selection');
@@ -84,6 +89,23 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
   let activePaneId: string | undefined;
   let renderedSymbolsPane: string | undefined = '__unset__';
   let lastSelectionKey = '';
+  let symbolBindings: Array<{
+    btn: HTMLButtonElement;
+    target: string;
+    startLine: number;
+    endLine: number;
+    ancestorButtons: HTMLButtonElement[];
+    ancestorScopes: HTMLElement[];
+    ownScope?: HTMLElement;
+  }> = [];
+
+  function clearHoverAncestry() {
+    for (const entry of symbolBindings) {
+      delete entry.btn.dataset.ancestorHover;
+      if (entry.ownScope) delete entry.ownScope.dataset.hoverPath;
+    }
+    previewTarget?.(null);
+  }
 
   changeTarget.onclick = () => {
     if (store.session.mode.kind === 'retargeting') store.setMode(idleMode);
@@ -262,38 +284,99 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
 
   function rebuildSymbols(take: Take, paneId: string | undefined) {
     renderedSymbolsPane = paneId;
+    clearHoverAncestry();
+    symbolBindings = [];
     codeSymbolsEl.replaceChildren();
     const surface = codeSurfaceFor(take.code, paneId);
     if (!surface) return;
 
-    for (const sym of surface.symbols) {
-      const target = formatLineTarget(sym.startLine, sym.endLine, undefined, undefined, paneId);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.classList.add('sym-icon');
-      svg.setAttribute('aria-hidden', 'true');
-      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-      use.setAttribute('href', `#${symbolIconId(sym.kind)}`);
-      svg.append(use);
-      const name = document.createElement('span');
-      name.textContent = sym.name;
-      btn.append(svg, name);
-      btn.onclick = () => {
-        const sel = store.session.selection;
-        if (!sel || sel.track === 'opening') return;
+    const roots = buildSymbolTree(surface.symbols);
 
-        store.editClip(draft => {
-          const targetItem = selectedItem(draft, sel);
-          if ('target' in targetItem) {
-            targetItem.target = target;
-          }
-        }, { label: 'Code target' });
-      };
-      btn.dataset.target = target;
-      btn.title = `${sym.kind} · L${sym.startLine}–${sym.endLine}`;
-      codeSymbolsEl.append(btn);
+    function renderLevel(
+      nodes: readonly SymbolNode[],
+      container: HTMLElement,
+      ancestorButtons: HTMLButtonElement[],
+      ancestorScopes: HTMLElement[],
+    ) {
+      for (const node of nodes) {
+        const { symbol: sym, path, children } = node;
+        const target = formatLineTarget(sym.startLine, sym.endLine, undefined, undefined, paneId);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.classList.add('sym-icon');
+        svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', `#${symbolIconId(sym.kind)}`);
+        svg.append(use);
+        const name = document.createElement('span');
+        name.textContent = sym.name;
+        btn.append(svg, name);
+
+        const ownAncestorButtons = [...ancestorButtons];
+        const ownAncestorScopes = [...ancestorScopes];
+        const highlightPath = () => {
+          clearHoverAncestry();
+          for (const ancestor of ownAncestorButtons) ancestor.dataset.ancestorHover = 'true';
+          for (const scope of ownAncestorScopes) scope.dataset.hoverPath = 'true';
+          previewTarget?.(target);
+        };
+        const restorePath = () => {
+          clearHoverAncestry();
+        };
+
+        btn.onpointerenter = highlightPath;
+        btn.onpointerleave = restorePath;
+        btn.onfocus = highlightPath;
+        btn.onblur = restorePath;
+        btn.onclick = () => {
+          const sel = store.session.selection;
+          if (!sel || sel.track === 'opening') return;
+
+          clearHoverAncestry();
+          store.editClip(draft => {
+            const targetItem = selectedItem(draft, sel);
+            if ('target' in targetItem) {
+              targetItem.target = target;
+            }
+          }, { label: 'Code target' });
+        };
+
+        btn.dataset.target = target;
+        const pathTitle = path.length > 1 ? `${path.join(' › ')}\n` : '';
+        btn.title = `${pathTitle}${sym.kind} · L${sym.startLine}–${sym.endLine}`;
+
+        let ownScope: HTMLElement | undefined;
+        if (children.length > 0) {
+          const branch = document.createElement('div');
+          branch.className = 'symbol-branch';
+          ownScope = document.createElement('div');
+          ownScope.className = 'symbol-scope';
+          branch.append(btn, ownScope);
+          container.append(branch);
+          renderLevel(
+            children,
+            ownScope,
+            [...ownAncestorButtons, btn],
+            [...ownAncestorScopes, ownScope],
+          );
+        } else {
+          container.append(btn);
+        }
+
+        symbolBindings.push({
+          btn,
+          target,
+          startLine: sym.startLine,
+          endLine: sym.endLine,
+          ancestorButtons: ownAncestorButtons,
+          ancestorScopes: ownAncestorScopes,
+          ...(ownScope && { ownScope }),
+        });
+      }
     }
+
+    renderLevel(roots, codeSymbolsEl, [], []);
   }
 
   return {
@@ -378,6 +461,7 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
         detailLabelEl.textContent = targets.length > 1 ? 'Targets' : firstRange ? 'Code' : 'Region';
         detailValueEl.textContent = describeTarget(item.target, take.code);
         codePickerEl.hidden = !take.code || !firstRange || changing;
+        if (codePickerEl.hidden) clearHoverAncestry();
         if (take.code && firstRange && !changing) {
           if (firstRange.pane !== activePaneId && codeSurfaceFor(take.code, firstRange.pane)) {
             activePaneId = firstRange.pane;
@@ -401,8 +485,36 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
           if (focused !== codeEndInput) {
             codeEndInput.value = activePaneRange ? String(activePaneRange.endLine) : '';
           }
-          for (const btn of Array.from(codeSymbolsEl.querySelectorAll<HTMLButtonElement>('button'))) {
-            btn.setAttribute('aria-pressed', String(targets.includes(btn.dataset.target ?? '')));
+          for (const entry of symbolBindings) {
+            if (entry.ownScope) delete entry.ownScope.dataset.selectedPath;
+          }
+          let matchedExact = false;
+          for (const entry of symbolBindings) {
+            const pressed = targets.includes(entry.target);
+            entry.btn.setAttribute('aria-pressed', String(pressed));
+            if (pressed) {
+              matchedExact = true;
+              for (const scope of entry.ancestorScopes) scope.dataset.selectedPath = 'true';
+            }
+          }
+          if (!matchedExact && activePaneRange) {
+            let enclosing: (typeof symbolBindings)[number] | undefined;
+            let smallestSpan = Number.POSITIVE_INFINITY;
+            for (const entry of symbolBindings) {
+              const span = entry.endLine - entry.startLine;
+              if (
+                entry.startLine <= activePaneRange.startLine
+                && entry.endLine >= activePaneRange.endLine
+                && span < smallestSpan
+              ) {
+                enclosing = entry;
+                smallestSpan = span;
+              }
+            }
+            if (enclosing) {
+              for (const scope of enclosing.ancestorScopes) scope.dataset.selectedPath = 'true';
+              if (enclosing.ownScope) enclosing.ownScope.dataset.selectedPath = 'true';
+            }
           }
         }
       } else {

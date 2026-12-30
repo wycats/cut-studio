@@ -143,5 +143,11 @@ export function mountStage(
     targeting.update(derived);
   }
 
-  return { update, editText: textFields.start, dismiss: targeting.dismiss, dispose: targeting.dispose };
+  return {
+    update,
+    editText: textFields.start,
+    dismiss: targeting.dismiss,
+    previewTarget: targeting.previewRange,
+    dispose: targeting.dispose,
+  };
 }
