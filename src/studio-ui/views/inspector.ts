@@ -19,6 +19,7 @@ import { activeElement, button, element, input, seconds, time } from '../dom.ts'
 import { trackNames, type StageField } from '../policy.ts';
 import { selectedItem, type DerivedState } from '../state/derive.ts';
 import { idleMode } from '../state/mode.ts';
+import { symbolIconId } from '../symbol-icons.ts';
 import { snapCells, type SnapStop } from './rail/trim.ts';
 import type { StudioStore } from '../state/store.ts';
 
@@ -242,7 +243,15 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       const target = formatLineTarget(sym.startLine, sym.endLine, undefined, undefined, paneId);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = sym.name;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.classList.add('sym-icon');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', `#${symbolIconId(sym.kind)}`);
+      svg.append(use);
+      const name = document.createElement('span');
+      name.textContent = sym.name;
+      btn.append(svg, name);
       btn.onclick = () => {
         const sel = store.session.selection;
         if (!sel || sel.track === 'opening') return;

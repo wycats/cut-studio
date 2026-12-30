@@ -395,6 +395,9 @@ aside .row svg { flex: none; }
 }
 
 #code-symbols button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
   padding: 0.1875rem 0.4375rem;
   font-size: var(--text-xs);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -402,6 +405,20 @@ aside .row svg { flex: none; }
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--label);
+}
+
+#code-symbols button svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex: none;
+  color: var(--muted);
+  stroke: none;
+  fill: none;
+}
+
+#code-symbols button:hover svg,
+#code-symbols button[aria-pressed="true"] svg {
+  color: var(--color);
 }
 
 #code-symbols button:hover {

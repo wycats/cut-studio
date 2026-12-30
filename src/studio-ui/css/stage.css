@@ -53,6 +53,12 @@
   flex: none;
   color: var(--muted);
 }
+#target-browser > button svg.sym-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  stroke: none;
+  fill: none;
+}
 #target-browser > button[data-kind=code] svg { color: var(--mint); }
 #target-browser > button > span {
   overflow: hidden;
@@ -348,6 +354,12 @@
   background: var(--surface-raised);
   color: var(--color, var(--text));
 }
+#target-actions svg.sym-icon {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  stroke: none;
+  fill: none;
+}
 #select-symbol {
   --color: var(--mint);
   max-width: 14rem;
@@ -427,9 +439,29 @@
   cursor: default;
 }
 
+#targets .inline-code-grid[data-track=punches] .inline-code-band,
+#targets .punch-frame {
+  border: 1px solid color-mix(in srgb, var(--color) 75%, transparent);
+  background: color-mix(in srgb, var(--color) 7%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+#targets .punch-frame {
+  pointer-events: none;
+  z-index: var(--z-overlay);
+  overflow: visible;
+}
+
 #targets .inline-code-band .code-badge {
   opacity: 0;
   transition: opacity 0.12s;
+}
+
+#targets .inline-code-grid[data-track=punches] .code-badge,
+#targets .punch-frame .code-badge {
+  opacity: 0.92;
+  background: var(--color);
+  color: var(--well);
 }
 
 #targets .inline-code-band:has(.code-handle:hover) .code-badge,

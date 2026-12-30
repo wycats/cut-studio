@@ -13,7 +13,7 @@ import { trackNames, type Track } from '../../policy.ts';
 import type { DerivedState } from '../../state/derive.ts';
 import type { StudioStore } from '../../state/store.ts';
 import { packSpotlights } from './spotlights.ts';
-import { attachTrimHandle } from './trim.ts';
+import { attachMoveDrag, attachTrimHandle } from './trim.ts';
 
 export function mountLanes(store: StudioStore, editCaption: () => void) {
   const tracks = element('tracks');
@@ -125,6 +125,7 @@ export function mountLanes(store: StudioStore, editCaption: () => void) {
           bar.className = 'bar';
           bar.dataset.index = String(index);
           bar.append(document.createElement('span'));
+          attachMoveDrag(rail, bar, sel, store);
           attachTrimHandle(rail, bar, sel, 'startMs', store);
           attachTrimHandle(rail, bar, sel, 'endMs', store);
         }

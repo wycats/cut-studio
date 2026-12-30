@@ -7,6 +7,7 @@ import {
   targetBoxAt,
   type Clip,
   type Interval,
+  type ProtectedWindow,
   type Take,
   type TakeMarker,
   type TrimLimits,
@@ -192,4 +193,178 @@ export function attachTrimHandle(
   };
 
   return grip;
+}
+
+export function attachMoveDrag(
+  rail: HTMLElement,
+  bar: HTMLButtonElement,
+  selection: IntervalSelection,
+  store: StudioStore,
+): void {
+  let suppressClick = false;
+  bar.addEventListener('click', event => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  bar.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('[data-edge]')) return;
+
+    const startClientX = event.clientX;
+    const pointerId = event.pointerId;
+    let dragging = false;
+    let currentSelection = selection;
+    let itemStart = 0;
+    let span = 0;
+    let lower = 0;
+    let upper = 0;
+    let opening = 0;
+    let total = 1;
+    let unit = 1;
+    let startStops: SnapStop[] = [];
+    let endStops: SnapStop[] = [];
+    let protectedSpans: readonly ProtectedWindow[] = [];
+    let take: Take;
+    let clip: Clip;
+    let item: ReturnType<typeof selectedItem>;
+    let lastX: number | undefined;
+
+    function beginDrag() {
+      if (!bar.isConnected) return false;
+      const active = store.derived.activeClip;
+      if (!active.clip[selection.track][selection.index]) return false;
+
+      rail.focus({ preventScroll: true });
+      rail.setPointerCapture(pointerId);
+      store.beginTransaction('trim');
+      ({ clip, take } = store.derived.activeClip);
+      opening = clip.chapter?.durationMs ?? 0;
+      total = opening + clipSourceDurationMs(clip, take);
+      unit = total / rail.getBoundingClientRect().width;
+      protectedSpans = store.derived.activeClip.protectedWindows;
+
+      try {
+        store.select(selection, 'startMs', false);
+        item = selectedItem(clip, selection);
+        itemStart = item.startMs;
+        span = item.endMs - item.startMs;
+        const limits = editableTrimLimits(clip, take, selection.track, selection.index);
+        lower = limits.min;
+        upper = Math.max(lower, limits.max - span);
+        startStops = snapCells(clip, take, selection, 'startMs', { min: lower, max: limits.max });
+        endStops = snapCells(clip, take, selection, 'endMs', { min: lower, max: limits.max });
+      } catch (error) {
+        if (rail.hasPointerCapture(pointerId)) rail.releasePointerCapture(pointerId);
+        store.endTransaction();
+        throw error;
+      }
+
+      dragging = true;
+      suppressClick = true;
+      rail.classList.add('trimming');
+      return true;
+    }
+
+    function moveTo(clientX: number, bypass: boolean) {
+      const proposed = itemStart + (clientX - startClientX) * unit;
+      const threshold = 8 * unit;
+      const snapStart = !bypass && proposed >= lower && proposed <= upper
+        ? nearestSnapStop(startStops, 'startMs', proposed, threshold)
+        : undefined;
+      const snapEnd = !bypass && proposed >= lower && proposed <= upper
+        ? nearestSnapStop(endStops, 'endMs', proposed + span, threshold)
+        : undefined;
+
+      let chosenSnap: { stop: SnapStop; startMs: number; alignedMs: number } | undefined;
+      if (snapStart) {
+        chosenSnap = { stop: snapStart, startMs: snapStart.at, alignedMs: snapStart.at };
+      }
+      if (snapEnd) {
+        const endBasedStart = snapEnd.at - span;
+        if (endBasedStart >= lower && endBasedStart <= upper) {
+          const endDist = Math.abs(endBasedStart - proposed);
+          const startDist = chosenSnap ? Math.abs(chosenSnap.startMs - proposed) : Infinity;
+          if (endDist < startDist) {
+            chosenSnap = { stop: snapEnd, startMs: endBasedStart, alignedMs: snapEnd.at };
+          }
+        }
+      }
+
+      const nextStart = chosenSnap?.startMs ?? Math.min(upper, Math.max(lower, Math.round(proposed)));
+      const missing = 'target' in item && !targetBoxAt(take, item.target, nextStart);
+      const nextSpan = { startMs: nextStart, endMs: nextStart + span };
+      const overridden = currentSelection.track === 'compression'
+        ? overriddenRealtimeReasons(nextSpan, protectedSpans)
+        : [];
+
+      let message = '';
+      rail.classList.toggle('aligned', Boolean(chosenSnap?.stop.edge));
+      if (chosenSnap?.stop.edge) {
+        rail.style.setProperty('--alignment', `${100 * (opening + chosenSnap.alignedMs) / total}%`);
+        message = `Aligned with ${chosenSnap.stop.name} · ${(chosenSnap.alignedMs / 1000).toFixed(3)}s`;
+      } else if (missing) {
+        message = 'Region not tracked here';
+      } else if (proposed <= lower) {
+        message = boundaryLabel(clip, take, selection, 'startMs', lower);
+      } else if (proposed >= upper) {
+        message = boundaryLabel(clip, take, selection, 'endMs', upper + span);
+      } else if (overridden.length) {
+        message = `Overrides realtime beat: ${overridden.join(', ')}`;
+      }
+
+      store.setTrimFeedback(message);
+      if (!missing) {
+        const updated = store.move(currentSelection, nextStart);
+        if (updated) currentSelection = updated;
+      }
+    }
+
+    function cleanupWindow() {
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowUp);
+    }
+
+    function onWindowMove(move: PointerEvent) {
+      if (move.pointerId !== pointerId) return;
+      if (!dragging) {
+        if (Math.abs(move.clientX - startClientX) < 4) return;
+        cleanupWindow();
+        if (!beginDrag()) return;
+        rail.onpointermove = railMove => {
+          if (railMove.pointerId !== pointerId) return;
+          lastX = railMove.clientX;
+          moveTo(lastX, railMove.altKey);
+        };
+        rail.onkeydown = rail.onkeyup = key => {
+          if (key.key === 'Alt' && !key.repeat && lastX !== undefined) moveTo(lastX, key.altKey);
+        };
+        rail.onlostpointercapture = () => {
+          rail.onkeydown = rail.onkeyup = null;
+          rail.classList.remove('trimming', 'aligned');
+          rail.style.removeProperty('--alignment');
+          rail.onpointermove = null;
+          rail.onlostpointercapture = null;
+          store.endTransaction();
+          window.setTimeout(() => {
+            suppressClick = false;
+          }, 0);
+        };
+      }
+      lastX = move.clientX;
+      moveTo(lastX, move.altKey);
+    }
+
+    function onWindowUp(up: PointerEvent) {
+      if (up.pointerId !== pointerId) return;
+      cleanupWindow();
+    }
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowUp);
+  };
 }

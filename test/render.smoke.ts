@@ -353,6 +353,7 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     assert.equal(await page.locator('.target-outline').count(), 1);
     assert.equal(await selected.textContent(), 'review');
     await page.locator('#add-punch').click();
+    assert.equal(await page.locator('#targets .punch-frame').isVisible(), true);
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
     const crop = await media.boundingBox();
     assert.notDeepEqual(crop, full);
@@ -1012,6 +1013,7 @@ test('supports code-range spotlighting via Stage drag, symbol picker, inline dra
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
     assert.equal(await page.locator('#select-symbol .symbol-name').textContent(), 'compute');
     assert.equal(await page.locator('#select-symbol .symbol-range').textContent(), 'L10–13');
+    assert.equal(await page.locator('#select-symbol use').getAttribute('href'), '#sym-function');
     assert.equal(await page.locator('.symbol-preview-outline').count(), 1);
     await page.locator('#add-spotlight').click();
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);

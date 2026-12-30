@@ -1,5 +1,6 @@
 import { formatLineTarget, type CodePaneEntry } from '../../core/index.ts';
 import { button, element } from '../dom.ts';
+import { symbolIconId } from '../symbol-icons.ts';
 
 export function mountTargetBrowser(preview: (target: string) => void, pin: (target: string) => void) {
   const hint = element<HTMLButtonElement>('hint');
@@ -13,13 +14,14 @@ export function mountTargetBrowser(preview: (target: string) => void, pin: (targ
 
   function open(regions: readonly string[], panes: readonly CodePaneEntry[]) {
     const choices: HTMLButtonElement[] = [];
-    function choice(name: string, target: string, kind: 'region' | 'code') {
+    function choice(name: string, target: string, kind: 'region' | 'code', iconHref?: string) {
       const item = button(browser, '', () => pin(target));
       item.dataset.kind = kind;
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('aria-hidden', 'true');
+      if (iconHref?.startsWith('#sym-')) svg.classList.add('sym-icon');
       const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-      use.setAttribute('href', kind === 'code' ? '#surface-code' : '#surface-region');
+      use.setAttribute('href', iconHref ?? (kind === 'code' ? '#surface-code' : '#surface-region'));
       svg.append(use);
       const text = document.createElement('span');
       text.textContent = name;
@@ -70,7 +72,12 @@ export function mountTargetBrowser(preview: (target: string) => void, pin: (targ
       };
       browser.append(form);
       for (const symbol of surface.symbols) {
-        choice(`${symbol.name} · L${symbol.startLine}–${symbol.endLine}`, range(symbol.startLine, symbol.endLine), 'code');
+        choice(
+          `${symbol.name} · L${symbol.startLine}–${symbol.endLine}`,
+          range(symbol.startLine, symbol.endLine),
+          'code',
+          `#${symbolIconId(symbol.kind)}`,
+        );
       }
     }
     browser.onkeydown = event => {

@@ -410,7 +410,10 @@
     inset 0 2px color-mix(in srgb, var(--color) 70%, transparent),
     inset 0 0 0 1px color-mix(in srgb, var(--color) 32%, transparent);
   text-align: left;
+  cursor: grab;
 }
+
+#rail.trimming #lanes .bar { cursor: grabbing; }
 
 #lanes .bar:is(:hover, [aria-selected=true]) {
   background: color-mix(in srgb, var(--color) 25%, var(--well));

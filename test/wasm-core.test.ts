@@ -309,6 +309,19 @@ describe('single WASM core and StudioStore lifetime', () => {
       expect(store.derived.frame.clipIndex).toBe(0);
       expect(store.derived.statusText).toBe('Undid Spotlight · Clip 01');
       expect(store.derived.redoLabel).toBe('Spotlight');
+
+      // Moving a punch-in shifts both endpoints by the same delta and undoes cleanly.
+      expect(store.applyTarget('punches', 'confirm')).toBe(true);
+      const before = store.derived.activeClip.clip.punches[0]!;
+      const duration = before.endMs - before.startMs;
+      const moved = store.move({ track: 'punches', index: 0 }, before.startMs + 500);
+      expect(moved).toEqual({ track: 'punches', index: 0 });
+      const after = store.derived.activeClip.clip.punches[0]!;
+      expect(after.startMs).toBe(before.startMs + 500);
+      expect(after.endMs - after.startMs).toBe(duration);
+      expect(store.derived.undoLabel).toBe('Move punch-in');
+      expect(store.undo()).toBe(true);
+      expect(store.derived.activeClip.clip.punches[0]?.startMs).toBe(before.startMs);
     } finally {
       store.dispose();
     }

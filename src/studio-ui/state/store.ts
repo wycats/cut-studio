@@ -481,6 +481,37 @@ export class StudioStore {
     return ok ? resolved : null;
   }
 
+  move(selection: IntervalSelection, startMs: number): IntervalSelection | null {
+    const item = selectedItem(this.currentDerived.activeClip.clip, selection);
+    if (item.startMs === startMs) return selection;
+
+    const span = item.endMs - item.startMs;
+    const endMs = startMs + span;
+    const resolved = { ...selection };
+    const ok = this.editClip(
+      clip => {
+        if (selection.track === 'spotlights') {
+          const spotlight = clip.spotlights[selection.index];
+          expect(spotlight, 'Missing selected spotlight');
+          spotlight.startMs = startMs;
+          spotlight.endMs = endMs;
+          resolved.index = sortSpotlights(clip, spotlight);
+        } else {
+          const targetItem = selectedItem(clip, selection);
+          targetItem.startMs = startMs;
+          targetItem.endMs = endMs;
+        }
+      },
+      {
+        selection: resolved,
+        edge: 'startMs',
+        previewMs: startMs,
+        label: `Move ${trackActionNoun[selection.track]}`,
+      },
+    );
+    return ok ? resolved : null;
+  }
+
   accelerate(span: Interval): boolean {
     const items = this.currentDerived.activeClip.clip.compression;
     const index = items.filter(item => item.endMs <= span.startMs).length;

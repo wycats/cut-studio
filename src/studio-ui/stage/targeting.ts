@@ -3,6 +3,7 @@ import { activeElement, element, place } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { idleMode, type TargetTrack } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
+import { symbolIconId } from '../symbol-icons.ts';
 import { candidateFor, contains, evidenceAt, type SurfaceEnrichment } from './candidates.ts';
 import { createCodeRangeController } from './code-range.ts';
 import { mountTargetBrowser } from './target-browser.ts';
@@ -30,6 +31,7 @@ export function mountTargeting(store: StudioStore) {
   const spotLabel = spot.querySelector<HTMLElement>('.action-label')!;
   const punchLabel = punch.querySelector<HTMLElement>('.action-label')!;
   const symbol = element<HTMLButtonElement>('select-symbol');
+  const symbolIcon = symbol.querySelector('use')!;
   const symbolName = symbol.querySelector<HTMLElement>('.symbol-name')!;
   const symbolRange = symbol.querySelector<HTMLElement>('.symbol-range')!;
   const code = createCodeRangeController(surface, store);
@@ -213,9 +215,10 @@ export function mountTargeting(store: StudioStore) {
     symbol.hidden = !expandable;
     if (expandable && current.symbol) {
       const rangeText = `L${current.symbol.startLine}–${current.symbol.endLine}`;
+      symbolIcon.setAttribute('href', `#${symbolIconId(current.symbol.kind)}`);
       symbolName.textContent = current.symbol.name;
       symbolRange.textContent = rangeText;
-      const expandTip = `Expand to ${current.symbol.name} (${rangeText})`;
+      const expandTip = `Expand to ${current.symbol.kind} ${current.symbol.name} (${rangeText})`;
       symbol.title = expandTip;
       symbol.setAttribute('aria-label', expandTip);
     } else {
