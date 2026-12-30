@@ -997,15 +997,22 @@ test('supports code-range spotlighting via Stage drag, symbol picker, inline dra
     const box = await grid.boundingBox();
     expect(box, 'Missing code grid');
 
+    // Hovering code lines stays in quiet aiming mode without popping up #target-actions.
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
+    await page.waitForTimeout(220);
+    assert.equal(await page.locator('#candidate.aiming').isVisible(), true);
+    assert.equal(await page.locator('#target-actions').isVisible(), false);
+
     // Hold Alt to drag whole lines across rows 10..12.
     await page.keyboard.down('Alt');
-    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.12);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.62, { steps: 4 });
     await page.mouse.up();
     await page.keyboard.up('Alt');
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 0);
-    assert.equal(await page.locator('#select-symbol').textContent(), 'compute');
+    assert.equal(await page.locator('#select-symbol .symbol-name').textContent(), 'compute');
+    assert.equal(await page.locator('#select-symbol .symbol-range').textContent(), 'L10–13');
+    assert.equal(await page.locator('.symbol-preview-outline').count(), 1);
     await page.locator('#add-spotlight').click();
     assert.equal(await page.locator('#lanes [data-track=spotlights] .bar').count(), 1);
     const afterTool = await page.locator('#detail-value').textContent();

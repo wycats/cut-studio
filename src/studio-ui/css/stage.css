@@ -163,10 +163,26 @@
 #candidate { --outline: var(--text); }
 #candidate:has(#add-spotlight:is(:hover, :focus-visible)) { --outline: var(--spot); }
 #candidate:has(#add-punch:enabled:is(:hover, :focus-visible)) { --outline: var(--punch); }
+#candidate:has(#select-symbol:is(:hover, :focus-visible)) { --outline: var(--mint); }
 .target-outline {
   border: 1px solid var(--outline);
   border-radius: var(--radius-xs);
   box-shadow: 0 0 0 1px var(--well);
+}
+#candidate.aiming .target-outline {
+  border-color: color-mix(in srgb, var(--mint) 48%, transparent);
+  background: color-mix(in srgb, var(--mint) 8%, transparent);
+  box-shadow: none;
+}
+.symbol-preview-outline {
+  border: 1px dashed var(--mint);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--mint) 7%, transparent);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+#candidate:has(#select-symbol:is(:hover, :focus-visible)) .symbol-preview-outline {
+  opacity: 1;
 }
 #target-tag, #target-actions {
   position: absolute;
@@ -332,7 +348,22 @@
   background: var(--surface-raised);
   color: var(--color, var(--text));
 }
-#select-symbol { max-width: 9rem; flex-shrink: 2; color: var(--label); }
+#select-symbol {
+  --color: var(--mint);
+  max-width: 14rem;
+  flex-shrink: 2;
+  color: var(--text);
+}
+#select-symbol .symbol-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#select-symbol .symbol-range {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+#select-symbol:is(:hover, :focus-visible) .symbol-range { color: var(--mint); }
 
 #targets .code-grid {
   cursor: text;

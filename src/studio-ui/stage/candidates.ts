@@ -103,10 +103,15 @@ export function candidateFor({ activeClip: { take }, stageView: view }: DerivedS
     .filter(s => s.startLine <= range.startLine && s.endLine >= range.endLine)
     .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0];
   const symbolTarget = symbol && formatLineTarget(symbol.startLine, symbol.endLine, undefined, undefined, range?.pane);
+  const canExpandSymbol = Boolean(symbol && symbolTarget && symbolTarget !== target);
+  const symbolResolved = canExpandSymbol && symbolTarget ? resolveTarget(take, symbolTarget, view.sourceMs) : undefined;
+  const symbolBoxes = symbolResolved
+    ? symbolResolved.regions.map(clipped).filter(box => box !== undefined)
+    : [];
   const label = describeTarget(target, take.code);
   const fileName = surface ? surface.file.split('/').at(-1) ?? surface.file : undefined;
   const name = [surface && !range?.pane && fileName, label,
-    symbol && !label.includes(symbol.name) && symbol.name].filter(Boolean).join(' · ');
+    symbol && !canExpandSymbol && !label.includes(symbol.name) && symbol.name].filter(Boolean).join(' · ');
   const nestedCode = surface ? [] : containedCodeFiles(take, boxAt(take.bounds, target, view.sourceMs));
   const enrichment: SurfaceEnrichment = surface
     ? enrichmentForCode(surface)
@@ -126,5 +131,5 @@ export function candidateFor({ activeClip: { take }, stageView: view }: DerivedS
           { label: 'Text map', value: 'Not recorded', muted: true },
         ],
     };
-  return { target, name, symbol, symbolTarget, boxes, bounds: clipped(resolved.bounds), enrichment };
+  return { target, name, symbol, symbolTarget, symbolBoxes, boxes, bounds: clipped(resolved.bounds), enrichment };
 }

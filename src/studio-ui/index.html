@@ -18,6 +18,7 @@
     <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="surface-region" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></symbol>
     <symbol id="surface-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-5 2 2-12"/></symbol>
+    <symbol id="expand-symbol" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4M4 3h16M4 21h16"/></symbol>
   </svg>
   <header>
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h11L6 20H2zm20 0h-4l-7 16h11z"/></svg>
@@ -102,7 +103,7 @@
                 <span id="target-name"></span>
               </div>
               <div id="target-actions" hidden>
-                <button id="select-symbol" hidden></button>
+                <button id="select-symbol" hidden><svg aria-hidden="true"><use href="#expand-symbol"/></svg><span class="symbol-name"></span><small class="symbol-range"></small></button>
                 <button id="add-spotlight" data-track="spotlights"><svg aria-hidden="true"><use href="#spot"/></svg><span class="action-label">Spotlight</span></button>
                 <button id="add-punch" data-track="punches"><svg aria-hidden="true"><use href="#punch"/></svg><span class="action-label">Punch in</span></button>
               </div>

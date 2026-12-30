@@ -29,7 +29,9 @@ export function mountTargeting(store: StudioStore) {
   const punch = element<HTMLButtonElement>('add-punch');
   const spotLabel = spot.querySelector<HTMLElement>('.action-label')!;
   const punchLabel = punch.querySelector<HTMLElement>('.action-label')!;
-  const symbol = element('select-symbol');
+  const symbol = element<HTMLButtonElement>('select-symbol');
+  const symbolName = symbol.querySelector<HTMLElement>('.symbol-name')!;
+  const symbolRange = symbol.querySelector<HTMLElement>('.symbol-range')!;
   const code = createCodeRangeController(surface, store);
   const picker = mountTargetBrowser(target => show(target, 'preview'), target => {
     picker.close();
@@ -96,7 +98,9 @@ export function mountTargeting(store: StudioStore) {
     const focused = activeElement();
     if (focused instanceof HTMLElement && candidate.contains(focused)) focused.blur();
     candidate.hidden = actions.hidden = true;
-    for (const outline of Array.from(candidate.querySelectorAll('.target-outline'))) outline.remove();
+    candidate.classList.remove('aiming');
+    tag.hidden = false;
+    for (const outline of Array.from(candidate.querySelectorAll('.target-outline, .symbol-preview-outline'))) outline.remove();
   }
 
   function reset() {
@@ -146,7 +150,18 @@ export function mountTargeting(store: StudioStore) {
 
   function hover(target: string | undefined, event: PointerEvent) {
     window.clearTimeout(departure);
-    if (pinned || !browser.hidden || current?.target === target) return;
+    if (pinned || !browser.hidden) return;
+    if (target && current?.target === target) {
+      if (actions.hidden && current.enrichment.kind !== 'code') {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          actions.hidden = false;
+          position();
+        }, 180);
+      }
+      return;
+    }
+    if (!target && !current) return;
     const change = () => target ? show(target, 'hover') : clear();
     // A diagonal path to the action strip or enrichment badge can briefly cross another region or line.
     const within = (node: HTMLElement) => {
@@ -168,8 +183,11 @@ export function mountTargeting(store: StudioStore) {
     current = candidateFor(derived, target);
     if (!current) return;
     pinned = intent === 'pin';
+    const aimingCode = intent === 'hover' && current.enrichment.kind === 'code';
     candidate.hidden = false;
+    candidate.classList.toggle('aiming', aimingCode);
     candidate.setAttribute('aria-label', current.name);
+    tag.hidden = aimingCode;
     label.textContent = current.bounds ? current.name : `${current.name} · Outside punch-in`;
     const { enrichment } = current;
     const iconHref = enrichment.kind === 'code' ? '#surface-code' : '#surface-region';
@@ -185,8 +203,27 @@ export function mountTargeting(store: StudioStore) {
       place(outline, box, canvas);
       candidate.append(outline);
     }
-    symbol.hidden = !current.symbol || current.symbolTarget === target;
-    symbol.textContent = current.symbol?.name ?? '';
+    for (const box of current.symbolBoxes) {
+      const previewOutline = document.createElement('div');
+      previewOutline.className = 'symbol-preview-outline';
+      place(previewOutline, box, canvas);
+      candidate.append(previewOutline);
+    }
+    const expandable = Boolean(current.symbol && current.symbolTarget && current.symbolTarget !== target);
+    symbol.hidden = !expandable;
+    if (expandable && current.symbol) {
+      const rangeText = `L${current.symbol.startLine}–${current.symbol.endLine}`;
+      symbolName.textContent = current.symbol.name;
+      symbolRange.textContent = rangeText;
+      const expandTip = `Expand to ${current.symbol.name} (${rangeText})`;
+      symbol.title = expandTip;
+      symbol.setAttribute('aria-label', expandTip);
+    } else {
+      symbolName.textContent = '';
+      symbolRange.textContent = '';
+      symbol.removeAttribute('title');
+      symbol.removeAttribute('aria-label');
+    }
     const { mode } = store.session;
     const scope = mode.kind === 'retargeting' ? mode.track : null;
     const { clip, take } = derived.activeClip;
@@ -208,7 +245,7 @@ export function mountTargeting(store: StudioStore) {
     actions.classList.toggle('retargeting', Boolean(scope));
     actions.hidden = !pinned;
     position();
-    if (intent === 'hover') {
+    if (intent === 'hover' && !aimingCode) {
       timer = window.setTimeout(() => {
         actions.hidden = false;
         position();
