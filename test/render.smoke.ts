@@ -190,21 +190,21 @@ test('skim an unused video, drop before the intro and append again by double-cli
 
     await page.getByRole('button', { name: 'Media', exact: true }).click();
     const card = page.locator('.take').filter({ hasText: 'Review Changes' });
-    await card.locator('video').waitFor();
+    await card.locator('canvas.thumbnail[data-ready=true]').waitFor();
+    assert.equal(await card.locator('video').count(), 0);
 
     const waitForFrame = (seconds: number) => page.waitForFunction(time => {
       const frame = document.querySelector('#takes video');
       return frame instanceof HTMLVideoElement && frame.readyState >= 2 && !frame.seeking &&
         Math.abs(frame.currentTime - time) < 0.05;
     }, seconds);
-    await waitForFrame(1.05);
 
     const box = await card.boundingBox();
     expect(box, 'Missing video card');
     await card.hover({ position: { x: box.width * 0.75, y: 30 } });
     await waitForFrame(5.25);
     await page.locator('#stage').hover();
-    await waitForFrame(1.05);
+    assert.equal(await card.locator('video').count(), 0);
 
     const blocks = page.locator('#clips .clip-select');
     const titles = page.locator('#clips .clip-title');

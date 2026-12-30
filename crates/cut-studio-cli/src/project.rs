@@ -133,6 +133,39 @@ fn parse_jsonl_file(path: &Path, label: &str) -> Result<Vec<Value>> {
     Ok(rows)
 }
 
+pub fn resolve_take_media_from_root(root: &Path, pin: &str) -> Result<TakeMedia> {
+    validate_pin(pin)?;
+
+    if pin == SAMPLE_TAKE_PIN {
+        let take = load_embedded_sample_take()?;
+        return Ok(TakeMedia::Embedded {
+            bytes: SAMPLE_CAPTURE_SVG,
+            media: take.media.file_str().to_string(),
+        });
+    }
+
+    let (scene, id) = pin
+        .split_once('@')
+        .ok_or_else(|| CliError::Message(format!("Invalid pin: {pin}")))?;
+
+    let mut parts: Vec<&str> = if root.join("takes").join(scene).join(id).exists() {
+        vec!["takes", scene, id]
+    } else {
+        vec![scene, id]
+    };
+
+    let (manifest, recorded_at) = read_manifest_file(root, &parts)?;
+    let summary = summarize_take_manifest(manifest, pin, scene, &recorded_at)?;
+    let media_file = summary.media;
+    parts.push(media_file.as_str());
+    let media_path = validated_child_file(root, &parts)?;
+
+    Ok(TakeMedia::File {
+        path: media_path,
+        media: media_file,
+    })
+}
+
 pub fn load_take_from_root(root: &Path, pin: &str) -> Result<(Take, TakeMedia)> {
     validate_pin(pin)?;
 
@@ -594,12 +627,24 @@ impl ProjectStore {
     }
 
     pub async fn media_for(&self, pin: &str) -> Result<TakeMedia> {
-        let guard = self.inner.lock().await;
-        if let Some(media) = guard.media_cache.get(pin) {
-            return Ok(media.clone());
-        }
-        // Browsing the media bin must not pollute `/api/project`'s active takes.
-        let (_, media) = load_take_from_root(&guard.root, pin)?;
+        let root = {
+            let guard = self.inner.lock().await;
+            if let Some(media) = guard.media_cache.get(pin) {
+                return Ok(media.clone());
+            }
+            guard.root.clone()
+        };
+        // Browsing the media bin must not pollute `/api/project`'s active takes,
+        // and resolving media paths must not parse full JSONL evidence or block the lock.
+        let pin_owned = pin.to_string();
+        let media = tokio::task::spawn_blocking(move || {
+            resolve_take_media_from_root(&root, &pin_owned)
+        })
+        .await
+        .map_err(|err| CliError::Message(format!("Media lookup failed: {err}")))??;
+
+        let mut guard = self.inner.lock().await;
+        guard.media_cache.insert(pin.to_string(), media.clone());
         Ok(media)
     }
 
