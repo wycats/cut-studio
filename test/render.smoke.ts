@@ -382,7 +382,18 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     assert.equal(await spots.count(), 2);
     assert.equal(await selected.textContent(), 'confirm');
     assert.notEqual((await spots.first().boundingBox())?.y, (await spots.last().boundingBox())?.y);
-    await page.locator('#anchors').getByRole('button', { name: /review · Start/ }).click();
+    assert.equal(await page.locator('#anchors').getByRole('button', { name: /review/ }).count(), 0);
+    await page.locator('#anchors .anchor-edge-toggle').getByRole('button', { name: 'End', exact: true }).click();
+    await page.locator('#anchors').getByRole('button', { name: /verified/ }).click();
+    assert.equal(await page.locator('#endMs').inputValue(), '5.90');
+    const reviewBox = await spots.first().boundingBox();
+    const confirmStartGrip = await selected.locator('[data-edge=startMs]').boundingBox();
+    expect(reviewBox, 'Missing review spotlight geometry');
+    expect(confirmStartGrip, 'Missing confirm start grip geometry');
+    await page.mouse.move(confirmStartGrip.x + confirmStartGrip.width / 2, confirmStartGrip.y + confirmStartGrip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(reviewBox.x + 2, confirmStartGrip.y + confirmStartGrip.height / 2, { steps: 4 });
+    await page.mouse.up();
     assert.equal(await page.locator('#startMs').inputValue(), '3.00');
     await page.locator('#change-target').click();
     await page.keyboard.press('Escape');
@@ -1594,8 +1605,15 @@ test('Studio UI edits still duration with overhang trim/floor and independently 
     assert.equal(await spots.count(), 2);
     assert.match(await spots.first().innerText(), /right · Capability/);
     assert.match(await spots.last().innerText(), /left · Caveats/);
-    await page.locator('#endMs').focus();
-    await page.locator('#anchors').getByRole('button', { name: /Caveats .* · End/ }).click();
+    assert.equal(await page.locator('#anchors').getByRole('button', { name: /Caveats/ }).count(), 0);
+    const caveatsBox = await spots.last().boundingBox();
+    const capEndGrip = await spots.first().locator('[data-edge=endMs]').boundingBox();
+    expect(caveatsBox, 'Missing caveats spotlight geometry');
+    expect(capEndGrip, 'Missing capability end grip geometry');
+    await page.mouse.move(capEndGrip.x + capEndGrip.width / 2, capEndGrip.y + capEndGrip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(caveatsBox.x + caveatsBox.width - 2, capEndGrip.y + capEndGrip.height / 2, { steps: 4 });
+    await page.mouse.up();
     assert.equal(await page.locator('#endMs').inputValue(), '5.00');
     assert.equal(await page.locator('#code-panes button').count(), 2);
 

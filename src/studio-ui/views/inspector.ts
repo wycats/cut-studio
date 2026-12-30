@@ -179,12 +179,33 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
     clip.boundary = boundaryInput.value || null;
   }, { label: 'Boundary' });
 
-  function updateAnchors(stops: SnapStop[], atMs: number, edgeLabel: string) {
+  function updateAnchors(markers: SnapStop[], atMs: number, edge: 'startMs' | 'endMs') {
+    const edgeLabel = edge === 'startMs' ? 'Snap start' : 'Snap end';
     anchorsEl.setAttribute('aria-label', edgeLabel);
     anchorsEl.replaceChildren();
-    if (!stops.length) return;
+    if (!markers.length) return;
 
-    function createStopButton(stop: SnapStop, visibleLabel: string) {
+    const head = document.createElement('div');
+    head.className = 'anchor-head';
+    const title = document.createElement('span');
+    title.textContent = 'Snap to event';
+    const toggle = document.createElement('div');
+    toggle.className = 'anchor-edge-toggle';
+    toggle.setAttribute('role', 'group');
+    toggle.setAttribute('aria-label', 'Edge to snap');
+    for (const [key, labelText] of [['startMs', 'Start'], ['endMs', 'End']] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = labelText;
+      btn.setAttribute('aria-pressed', String(edge === key));
+      btn.onclick = () => store.setEdge(key);
+      toggle.append(btn);
+    }
+    head.append(title, toggle);
+
+    const strip = document.createElement('div');
+    strip.className = 'anchor-markers';
+    for (const stop of markers) {
       const snap = document.createElement('button');
       snap.type = 'button';
       snap.onclick = () => {
@@ -192,50 +213,19 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
         if (sel && sel.track !== 'opening') store.trim(sel, store.session.edge, stop.at);
       };
       const text = document.createElement('span');
-      text.textContent = visibleLabel;
+      text.textContent = stop.label;
       const timestamp = document.createElement('small');
       timestamp.textContent = `${seconds(stop.at)}s`;
       snap.append(text, timestamp);
       snap.dataset.ms = String(stop.at);
+      snap.dataset.aligned = String(stop.at === atMs);
       snap.disabled = Boolean(stop.disabled);
-      snap.title = `${edgeLabel} to ${stop.edge ? stop.label : stop.name} · ${timestamp.textContent}`;
+      snap.title = `${edgeLabel} to ${stop.name} · ${timestamp.textContent}`;
       snap.setAttribute('aria-label', snap.title);
-      snap.setAttribute('aria-pressed', String(stop.at === atMs));
-      return snap;
+      strip.append(snap);
     }
 
-    const markers = stops.filter(stop => !stop.edge);
-    if (markers.length) {
-      const strip = document.createElement('div');
-      strip.className = 'anchor-markers';
-      for (const marker of markers) strip.append(createStopButton(marker, marker.label));
-      anchorsEl.append(strip);
-    }
-
-    const siblingGroups = new Map<number, { name: string; stops: SnapStop[] }>();
-    for (const stop of stops) {
-      if (!stop.edge) continue;
-      const key = stop.siblingIndex ?? -1;
-      const group = siblingGroups.get(key) ?? { name: stop.name, stops: [] };
-      group.stops.push(stop);
-      siblingGroups.set(key, group);
-    }
-
-    for (const { name, stops: groupStops } of siblingGroups.values()) {
-      const group = document.createElement('div');
-      group.className = 'anchor-group';
-      const heading = document.createElement('span');
-      heading.className = 'anchor-target';
-      heading.textContent = name;
-      heading.title = name;
-      const pair = document.createElement('div');
-      pair.className = 'anchor-edges';
-      for (const stop of groupStops) {
-        pair.append(createStopButton(stop, stop.edge === 'startMs' ? 'Start' : 'End'));
-      }
-      group.append(heading, pair);
-      anchorsEl.append(group);
-    }
+    anchorsEl.append(head, strip);
   }
 
   function rebuildCodePanes(take: Take) {
@@ -448,13 +438,12 @@ export function mountInspector(store: StudioStore, editText: (field: StageField)
       endInput.min = String((item.startMs + 1) / 1000);
       endInput.max = String(max / 1000);
       const edge = store.session.edge;
-      const edgeLabel = edge === 'startMs' ? 'Snap start' : 'Snap end';
-      const anchorKey = `${selKey}:${edge}`;
+      const anchorKey = `${selKey}:${edge}:${item[edge]}`;
       if (lastAnchorClip !== clip || lastAnchorKey !== anchorKey) {
         lastAnchorClip = clip;
         lastAnchorKey = anchorKey;
-        const stops = snapCells(clip, take, active, edge, { min, max });
-        updateAnchors(stops, item[edge], edgeLabel);
+        const markers = snapCells(clip, take, active, edge, { min, max }).filter(stop => !stop.edge);
+        updateAnchors(markers, item[edge], edge);
       }
     },
   };
