@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{
-    TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION, TEXT_LIMIT_CHAPTER_SUBTITLE,
-    TEXT_LIMIT_CHAPTER_TITLE, serialize_speed_rate, ticks_per_compressed_ms,
+    TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION, TEXT_LIMIT_CHAPTER_SUBTITLE, TEXT_LIMIT_CHAPTER_TITLE,
+    serialize_speed_rate, ticks_per_compressed_ms,
 };
 use crate::error::{CoreError, Result};
 use crate::evidence::{

@@ -8,15 +8,14 @@ use cut_studio_core::{
     CutManifest, DisclosurePolicy, EvidenceEvent, GeistMetrics, Interval, Media, MediaScale,
     MultiCodeMap, PREVIEW_LABEL, PacingPolicy, PaletteId, PresentationPolicy, ProjectionView, Rect,
     SingleCodeMap, SvgProjectionOptions, Take, Takes, Target, TargetValue, TrackKey, TrimLimits,
-    VideoMedia,
-    add_target, available_latency, box_at, build_overlay_scene, clip_source_duration_ms,
-    code_panes, code_range_boxes, code_surface_for, compact_targets, compose, describe_target,
-    editable_trim_limits, evaluate_cut_at, format_line_target, format_target, hit_test_code_cursor,
-    hit_test_code_panes, initial_clip, interval_at_playhead, layout, parse_line_target,
-    parse_take_files, parse_target, project_overlay_svg, protected_windows, remove_target,
-    render_overlay, resize_still_clip, resolve_presentation, resolve_target, settled_opening_time,
-    source_to_output, still_duration_floor_ms, take_for, take_markers, target_list, validate_cut,
-    webvtt,
+    VideoMedia, add_target, available_latency, box_at, build_overlay_scene,
+    clip_source_duration_ms, code_panes, code_range_boxes, code_surface_for, compact_targets,
+    compose, describe_target, editable_trim_limits, evaluate_cut_at, format_line_target,
+    format_target, hit_test_code_cursor, hit_test_code_panes, initial_clip, interval_at_playhead,
+    layout, parse_line_target, parse_take_files, parse_target, project_overlay_svg,
+    protected_windows, remove_target, render_overlay, resize_still_clip, resolve_presentation,
+    resolve_target, settled_opening_time, source_to_output, still_duration_floor_ms, take_for,
+    take_markers, target_list, validate_cut, webvtt,
 };
 use serde_json::json;
 
@@ -826,7 +825,10 @@ fn configurable_speed_presets_exact_ticks_and_json_compat() {
     // Stage speed badge formats fractional and integer rates without trailing `.0`.
     let f_15 = comp.frame_at(200.0).unwrap();
     assert_eq!(f_15.rate, 1.5);
-    let svg_15 = project_overlay_svg(&build_overlay_scene(&f_15), &SvgProjectionOptions::default());
+    let svg_15 = project_overlay_svg(
+        &build_overlay_scene(&f_15),
+        &SvgProjectionOptions::default(),
+    );
     assert!(svg_15.contains("1.5×"));
 
     let f_8 = comp.frame_at(800.05).unwrap();
@@ -965,4 +967,3 @@ fn frame_at_settled_renders_active_intervals_at_full_strength_on_boundaries() {
     assert_eq!(after_settled.caption_opacity, 0.0);
     assert!(after_settled.active_spotlights.is_none());
 }
-

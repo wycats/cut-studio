@@ -637,11 +637,10 @@ impl ProjectStore {
         // Browsing the media bin must not pollute `/api/project`'s active takes,
         // and resolving media paths must not parse full JSONL evidence or block the lock.
         let pin_owned = pin.to_string();
-        let media = tokio::task::spawn_blocking(move || {
-            resolve_take_media_from_root(&root, &pin_owned)
-        })
-        .await
-        .map_err(|err| CliError::Message(format!("Media lookup failed: {err}")))??;
+        let media =
+            tokio::task::spawn_blocking(move || resolve_take_media_from_root(&root, &pin_owned))
+                .await
+                .map_err(|err| CliError::Message(format!("Media lookup failed: {err}")))??;
 
         let mut guard = self.inner.lock().await;
         guard.media_cache.insert(pin.to_string(), media.clone());
