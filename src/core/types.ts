@@ -358,6 +358,7 @@ export interface Composition {
   readonly clips: readonly ResolvedClip[];
   readonly diagnostics: readonly CompositionDiagnostic[];
   frameAt(outputTimeMs: number): TimelineFrameState;
+  frameAtSettled(outputTimeMs: number): TimelineFrameState;
   frameAtIndex(index: number): TimelineFrameState;
   outputAt(clipIndex: number, sourceMs: number): number;
   sourceAt(outputTimeMs: number): SourcePosition;

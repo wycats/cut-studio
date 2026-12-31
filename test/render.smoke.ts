@@ -354,8 +354,7 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     assert.equal(await page.locator('.target-outline').count(), 1);
     assert.equal(await selected.textContent(), 'review');
     await page.locator('#add-punch').click();
-    assert.equal(await page.locator('#targets .selection-frame[data-track=punches]').isVisible(), true);
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#targets .selection-frame[data-track=punches]').count(), 0);
     const crop = await media.boundingBox();
     assert.notDeepEqual(crop, full);
     await hint.press('Enter');
@@ -368,6 +367,7 @@ test('discover in the composed shot, stack Spotlights and retarget only the sele
     assert.equal(await selected.textContent(), 'confirm');
     await page.locator('#full-take').click();
     assert.deepEqual(await media.boundingBox(), full);
+    assert.equal(await page.locator('#targets .selection-frame[data-track=punches]').isVisible(), true);
     await pinTarget(page, 'project');
     await page.locator('#add-punch').click();
     assert.equal(await page.locator('#lanes [data-track=punches] .bar').count(), 1);

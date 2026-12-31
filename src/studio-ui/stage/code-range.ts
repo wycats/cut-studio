@@ -170,6 +170,7 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     }
 
     const view = derived.stageView;
+    const fullTake = mode.kind === 'idle' && Boolean(mode.fullTake);
     const { code } = take;
     const range = typeof item.target === 'string' ? parseLineTarget(item.target) : null;
     const canInlineLines = Boolean(
@@ -178,6 +179,13 @@ export function createCodeRangeController(targets: HTMLElement, store: StudioSto
     if (!canInlineLines) {
       inlineGrid?.remove();
       inlineGrid = null;
+      // Paused Punch-ins already render zoomed to zoom = 1 on #viewport; only show a
+      // crop frame over the unzoomed Full take view so the user can see the crop target.
+      if (sel.track === 'punches' && !fullTake) {
+        selectionFrame?.remove();
+        selectionFrame = null;
+        return;
+      }
       const resolved = resolveTarget(take, item.target, view.sourceMs);
       if (!resolved) {
         selectionFrame?.remove();

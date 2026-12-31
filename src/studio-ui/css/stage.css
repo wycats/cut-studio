@@ -200,10 +200,14 @@
   background: color-mix(in srgb, var(--mint) 8%, transparent);
   box-shadow: none;
 }
-.symbol-preview-outline {
-  border: 1px dashed var(--mint);
+.symbol-preview-outline,
+.inspector-preview-outline {
+  border: 1px dashed var(--color, var(--mint));
   border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--mint) 7%, transparent);
+  background: color-mix(in srgb, var(--color, var(--mint)) 7%, transparent);
+  pointer-events: none;
+}
+.symbol-preview-outline {
   opacity: 0;
   transition: opacity 0.12s;
 }
@@ -211,10 +215,6 @@
   opacity: 1;
 }
 .inspector-preview-outline {
-  border: 1px dashed var(--color, var(--mint));
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--color, var(--mint)) 8%, transparent);
-  pointer-events: none;
   z-index: var(--z-playhead);
 }
 #target-tag, #target-actions {
@@ -468,9 +468,12 @@
 
 #targets .inline-code-grid .inline-code-band,
 #targets .selection-frame {
-  border: 1px solid color-mix(in srgb, var(--color) 75%, transparent);
-  background: color-mix(in srgb, var(--color) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color) 72%, transparent);
   border-radius: var(--radius-xs);
+}
+
+#targets .selection-frame[data-track=punches] {
+  background: color-mix(in srgb, var(--color) 6%, transparent);
 }
 
 #targets .selection-frame {

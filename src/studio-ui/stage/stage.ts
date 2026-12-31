@@ -3,7 +3,6 @@ import {
   canvas,
   palettes,
   renderOverlayWithLayout,
-  settledOpeningTime,
   type Rect,
 } from '../../core/index.ts';
 import { activeElement, element, focusStagePart, place, stagePartKey } from '../dom.ts';
@@ -98,7 +97,7 @@ export function mountStage(
       stageAction(row, `View opening: ${part.clip.chapter.title}`, () => {
         textFields.finish(true, false);
         const destination = store.derived.timeline.clips[index];
-        if (destination?.clip.chapter) store.seek(destination.offset + settledOpeningTime(destination.clip));
+        if (destination?.clip.chapter) store.seek(destination.offset);
       });
     }
 

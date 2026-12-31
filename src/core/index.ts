@@ -287,6 +287,9 @@ export function compose(cut: CutManifest, takes: Takes): Composition {
     frameAt(outputTimeMs: number): TimelineFrameState {
       return JSON.parse(callWasm(() => handle.frameAtJson(outputTimeMs))) as TimelineFrameState;
     },
+    frameAtSettled(outputTimeMs: number): TimelineFrameState {
+      return JSON.parse(callWasm(() => handle.frameAtSettledJson(outputTimeMs))) as TimelineFrameState;
+    },
     frameAtIndex(index: number): TimelineFrameState {
       return JSON.parse(callWasm(() => handle.frameAtIndexJson(index))) as TimelineFrameState;
     },

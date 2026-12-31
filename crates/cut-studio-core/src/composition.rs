@@ -417,11 +417,23 @@ pub fn validate_cut(cut: &CutManifest, takes: &Takes) -> Result<()> {
     Ok(())
 }
 
+/// Controls whether interval transitions (fade-in/out opacity and punch-in zoom
+/// easing) are evaluated along their motion envelopes or settled at full strength
+/// across each active `[startMs, endMs)` interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationMode {
+    /// Playback and export evaluation: apply ease-in/ease-out envelopes.
+    Playback,
+    /// Paused editing preview: render every interval active at `t` settled at `1.0`.
+    Settled,
+}
+
 fn evaluate_resolved(
     cut: &CutManifest,
     clips: &[ResolvedClip],
     duration_ms: f64,
     output_time_ms: f64,
+    mode: EvaluationMode,
 ) -> Result<TimelineFrameState> {
     if !output_time_ms.is_finite() || output_time_ms < 0.0 || output_time_ms > duration_ms + 1e-6 {
         return Err(CoreError::TimeOutsideCut);
@@ -448,6 +460,9 @@ fn evaluate_resolved(
                   enter_ease: fn(f64) -> f64,
                   exit_ease: fn(f64) -> f64|
      -> f64 {
+        if mode == EvaluationMode::Settled {
+            return 1.0;
+        }
         let start = source_to_output(clip, start_ms as f64);
         let end = source_to_output(clip, end_ms as f64);
         envelope(
@@ -562,6 +577,7 @@ fn evaluate_resolved(
     }
 
     let chapter_opacity = match (&time.chapter, &clip.chapter) {
+        (Some(_), Some(_)) if mode == EvaluationMode::Settled => 1.0,
         (Some(_), Some(chapter_card)) => envelope(
             local_ms,
             chapter_card.duration_ms as f64,
@@ -644,7 +660,23 @@ fn evaluate_resolved(
 
 impl Composition {
     pub fn frame_at(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
-        evaluate_resolved(&self.cut, &self.clips, self.duration_ms, output_time_ms)
+        evaluate_resolved(
+            &self.cut,
+            &self.clips,
+            self.duration_ms,
+            output_time_ms,
+            EvaluationMode::Playback,
+        )
+    }
+
+    pub fn frame_at_settled(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
+        evaluate_resolved(
+            &self.cut,
+            &self.clips,
+            self.duration_ms,
+            output_time_ms,
+            EvaluationMode::Settled,
+        )
     }
 
     pub fn frame_at_index(&self, index: u64) -> Result<TimelineFrameState> {
@@ -750,5 +782,11 @@ pub fn evaluate_cut_at(
     output_time_ms: f64,
 ) -> Result<TimelineFrameState> {
     let (clips, _, duration_ms, _) = resolve_clips(cut, takes)?;
-    evaluate_resolved(cut, &clips, duration_ms, output_time_ms)
+    evaluate_resolved(
+        cut,
+        &clips,
+        duration_ms,
+        output_time_ms,
+        EvaluationMode::Playback,
+    )
 }

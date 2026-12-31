@@ -101,7 +101,8 @@ describe('single WASM core and StudioStore lifetime', () => {
       store.setOpeningDuration(0);
       store.endTransaction();
       expect(store.derived.activeClip.clip.chapter?.durationMs).toBe(34);
-      expect(store.derived.frame.outputMs).toBe(17);
+      expect(store.derived.frame.outputMs).toBe(0);
+      expect(store.derived.frame.chapterOpacity).toBe(1);
       store.undo();
       expect(store.derived.activeClip.clip.chapter?.durationMs).toBe(1400);
       store.removeSelection();
@@ -322,6 +323,22 @@ describe('single WASM core and StudioStore lifetime', () => {
       expect(store.derived.undoLabel).toBe('Move punch-in');
       expect(store.undo()).toBe(true);
       expect(store.derived.activeClip.clip.punches[0]?.startMs).toBe(before.startMs);
+
+      // Paused frames evaluate settled at startMs (zoom + spotlight + caption visible immediately),
+      // while playing frames use the real fade-in/zoom-in playback envelopes.
+      store.go(2500);
+      expect(store.applyTarget('spotlights', 'confirm')).toBe(true);
+      expect(store.applyTarget('spotlights', 'review')).toBe(true);
+      expect(store.applyTarget('punches', 'confirm')).toBe(true);
+      expect(store.derived.frame.sourceMs).toBe(2500);
+      expect(store.derived.frame.spotlightOpacity).toBe(1);
+      expect(store.derived.frame.activeSpotlights?.length).toBe(2);
+      const settledCrop = store.derived.frame.crop;
+      expect(settledCrop.width).toBeLessThan(store.derived.activeClip.take.media.width);
+
+      store.setMode({ kind: 'playing' });
+      expect(store.derived.frame.spotlightOpacity).toBe(0);
+      expect(store.derived.frame.crop.width).toBe(store.derived.activeClip.take.media.width);
     } finally {
       store.dispose();
     }

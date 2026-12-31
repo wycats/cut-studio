@@ -903,3 +903,66 @@ fn overlapping_spotlights_share_max_opacity_veil_and_full_trim_range() {
     unordered.clips[0].spotlights.reverse();
     assert!(unordered.normalize().is_err());
 }
+
+#[test]
+fn frame_at_settled_renders_active_intervals_at_full_strength_on_boundaries() {
+    let (mut cut, takes) = sample_fixture();
+    let clip = &mut cut.clips[0];
+    clip.chapter = Some(ChapterCard {
+        title: "Intro".to_string(),
+        subtitle: None,
+        duration_ms: 600,
+    });
+    clip.compression.clear();
+    clip.captions = vec![CaptionSpan {
+        start_ms: 1000,
+        end_ms: 3000,
+        text: "Simultaneous beat".to_string(),
+    }];
+    clip.spotlights = vec![
+        AnchorSpan {
+            start_ms: 1000,
+            end_ms: 3000,
+            target: TargetValue::Single("review".to_string()),
+        },
+        AnchorSpan {
+            start_ms: 1000,
+            end_ms: 3000,
+            target: TargetValue::Single("confirm".to_string()),
+        },
+    ];
+    clip.punches = vec![AnchorSpan {
+        start_ms: 1000,
+        end_ms: 3000,
+        target: TargetValue::Single("confirm".to_string()),
+    }];
+    cut.normalize().unwrap();
+
+    let comp = compose(&cut, &takes).unwrap();
+
+    // Opening card start (output_ms = 0): playback fades in from 0, settled renders at 1.
+    let opening_play = comp.frame_at(0.0).unwrap();
+    let opening_settled = comp.frame_at_settled(0.0).unwrap();
+    assert_eq!(opening_play.chapter_opacity, 0.0);
+    assert_eq!(opening_settled.chapter_opacity, 1.0);
+
+    // Exact startMs of simultaneous spotlights, caption, and punch-in (output_ms = 1600):
+    let beat_play = comp.frame_at(1600.0).unwrap();
+    let beat_settled = comp.frame_at_settled(1600.0).unwrap();
+    assert_eq!(beat_play.spotlight_opacity, 0.0);
+    assert_eq!(beat_play.caption_opacity, 0.0);
+    assert_eq!(beat_settled.spotlight_opacity, 1.0);
+    assert_eq!(beat_settled.caption_opacity, 1.0);
+    assert_eq!(beat_settled.caption_offset_y, 0.0);
+    let settled_spots = beat_settled.active_spotlights.as_ref().unwrap();
+    assert_eq!(settled_spots.len(), 2);
+    assert!(settled_spots.iter().all(|s| s.opacity == 1.0));
+    assert!(beat_settled.crop.width < beat_play.crop.width);
+
+    // At endMs (half-open), neither mode activates the finished intervals.
+    let after_settled = comp.frame_at_settled(3600.0).unwrap();
+    assert_eq!(after_settled.spotlight_opacity, 0.0);
+    assert_eq!(after_settled.caption_opacity, 0.0);
+    assert!(after_settled.active_spotlights.is_none());
+}
+

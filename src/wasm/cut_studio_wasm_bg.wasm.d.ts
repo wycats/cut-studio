@@ -54,6 +54,7 @@ export const wasmcomposition_durationMs: (a: number) => number;
 export const wasmcomposition_durationTicks: (a: number) => number;
 export const wasmcomposition_frameAtIndexJson: (a: number, b: number, c: number) => void;
 export const wasmcomposition_frameAtJson: (a: number, b: number, c: number) => void;
+export const wasmcomposition_frameAtSettledJson: (a: number, b: number, c: number) => void;
 export const wasmcomposition_new: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmcomposition_outputAt: (a: number, b: number, c: number, d: number) => void;
 export const wasmcomposition_outputSpecJson: (a: number, b: number) => void;

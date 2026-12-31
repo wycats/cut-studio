@@ -80,6 +80,15 @@ impl WasmComposition {
         to_json(&state)
     }
 
+    #[wasm_bindgen(js_name = frameAtSettledJson)]
+    pub fn frame_at_settled_json(&self, output_time_ms: f64) -> Result<String, JsValue> {
+        let state = self
+            .inner
+            .frame_at_settled(output_time_ms)
+            .map_err(to_js_err)?;
+        to_json(&state)
+    }
+
     #[wasm_bindgen(js_name = frameAtIndexJson)]
     pub fn frame_at_index_json(&self, index: u32) -> Result<String, JsValue> {
         let state = self

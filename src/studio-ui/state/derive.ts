@@ -13,7 +13,7 @@ import {
 } from '../../core/index.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
 import type { Edge, IntervalSelection, Selection } from './history.ts';
-import type { Mode } from './mode.ts';
+import { isPlaying, type Mode } from './mode.ts';
 
 export interface SaveConflict {
   message: string;
@@ -119,8 +119,9 @@ export function selectedItem(clip: Clip, { track, index }: IntervalSelection) {
   return item;
 }
 
-function previewFrameAt(composition: Composition, outputMs: number): TimelineFrameState {
-  const frame = composition.frameAt(outputMs);
+function previewFrameAt(composition: Composition, outputMs: number, settled: boolean): TimelineFrameState {
+  const evaluate = (ms: number) => (settled ? composition.frameAtSettled(ms) : composition.frameAt(ms));
+  const frame = evaluate(outputMs);
   const sourceMs = Math.round(frame.sourceMs);
   const delta = sourceMs - frame.sourceMs;
   // Fractional rates can round-trip an integer seek just below a half-open interval.
@@ -130,7 +131,7 @@ function previewFrameAt(composition: Composition, outputMs: number): TimelineFra
   const part = composition.clips[frame.clipIndex];
   if (part && outputMs + epsilon < part.end && (delta > 0 ||
     (frame.chapter && part.offset + (part.clip.chapter?.durationMs ?? 0) <= outputMs + epsilon))) {
-    return { ...composition.frameAt(outputMs + epsilon), outputMs, sourceMs };
+    return { ...evaluate(outputMs + epsilon), outputMs, sourceMs };
   }
   return delta === 0 ? frame : { ...frame, sourceMs };
 }
@@ -150,7 +151,7 @@ export function derive(
   const composition = cache.get(session.textDraft?.previewCut ?? doc.cut, doc.takes);
   const timeline = { clips: composition.clips, durationMs: composition.durationMs };
   const clampedMs = Math.max(0, Math.min(timeline.durationMs, session.outputMs));
-  const frame = previewFrameAt(composition, clampedMs);
+  const frame = previewFrameAt(composition, clampedMs, !isPlaying(session.mode));
   const baseClip = timeline.clips[frame.clipIndex];
   expect(baseClip, 'Missing active clip');
 

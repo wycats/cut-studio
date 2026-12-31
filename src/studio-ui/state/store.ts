@@ -5,7 +5,6 @@ import {
   intervalAtPlayhead,
   parseCut,
   resizeStillClip,
-  settledOpeningTime,
   sourceToOutput,
   targetBoxAt,
   validateCut,
@@ -376,7 +375,7 @@ export class StudioStore {
     if (next.track === 'opening') {
       if (!active.clip.chapter) return;
       this.session.selection = next;
-      this.seek(active.offset + settledOpeningTime(active.clip));
+      this.seek(active.offset);
       return;
     }
     if (!active.clip[next.track][next.index]) return;
@@ -419,7 +418,7 @@ export class StudioStore {
     expect(part, 'Missing active clip after edit');
     const previewOpening = this.currentDerived.frame.chapter !== null || options.selection?.track === 'opening';
     const local = previewOpening && options.previewMs === undefined
-      ? settledOpeningTime(part.clip)
+      ? 0
       : sourceToOutput(part.clip, options.previewMs ?? this.currentDerived.frame.sourceMs);
     this.session.outputMs = Math.max(0, Math.min(recomputed.timeline.durationMs, part.offset + local));
     this.notify();
@@ -593,7 +592,7 @@ export class StudioStore {
     return this.editSequence(
       clips => clips.splice(index, 0, clip),
       index,
-      settledOpeningTime(clip),
+      0,
       'Add clip',
     );
   }
@@ -672,7 +671,7 @@ export class StudioStore {
         clips[active.clipIndex] = { ...clip, chapter: { ...clip.chapter, title: '…' } };
         previewCut = { ...this.doc.cut, clips };
       }
-      this.session.outputMs = active.offset + settledOpeningTime(clip);
+      this.session.outputMs = active.offset;
     }
 
     const initialText = field === 'chapter' ? clip.chapter?.title ?? ''

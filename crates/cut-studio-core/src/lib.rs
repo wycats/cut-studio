@@ -20,7 +20,7 @@ pub use captions::{format_webvtt, webvtt};
 pub use clips::{initial_clip, scene_title};
 pub use composition::{
     ActiveSpotlight, CaptionCue, ChapterItem, ChapterState, Composition, CompositionDiagnostic,
-    MixedBuildDiagnostic, OutputSpec, PresentationEditable, PressRingState,
+    EvaluationMode, MixedBuildDiagnostic, OutputSpec, PresentationEditable, PressRingState,
     RealtimeOverrideDiagnostic, ResolvedClip, ResolvedPresentation, SourcePosition,
     TimelineFrameState, chapter_outline, compose, evaluate_cut_at, layout, resolve_presentation,
     take_for, validate_cut,
