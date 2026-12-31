@@ -1,5 +1,6 @@
 import { expect } from '../../expect.ts';
 import {
+  chapterOutline,
   clipSourceDurationMs,
   compose,
   type Clip,
@@ -11,8 +12,8 @@ import {
   type TimelineFrameState,
 } from '../../core/index.ts';
 import { compositionWarnings, presentationFor, type StageField } from '../policy.ts';
-import type { Edge, Selection } from './history.ts';
-import { activeTool, type Mode } from './mode.ts';
+import type { Edge, IntervalSelection, Selection } from './history.ts';
+import { isPlaying, type Mode } from './mode.ts';
 
 export interface SaveConflict {
   message: string;
@@ -36,6 +37,7 @@ export interface TextDraftState {
   clipIndex: number;
   clip: Clip;
   text: string;
+  previewCut?: CutManifest;
 }
 
 export interface SessionState {
@@ -43,8 +45,8 @@ export interface SessionState {
   selection: Selection | null;
   edge: Edge;
   mode: Mode;
-  openingDuration: number;
   errorStatus: string;
+  historyStatus: string;
   trimFeedback: string;
   textDraft: TextDraftState | null;
 }
@@ -54,6 +56,7 @@ export interface DerivedState {
   timeline: { readonly clips: readonly ResolvedClip[]; readonly durationMs: number };
   frame: TimelineFrameState;
   activeClip: ResolvedClip;
+  canEditSource: boolean;
   presentation: ResolvedPresentation;
   stageView: TimelineFrameState;
   dirty: boolean;
@@ -62,6 +65,8 @@ export interface DerivedState {
   activeSelection: Selection | null;
   canUndo: boolean;
   canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
 }
 
 /**
@@ -107,23 +112,46 @@ export function frameFieldFor(field: StageField): 'caption' | 'chapter' | 'chapt
   return field === 'subtitle' ? 'chapterSubtitle' : field;
 }
 
-export function selectedItem(clip: Clip, { track, index }: Selection) {
+export function selectedItem(clip: Clip, { track, index }: IntervalSelection) {
   const item = clip[track][index];
   expect(item, 'Missing selected interval');
 
   return item;
 }
 
+function previewFrameAt(composition: Composition, outputMs: number, settled: boolean): TimelineFrameState {
+  const evaluate = (ms: number) => (settled ? composition.frameAtSettled(ms) : composition.frameAt(ms));
+  const frame = evaluate(outputMs);
+  const sourceMs = Math.round(frame.sourceMs);
+  const delta = sourceMs - frame.sourceMs;
+  // Fractional rates can round-trip an integer seek just below a half-open interval.
+  // Re-evaluate on the inclusive side so the core resolves the right caption and rate.
+  const epsilon = 1e-7;
+  if (Math.abs(delta) >= epsilon) return frame;
+  const part = composition.clips[frame.clipIndex];
+  if (part && outputMs + epsilon < part.end && (delta > 0 ||
+    (frame.chapter && part.offset + (part.clip.chapter?.durationMs ?? 0) <= outputMs + epsilon))) {
+    return { ...evaluate(outputMs + epsilon), outputMs, sourceMs };
+  }
+  return delta === 0 ? frame : { ...frame, sourceMs };
+}
+
 export function derive(
   doc: DocumentState,
   session: SessionState,
-  history: { canUndo: boolean; canRedo: boolean; inTransaction: boolean },
+  history: {
+    canUndo: boolean;
+    canRedo: boolean;
+    undoLabel: string | null;
+    redoLabel: string | null;
+    inTransaction: boolean;
+  },
   cache: CompositionCache,
 ): DerivedState {
-  const composition = cache.get(doc.cut, doc.takes);
+  const composition = cache.get(session.textDraft?.previewCut ?? doc.cut, doc.takes);
   const timeline = { clips: composition.clips, durationMs: composition.durationMs };
   const clampedMs = Math.max(0, Math.min(timeline.durationMs, session.outputMs));
-  const frame = composition.frameAt(clampedMs);
+  const frame = previewFrameAt(composition, clampedMs, !isPlaying(session.mode));
   const baseClip = timeline.clips[frame.clipIndex];
   expect(baseClip, 'Missing active clip');
 
@@ -132,41 +160,49 @@ export function derive(
     : baseClip;
   const presentation = presentationFor(activeClip.clip, activeClip.take);
 
-  const tool = activeTool(session.mode);
+  const { mode } = session;
   let stageView = frame;
-  if (tool) {
+  if ((mode.kind === 'idle' || mode.kind === 'retargeting') && mode.fullTake) {
     const { width, height } = activeClip.take.media;
     stageView = {
       ...frame,
       crop: { x: 0, y: 0, width, height },
       spotlight: null,
       spotlightRects: null,
+      activeSpotlights: null,
       ring: null,
     };
   } else if (session.textDraft && session.textDraft.clipIndex === frame.clipIndex) {
     stageView = {
       ...frame,
+      ...(session.textDraft.field === 'chapter' && {
+        toc: chapterOutline(doc.cut, frame.clipIndex, session.textDraft.text),
+      }),
       [frameFieldFor(session.textDraft.field)]: session.textDraft.text || ' ',
     };
   }
 
   const dirty = JSON.stringify(doc.cut) !== doc.cleanCut;
   const statusText = session.errorStatus
-    || (doc.conflict ? doc.conflict.message : dirty ? 'Unsaved' : doc.cleanStatus);
+    || (doc.conflict ? doc.conflict.message : session.historyStatus || (dirty ? 'Unsaved' : doc.cleanStatus));
 
   return {
     composition,
     timeline,
     frame,
     activeClip,
+    canEditSource: !frame.chapter && frame.outputMs < activeClip.end &&
+      frame.sourceMs < clipSourceDurationMs(activeClip.clip, activeClip.take),
     presentation,
     stageView,
     dirty,
     statusText,
     buildWarning: compositionWarnings(composition.diagnostics),
-    activeSelection: tool ? null : session.selection,
+    activeSelection: session.selection,
     canUndo: history.canUndo && !history.inTransaction,
     canRedo: history.canRedo && !history.inTransaction,
+    undoLabel: history.inTransaction ? null : history.undoLabel,
+    redoLabel: history.inTransaction ? null : history.redoLabel,
   };
 }
 

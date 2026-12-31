@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{
-    COMPRESSION_RATE, TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION, TEXT_LIMIT_CHAPTER_SUBTITLE,
-    TEXT_LIMIT_CHAPTER_TITLE,
+    TEXT_LIMIT_BOUNDARY, TEXT_LIMIT_CAPTION, TEXT_LIMIT_CHAPTER_SUBTITLE, TEXT_LIMIT_CHAPTER_TITLE,
+    serialize_speed_rate, ticks_per_compressed_ms,
 };
 use crate::error::{CoreError, Result};
 use crate::evidence::{
@@ -55,6 +55,19 @@ fn validate_ordered_track<T: SpanInterval>(spans: &[T]) -> Result<()> {
     Ok(())
 }
 
+fn validate_overlapping_track<T: SpanInterval>(spans: &[T]) -> Result<()> {
+    let mut prev_start = 0u64;
+    for span in spans {
+        if span.end_ms() == 0 || span.start_ms() < prev_start || span.end_ms() <= span.start_ms() {
+            return Err(CoreError::Validation(
+                "Expected chronologically ordered, positive intervals".to_string(),
+            ));
+        }
+        prev_start = span.start_ms();
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnchorSpan {
@@ -95,12 +108,13 @@ impl SpanInterval for CaptionSpan {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompressionSpan {
     pub start_ms: u64,
     pub end_ms: u64,
-    pub rate: u32,
+    #[serde(serialize_with = "serialize_speed_rate")]
+    pub rate: f64,
 }
 
 impl SpanInterval for CompressionSpan {
@@ -151,7 +165,7 @@ fn default_inset() -> f64 {
     0.88
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Clip {
     pub take: String,
@@ -198,7 +212,7 @@ impl Clip {
         for span in &self.spotlights {
             span.target.validate()?;
         }
-        validate_ordered_track(&self.spotlights)?;
+        validate_overlapping_track(&self.spotlights)?;
 
         for span in &self.punches {
             span.target.validate()?;
@@ -211,10 +225,10 @@ impl Clip {
         validate_ordered_track(&self.captions)?;
 
         for span in &self.compression {
-            if span.rate != COMPRESSION_RATE {
-                return Err(CoreError::Validation(format!(
-                    "Compression rate must be {COMPRESSION_RATE}"
-                )));
+            if ticks_per_compressed_ms(span.rate).is_none() {
+                return Err(CoreError::Validation(
+                    "Compression rate must be one of 1.5, 2, 3, 4, 6, 8".to_string(),
+                ));
             }
         }
         validate_ordered_track(&self.compression)?;

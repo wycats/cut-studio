@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::TICKS_PER_MS;
+use crate::constants::{TICKS_PER_MS, serialize_speed_rate, ticks_per_compressed_ms};
 use crate::cut::{Clip, Interval, SpanInterval};
 use crate::error::{CoreError, Result};
 use crate::evidence::{EvidenceEvent, PacingPolicy, Take, media_duration_ms, media_duration_ticks};
@@ -43,7 +43,8 @@ pub struct TrimLimits {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MappedSourceTime {
     pub source_ms: f64,
-    pub rate: u32,
+    #[serde(serialize_with = "serialize_speed_rate")]
+    pub rate: f64,
     pub accelerated: bool,
     pub chapter: Option<String>,
 }
@@ -278,15 +279,21 @@ pub fn editable_trim_limits(
         .copied()
         .ok_or_else(|| CoreError::InvalidState("Missing selected interval".to_string()))?;
 
-    let mut min = if index > 0 {
-        intervals[index - 1].end_ms
+    let duration = clip_source_duration_ms(clip, take);
+    let (mut min, mut max) = if track == TrackKey::Spotlights {
+        (0, duration)
     } else {
-        0
-    };
-    let mut max = if index + 1 < intervals.len() {
-        intervals[index + 1].start_ms
-    } else {
-        clip_source_duration_ms(clip, take)
+        let prev_end = if index > 0 {
+            intervals[index - 1].end_ms
+        } else {
+            0
+        };
+        let next_start = if index + 1 < intervals.len() {
+            intervals[index + 1].start_ms
+        } else {
+            duration
+        };
+        (prev_end, next_start)
     };
 
     if track == TrackKey::Compression
@@ -340,67 +347,102 @@ pub fn clip_output_ticks(clip: &Clip, take: &Take) -> u64 {
     let source_ticks = clip_source_duration_ticks(clip, take);
     let mut saved_ticks = 0u64;
     for span in &clip.compression {
-        let span_ticks = (span.end_ms - span.start_ms) * TICKS_PER_MS;
-        saved_ticks += span_ticks - span_ticks / (span.rate as u64);
+        let dur_ms = span.end_ms - span.start_ms;
+        let compressed_ticks_per_ms = ticks_per_compressed_ms(span.rate)
+            .unwrap_or_else(|| ((TICKS_PER_MS as f64) / span.rate).round() as u64);
+        saved_ticks += dur_ms * (TICKS_PER_MS - compressed_ticks_per_ms);
     }
 
     chapter_ticks + source_ticks - saved_ticks
 }
 
-pub fn source_to_output(clip: &Clip, source_ms: f64) -> f64 {
-    let mut output = clip.chapter.as_ref().map_or(0.0, |c| c.duration_ms as f64);
+pub(crate) fn snap_ticks(ticks: f64) -> f64 {
+    let rounded = ticks.round();
+    if (ticks - rounded).abs() <= 1e-7 {
+        rounded
+    } else {
+        ticks
+    }
+}
+
+pub fn source_to_output_ticks(clip: &Clip, source_ms: f64) -> f64 {
+    let mut output_ticks =
+        (clip.chapter.as_ref().map_or(0, |c| c.duration_ms) * TICKS_PER_MS) as f64;
     let mut previous = 0.0_f64;
 
     for span in &clip.compression {
         let start = span.start_ms as f64;
         let end_span = span.end_ms as f64;
-        let rate = span.rate as f64;
         if source_ms < start {
             break;
         }
         let end = source_ms.min(end_span);
-        output += start - previous + (end - start) / rate;
+        let compressed_ticks = ticks_per_compressed_ms(span.rate)
+            .map(|t| t as f64)
+            .unwrap_or((TICKS_PER_MS as f64) / span.rate);
+        output_ticks +=
+            (start - previous) * (TICKS_PER_MS as f64) + (end - start) * compressed_ticks;
         previous = end;
     }
 
-    output + (source_ms - previous)
+    output_ticks + (source_ms - previous) * (TICKS_PER_MS as f64)
 }
 
-pub fn output_to_source(clip: &Clip, local_ms: f64) -> MappedSourceTime {
-    let chapter_dur = clip.chapter.as_ref().map_or(0.0, |c| c.duration_ms as f64);
-    let mut source_ms = local_ms - chapter_dur;
-    if source_ms < 0.0 {
+pub fn source_to_output(clip: &Clip, source_ms: f64) -> f64 {
+    source_to_output_ticks(clip, source_ms) / (TICKS_PER_MS as f64)
+}
+
+pub fn output_to_source_ticks(clip: &Clip, local_ticks: f64) -> MappedSourceTime {
+    let local_ticks = snap_ticks(local_ticks);
+    let chapter_ticks = (clip.chapter.as_ref().map_or(0, |c| c.duration_ms) * TICKS_PER_MS) as f64;
+    let mut rem_ticks = local_ticks - chapter_ticks;
+    if rem_ticks < 0.0 {
         return MappedSourceTime {
             source_ms: 0.0,
-            rate: 1,
+            rate: 1.0,
             accelerated: false,
             chapter: clip.chapter.as_ref().map(|c| c.title.clone()),
         };
     }
 
+    let mut source_cursor_ms = 0.0_f64;
     for span in &clip.compression {
         let start = span.start_ms as f64;
         let end = span.end_ms as f64;
-        let rate = span.rate as f64;
-        if source_ms < start {
-            break;
-        }
-        let duration = (end - start) / rate;
-        if source_ms < start + duration {
+        let before_ticks = (start - source_cursor_ms) * (TICKS_PER_MS as f64);
+        if rem_ticks < before_ticks {
             return MappedSourceTime {
-                source_ms: start + (source_ms - start) * rate,
+                source_ms: source_cursor_ms + rem_ticks / (TICKS_PER_MS as f64),
+                rate: 1.0,
+                accelerated: false,
+                chapter: None,
+            };
+        }
+        rem_ticks -= before_ticks;
+        let compressed_ticks = ticks_per_compressed_ms(span.rate)
+            .map(|t| t as f64)
+            .unwrap_or((TICKS_PER_MS as f64) / span.rate);
+        let span_output_ticks = (end - start) * compressed_ticks;
+        if rem_ticks < span_output_ticks {
+            return MappedSourceTime {
+                source_ms: start + rem_ticks / compressed_ticks,
                 rate: span.rate,
                 accelerated: true,
                 chapter: None,
             };
         }
-        source_ms += end - start - duration;
+        rem_ticks -= span_output_ticks;
+        source_cursor_ms = end;
     }
 
     MappedSourceTime {
-        source_ms,
-        rate: 1,
+        source_ms: source_cursor_ms + rem_ticks / (TICKS_PER_MS as f64),
+        rate: 1.0,
         accelerated: false,
         chapter: None,
     }
+}
+
+pub fn output_to_source(clip: &Clip, local_ms: f64) -> MappedSourceTime {
+    output_to_source_ticks(clip, local_ms * (TICKS_PER_MS as f64))
 }

@@ -1,4 +1,4 @@
-import { clipSourceDurationMs, takeMarkers } from '../../core/index.ts';
+import { clipSourceDurationMs, formatSpeedRate, takeMarkers } from '../../core/index.ts';
 import { element, time } from '../dom.ts';
 import type { DerivedState } from '../state/derive.ts';
 import { idleMode, isPlaying } from '../state/mode.ts';
@@ -78,7 +78,7 @@ export function mountTransport(store: StudioStore) {
       const fallback = derived.frame.chapter
         ? 'Opening card'
         : derived.frame.rate > 1
-          ? `${derived.frame.rate}×`
+          ? formatSpeedRate(derived.frame.rate)
           : '';
       eventEl.textContent = aligned ? aligned.label : fallback;
       feedbackEl.textContent = store.session.trimFeedback;

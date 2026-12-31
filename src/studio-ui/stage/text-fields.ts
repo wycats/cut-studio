@@ -1,13 +1,12 @@
 import {
   canvas,
-  clipSourceDurationMs,
   subtitleLeading,
   type OverlayLayoutMetrics,
 } from '../../core/index.ts';
 import { activeElement, element, focusStagePart } from '../dom.ts';
 import { fieldMaxLength, stageFields, type StageField } from '../policy.ts';
 import type { DerivedState } from '../state/derive.ts';
-import { activeTool, isPlaying } from '../state/mode.ts';
+import { idleMode, isPlaying } from '../state/mode.ts';
 import type { StudioStore } from '../state/store.ts';
 
 export function mountTextFields(store: StudioStore) {
@@ -17,14 +16,18 @@ export function mountTextFields(store: StudioStore) {
   const addSubtitle = element('add-subtitle');
 
   let finishing = false;
+  let origin: HTMLElement | null = null;
   let lastEditingField: StageField | null = null;
 
   function start(field: StageField) {
     const active = activeElement();
     if (active instanceof HTMLElement) active.blur();
+    if (store.session.mode.kind === 'retargeting') store.setMode(idleMode);
+    if (isPlaying(store.session.mode)) store.seek(store.derived.frame.outputMs);
     if (!store.startText(field)) return;
+    origin = active instanceof HTMLElement ? active : null;
 
-    editor.focus({ preventScroll: true });
+    editor.focus();
     editor.select();
   }
 
@@ -41,9 +44,12 @@ export function mountTextFields(store: StudioStore) {
       finishing = false;
     }
 
-    if (restoreFocus && result) {
-      focusStagePart(overlay, `field:${result.field}`);
+    if (restoreFocus && result && !focusStagePart(overlay, `field:${result.field}`)) {
+      const fallback = result.field === 'chapter' ? element('add-opening')
+        : result.field === 'subtitle' ? addSubtitle : addOnStage;
+      (origin?.isConnected && origin !== document.body && !origin.hidden ? origin : fallback).focus({ preventScroll: true });
     }
+    origin = null;
   }
 
   addOnStage.onclick = () => start('caption');
@@ -106,14 +112,11 @@ export function mountTextFields(store: StudioStore) {
 
   function update(derived: DerivedState, labels: OverlayLayoutMetrics) {
     const mode = store.session.mode;
-    const tool = activeTool(mode);
-    const playing = isPlaying(mode);
+    const busy = isPlaying(mode) || mode.kind === 'dragging';
     const view = derived.stageView;
-    const duration = clipSourceDurationMs(derived.activeClip.clip, derived.activeClip.take);
-
-    addOnStage.hidden = Boolean(tool) || playing || Boolean(view.chapter) || Boolean(view.caption) ||
-      derived.frame.sourceMs >= duration;
-    addSubtitle.hidden = Boolean(tool) || playing || !view.chapter || Boolean(view.chapterSubtitle);
+    addOnStage.hidden = busy || !derived.canEditSource || Boolean(view.caption);
+    addSubtitle.hidden = busy || !view.chapter || Boolean(view.chapterSubtitle) ||
+      !derived.activeClip.clip.chapter?.title.trim();
 
     addOnStage.style.height = `${labels.gutter / canvas.height * 100}%`;
     addOnStage.style.fontSize = `${labels.caption.size / canvas.width * 100}cqw`;
@@ -134,6 +137,13 @@ export function mountTextFields(store: StudioStore) {
     if (lastEditingField !== draft.field) {
       lastEditingField = draft.field;
       editor.setAttribute('aria-label', `${stageFields[draft.field]} on stage`);
+      editor.placeholder = draft.field === 'chapter'
+        ? 'Chapter title…'
+        : draft.field === 'subtitle'
+          ? 'Subtitle…'
+          : draft.field === 'boundary'
+            ? 'Boundary…'
+            : 'Type caption…';
     }
     editor.hidden = false;
     positionEditor(draft.field, labels);

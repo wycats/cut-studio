@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::{CANVAS_HEIGHT, CANVAS_WIDTH, FPS, TICKS_PER_FRAME, TICKS_PER_MS};
+use crate::constants::{
+    CANVAS_HEIGHT, CANVAS_WIDTH, FPS, TICKS_PER_FRAME, TICKS_PER_MS, format_speed_rate,
+    serialize_speed_rate,
+};
 use crate::cut::{Clip, CutManifest, Interval, SpanInterval};
 use crate::error::{CoreError, Result};
 use crate::evidence::{EvidenceEvent, MediaScale, PacingPolicy, PaletteId, Rect, Take, Takes};
@@ -10,11 +13,11 @@ use crate::geometry::{
     CanvasRect, PixelRect, compute_geometry, ease_in_out_cubic, ease_out_cubic, envelope, js_round,
     project,
 };
-use crate::targets::resolve_target;
+use crate::targets::{resolve_target, union_rects};
 use crate::time::{
     ProtectedWindow, clip_output_ticks, clip_source_duration_ms, clip_source_exact_duration_ms,
-    contains_interval, latency_windows, output_to_source, overridden_realtime_reasons,
-    protected_windows, source_to_output,
+    contains_interval, latency_windows, output_to_source_ticks, overridden_realtime_reasons,
+    protected_windows, snap_ticks, source_to_output, source_to_output_ticks,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,12 +138,20 @@ pub struct PressRingState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActiveSpotlight {
+    pub rects: Vec<CanvasRect>,
+    pub opacity: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TimelineFrameState {
     pub clip_index: usize,
     pub take: String,
     pub source_ms: f64,
     pub output_ms: f64,
-    pub rate: u32,
+    #[serde(serialize_with = "serialize_speed_rate")]
+    pub rate: f64,
     pub accelerated: bool,
     pub inset: f64,
     pub tint: PaletteId,
@@ -157,6 +168,8 @@ pub struct TimelineFrameState {
     pub spotlight: Option<CanvasRect>,
     pub spotlight_rects: Option<Vec<CanvasRect>>,
     pub spotlight_opacity: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_spotlights: Option<Vec<ActiveSpotlight>>,
     pub ring: Option<PressRingState>,
 }
 
@@ -284,7 +297,8 @@ fn build_diagnostics(clips: &[ResolvedClip]) -> Vec<CompositionDiagnostic> {
                     span: interval,
                     reasons,
                     message: format!(
-                        "4× speed ({start}s–{end}s) overrides realtime beat {reason_list} in {}",
+                        "{} speed ({start}s–{end}s) overrides realtime beat {reason_list} in {}",
+                        format_speed_rate(span.rate),
                         entry.clip.take
                     ),
                 },
@@ -403,27 +417,45 @@ pub fn validate_cut(cut: &CutManifest, takes: &Takes) -> Result<()> {
     Ok(())
 }
 
-fn evaluate_resolved(
+/// Controls whether interval transitions (fade-in/out opacity and punch-in zoom
+/// easing) are evaluated along their motion envelopes or settled at full strength
+/// across each active `[startMs, endMs)` interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationMode {
+    /// Playback and export evaluation: apply ease-in/ease-out envelopes.
+    Playback,
+    /// Paused editing preview: render every interval active at `t` settled at `1.0`.
+    Settled,
+}
+
+fn evaluate_resolved_ticks(
     cut: &CutManifest,
     clips: &[ResolvedClip],
-    duration_ms: f64,
-    output_time_ms: f64,
+    duration_ticks: u64,
+    output_ticks: f64,
+    mode: EvaluationMode,
 ) -> Result<TimelineFrameState> {
-    if !output_time_ms.is_finite() || output_time_ms < 0.0 || output_time_ms > duration_ms + 1e-6 {
+    let max_ticks = duration_ticks as f64;
+    if !output_ticks.is_finite()
+        || output_ticks < 0.0
+        || output_ticks > max_ticks + 1e-6 * (TICKS_PER_MS as f64)
+    {
         return Err(CoreError::TimeOutsideCut);
     }
 
-    let clamped_time = output_time_ms.min(duration_ms);
+    let clamped_ticks = snap_ticks(output_ticks).min(max_ticks);
+    let clamped_time = clamped_ticks / (TICKS_PER_MS as f64);
     let active = clips
         .iter()
-        .find(|entry| clamped_time < entry.end)
+        .find(|entry| clamped_ticks < (entry.end_ticks as f64))
         .or_else(|| clips.last())
         .ok_or_else(|| CoreError::InvalidState("Empty cut".to_string()))?;
 
     let clip = &active.clip;
     let take = &active.take;
-    let local_ms = clamped_time - active.offset;
-    let time = output_to_source(clip, local_ms);
+    let local_ticks = clamped_ticks - (active.offset_ticks as f64);
+    let local_ms = local_ticks / (TICKS_PER_MS as f64);
+    let time = output_to_source_ticks(clip, local_ticks);
     let source_ms = time.source_ms;
     let in_chapter = time.chapter.is_some();
 
@@ -434,11 +466,14 @@ fn evaluate_resolved(
                   enter_ease: fn(f64) -> f64,
                   exit_ease: fn(f64) -> f64|
      -> f64 {
-        let start = source_to_output(clip, start_ms as f64);
-        let end = source_to_output(clip, end_ms as f64);
+        if mode == EvaluationMode::Settled {
+            return 1.0;
+        }
+        let start_ticks = source_to_output_ticks(clip, start_ms as f64);
+        let end_ticks = source_to_output_ticks(clip, end_ms as f64);
         envelope(
-            local_ms - start,
-            end - start,
+            (local_ticks - start_ticks) / (TICKS_PER_MS as f64),
+            (end_ticks - start_ticks) / (TICKS_PER_MS as f64),
             enter_ms,
             exit_ms,
             enter_ease,
@@ -468,14 +503,35 @@ fn evaluate_resolved(
     });
     let view = compute_geometry(take, cut.inset, focus, zoom);
 
-    let spotlight = if in_chapter {
-        None
+    let resolved_spotlights: Vec<(ActiveSpotlight, CanvasRect)> = if in_chapter {
+        Vec::new()
     } else {
         clip.spotlights
             .iter()
-            .find(|s| contains_interval(*s, source_ms))
+            .filter(|s| contains_interval(*s, source_ms))
+            .filter_map(|s| {
+                let resolved = resolve_target(take, &s.target, source_ms)?;
+                let rects: Vec<CanvasRect> = resolved
+                    .regions
+                    .iter()
+                    .map(|b| project(*b, take, view))
+                    .collect();
+                if rects.is_empty() {
+                    return None;
+                }
+                let bounds = project(resolved.bounds, take, view);
+                let opacity = motion(
+                    s.start_ms,
+                    s.end_ms,
+                    180.0,
+                    160.0,
+                    ease_out_cubic,
+                    ease_out_cubic,
+                );
+                Some((ActiveSpotlight { rects, opacity }, bounds))
+            })
+            .collect()
     };
-    let resolved_spotlight = spotlight.and_then(|s| resolve_target(take, &s.target, source_ms));
     let caption = if in_chapter {
         None
     } else {
@@ -527,6 +583,7 @@ fn evaluate_resolved(
     }
 
     let chapter_opacity = match (&time.chapter, &clip.chapter) {
+        (Some(_), Some(_)) if mode == EvaluationMode::Settled => 1.0,
         (Some(_), Some(chapter_card)) => envelope(
             local_ms,
             chapter_card.duration_ms as f64,
@@ -547,16 +604,37 @@ fn evaluate_resolved(
         None
     };
 
-    let spotlight_opacity = match (spotlight, &resolved_spotlight) {
-        (Some(s), Some(_)) => motion(
-            s.start_ms,
-            s.end_ms,
-            180.0,
-            160.0,
-            ease_out_cubic,
-            ease_out_cubic,
-        ),
-        _ => 0.0,
+    let spotlight_opacity = resolved_spotlights
+        .iter()
+        .map(|(item, _)| item.opacity)
+        .fold(0.0_f64, f64::max);
+    let spotlight = if resolved_spotlights.is_empty() {
+        None
+    } else if resolved_spotlights.len() == 1 {
+        Some(resolved_spotlights[0].1)
+    } else {
+        let all_bounds: Vec<CanvasRect> = resolved_spotlights.iter().map(|(_, b)| *b).collect();
+        union_rects(&all_bounds)
+    };
+    let spotlight_rects = if resolved_spotlights.is_empty() {
+        None
+    } else {
+        Some(
+            resolved_spotlights
+                .iter()
+                .flat_map(|(item, _)| item.rects.iter().copied())
+                .collect(),
+        )
+    };
+    let active_spotlights = if resolved_spotlights.is_empty() {
+        None
+    } else {
+        Some(
+            resolved_spotlights
+                .into_iter()
+                .map(|(item, _)| item)
+                .collect(),
+        )
     };
 
     Ok(TimelineFrameState {
@@ -578,51 +656,75 @@ fn evaluate_resolved(
         caption_offset_y: 4.0 * (1.0 - caption_opacity),
         viewport: view.viewport,
         crop: view.crop,
-        spotlight: resolved_spotlight
-            .as_ref()
-            .map(|r| project(r.bounds, take, view)),
-        spotlight_rects: resolved_spotlight
-            .as_ref()
-            .map(|r| r.regions.iter().map(|b| project(*b, take, view)).collect()),
+        spotlight,
+        spotlight_rects,
         spotlight_opacity,
+        active_spotlights,
         ring,
     })
 }
 
 impl Composition {
     pub fn frame_at(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
-        evaluate_resolved(&self.cut, &self.clips, self.duration_ms, output_time_ms)
+        evaluate_resolved_ticks(
+            &self.cut,
+            &self.clips,
+            self.duration_ticks,
+            output_time_ms * (TICKS_PER_MS as f64),
+            EvaluationMode::Playback,
+        )
+    }
+
+    pub fn frame_at_settled(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
+        evaluate_resolved_ticks(
+            &self.cut,
+            &self.clips,
+            self.duration_ticks,
+            output_time_ms * (TICKS_PER_MS as f64),
+            EvaluationMode::Settled,
+        )
     }
 
     pub fn frame_at_index(&self, index: u64) -> Result<TimelineFrameState> {
-        let ms = ((index * TICKS_PER_FRAME) as f64) / (TICKS_PER_MS as f64);
-        self.frame_at(ms)
+        evaluate_resolved_ticks(
+            &self.cut,
+            &self.clips,
+            self.duration_ticks,
+            (index * TICKS_PER_FRAME) as f64,
+            EvaluationMode::Playback,
+        )
     }
 
     pub fn output_at(&self, clip_index: usize, source_ms: f64) -> Result<f64> {
         let entry = self.clips.get(clip_index).ok_or_else(|| {
             CoreError::InvalidState(format!("Missing clip at index {clip_index}"))
         })?;
-        Ok(entry.offset + source_to_output(&entry.clip, source_ms))
+        Ok(
+            ((entry.offset_ticks as f64) + source_to_output_ticks(&entry.clip, source_ms))
+                / (TICKS_PER_MS as f64),
+        )
     }
 
     pub fn source_at(&self, output_time_ms: f64) -> Result<SourcePosition> {
-        if !output_time_ms.is_finite()
-            || output_time_ms < 0.0
-            || output_time_ms > self.duration_ms + 1e-6
+        let max_ticks = self.duration_ticks as f64;
+        let output_ticks = output_time_ms * (TICKS_PER_MS as f64);
+        if !output_ticks.is_finite()
+            || output_ticks < 0.0
+            || output_ticks > max_ticks + 1e-6 * (TICKS_PER_MS as f64)
         {
             return Err(CoreError::TimeOutsideCut);
         }
 
-        let clamped = output_time_ms.min(self.duration_ms);
+        let clamped_ticks = snap_ticks(output_ticks).min(max_ticks);
         let active = self
             .clips
             .iter()
-            .find(|entry| clamped < entry.end)
+            .find(|entry| clamped_ticks < (entry.end_ticks as f64))
             .or_else(|| self.clips.last())
             .ok_or_else(|| CoreError::InvalidState("Empty cut".to_string()))?;
-        let local_ms = clamped - active.offset;
-        let mapped = output_to_source(&active.clip, local_ms);
+        let local_ticks = clamped_ticks - (active.offset_ticks as f64);
+        let local_ms = local_ticks / (TICKS_PER_MS as f64);
+        let mapped = output_to_source_ticks(&active.clip, local_ticks);
 
         Ok(SourcePosition {
             clip_index: active.clip_index,
@@ -696,6 +798,12 @@ pub fn evaluate_cut_at(
     takes: &Takes,
     output_time_ms: f64,
 ) -> Result<TimelineFrameState> {
-    let (clips, _, duration_ms, _) = resolve_clips(cut, takes)?;
-    evaluate_resolved(cut, &clips, duration_ms, output_time_ms)
+    let (clips, duration_ticks, _, _) = resolve_clips(cut, takes)?;
+    evaluate_resolved_ticks(
+        cut,
+        &clips,
+        duration_ticks,
+        output_time_ms * (TICKS_PER_MS as f64),
+        EvaluationMode::Playback,
+    )
 }

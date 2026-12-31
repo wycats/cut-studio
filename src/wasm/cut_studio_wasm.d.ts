@@ -14,6 +14,7 @@ export class WasmComposition {
   outputSpecJson(): string;
   renderOverlayAt(output_time_ms: number, wash_id?: string | null, clip_id?: string | null): string;
   frameAtIndexJson(index: number): string;
+  frameAtSettledJson(output_time_ms: number): string;
   overlaySceneAtJson(output_time_ms: number): string;
   constructor(cut_json: string, takes_json: string);
   webVtt(): string;
@@ -167,6 +168,7 @@ export interface InitOutput {
   readonly wasmcomposition_durationTicks: (a: number) => number;
   readonly wasmcomposition_frameAtIndexJson: (a: number, b: number, c: number) => void;
   readonly wasmcomposition_frameAtJson: (a: number, b: number, c: number) => void;
+  readonly wasmcomposition_frameAtSettledJson: (a: number, b: number, c: number) => void;
   readonly wasmcomposition_new: (a: number, b: number, c: number, d: number, e: number) => void;
   readonly wasmcomposition_outputAt: (a: number, b: number, c: number, d: number) => void;
   readonly wasmcomposition_outputSpecJson: (a: number, b: number) => void;

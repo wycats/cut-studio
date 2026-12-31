@@ -14,9 +14,7 @@ Studio serves your `.demo-takes/` project locally from the native `cut-studio` b
 
 - **Direct stage editing:** Click any caption, opening-card title, or subtitle directly on the 16:9 stage to edit it in place, and toggle press rings, tint, inset, and boundary badges in the Canvas inspector.
 - **4× speed & honest pacing:** Recorded `idle()` waits start compressed at `4×` in new cuts, and you can trim, delete, or add `4× Speed` spans anywhere on a video take. Every accelerated frame carries an unconditional `4×` corner badge, and compressing across a recorded `realtime()` beat raises an explicit warning in Studio and the CLI.
-- **Tracked region & code spotlights:** Arm **Spotlight** or **Punch in**, click any recorded region or drag across Monaco lines, and hold `Shift` (or click **+ Target**) to highlight multiple targets at once.
-
-![Cut Studio inspector showing multi-target spotlight chips for left and right code panes with line-range controls and timeline selection](../../docs/media/studio-inspector-edit.png)
+- **Tracked regions and code:** Pause and hover over a region or drag across Monaco lines, then choose **Spotlight** or **Punch in**. To highlight both panes, add a Spotlight in each and align their edges on Tracks. You can also browse regions, symbols and line ranges from the summary above the Stage.
 
 ## 2. Preview every beat before exporting
 

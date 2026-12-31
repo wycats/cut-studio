@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::composition::{ChapterState, TimelineFrameState};
-use crate::constants::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use crate::constants::{CANVAS_HEIGHT, CANVAS_WIDTH, format_speed_rate};
 use crate::evidence::{PaletteId, Rect};
 use crate::font_metrics::GeistMetrics;
 
@@ -163,6 +163,8 @@ pub struct OpeningCard {
 pub struct SpotlightOverlay {
     pub viewport: Rect,
     pub focuses: Vec<RoundedRect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_opacities: Vec<f64>,
     pub opacity: f64,
 }
 
@@ -593,8 +595,8 @@ pub fn build_overlay_scene(frame: &TimelineFrameState) -> OverlayScene {
     });
 
     // Unconditional output honesty: every accelerated non-chapter frame emits the rate badge.
-    let speed_badge = if !is_chapter && frame.rate > 1 {
-        let badge_text = format!("{}×", frame.rate);
+    let speed_badge = if !is_chapter && frame.rate > 1.0 {
+        let badge_text = format_speed_rate(frame.rate);
         let m = fit_label(
             &badge_text,
             CANVAS_WIDTH - 50.0,
@@ -655,12 +657,27 @@ pub fn build_overlay_scene(frame: &TimelineFrameState) -> OverlayScene {
     };
 
     let spotlight = if !is_chapter {
-        let regions: Vec<Rect> = match (&frame.spotlight_rects, frame.spotlight) {
-            (Some(rects), _) if !rects.is_empty() => rects.clone(),
-            (_, Some(single)) => vec![single],
-            _ => Vec::new(),
+        let groups: Vec<(Vec<Rect>, f64)> = match &frame.active_spotlights {
+            Some(items) if !items.is_empty() => items
+                .iter()
+                .filter(|item| !item.rects.is_empty())
+                .map(|item| (item.rects.clone(), item.opacity))
+                .collect(),
+            _ => {
+                let fallback: Vec<Rect> = match (&frame.spotlight_rects, frame.spotlight) {
+                    (Some(rects), _) if !rects.is_empty() => rects.clone(),
+                    (_, Some(single)) => vec![single],
+                    _ => Vec::new(),
+                };
+                if fallback.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(fallback, frame.spotlight_opacity)]
+                }
+            }
         };
-        if regions.is_empty() {
+
+        if groups.is_empty() {
             None
         } else {
             let margin = 6.0;
@@ -668,13 +685,19 @@ pub fn build_overlay_scene(frame: &TimelineFrameState) -> OverlayScene {
             let min_y = frame.viewport.y + margin;
             let max_x = frame.viewport.x + frame.viewport.width - margin;
             let max_y = frame.viewport.y + frame.viewport.height - margin;
-            let pad_x = if regions.len() > 1 { 3.0 } else { 4.0 };
-            let pad_y = if regions.len() > 1 { 1.0 } else { 4.0 };
-            let radius = if regions.len() > 1 { 4.0 } else { 8.0 };
 
-            let focuses: Vec<RoundedRect> = regions
-                .into_iter()
-                .filter_map(|r| {
+            let mut focuses = Vec::new();
+            let mut focus_opacities = Vec::new();
+            let mut max_opacity = 0.0_f64;
+
+            for (regions, item_opacity) in groups {
+                let multi_box = regions.len() > 1;
+                let pad_x = if multi_box { 3.0 } else { 4.0 };
+                let pad_y = if multi_box { 1.0 } else { 4.0 };
+                let radius = if multi_box { 4.0 } else { 8.0 };
+
+                let mut added_any = false;
+                for r in regions {
                     let left = min_x.max(r.x - pad_x);
                     let top = min_y.max(r.y - pad_y);
                     let right = max_x.min(r.x + r.width + pad_x);
@@ -682,24 +705,32 @@ pub fn build_overlay_scene(frame: &TimelineFrameState) -> OverlayScene {
                     let w = (right - left).max(0.0);
                     let h = (bottom - top).max(0.0);
                     if w > 0.0 && h > 0.0 {
-                        Some(RoundedRect {
+                        focuses.push(RoundedRect {
                             x: left,
                             y: top,
                             width: w,
                             height: h,
                             radius,
-                        })
-                    } else {
-                        None
+                        });
+                        focus_opacities.push(item_opacity);
+                        added_any = true;
                     }
-                })
-                .collect();
+                }
+                if added_any {
+                    max_opacity = max_opacity.max(item_opacity);
+                }
+            }
 
-            Some(SpotlightOverlay {
-                viewport: frame.viewport,
-                focuses,
-                opacity: frame.spotlight_opacity,
-            })
+            if focuses.is_empty() {
+                None
+            } else {
+                Some(SpotlightOverlay {
+                    viewport: frame.viewport,
+                    focuses,
+                    focus_opacities,
+                    opacity: max_opacity.max(frame.spotlight_opacity),
+                })
+            }
         }
     } else {
         None
@@ -990,27 +1021,57 @@ pub fn project_overlay_svg(scene: &OverlayScene, options: &SvgProjectionOptions)
             ));
 
             if let Some(spot) = &scene.spotlight {
-                let outer = rounded_rect_path(
+                let veil_op = spot.opacity.clamp(0.0, 1.0);
+                let mask_id = format!("{}-spot-mask", options.clip_id);
+                let mut cutouts = String::new();
+                let mut outlines = String::new();
+                for (index, f) in spot.focuses.iter().enumerate() {
+                    let focus_op = spot
+                        .focus_opacities
+                        .get(index)
+                        .copied()
+                        .unwrap_or(veil_op)
+                        .clamp(0.0, 1.0);
+                    let cutout_op = if veil_op > 0.0 {
+                        (focus_op / veil_op).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    cutouts.push_str(&format!(
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"black\" fill-opacity=\"{cutout_op}\"/>",
+                        f.x, f.y, f.width, f.height, f.radius
+                    ));
+                    outlines.push_str(&format!(
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\" stroke-opacity=\"{}\"/>",
+                        f.x,
+                        f.y,
+                        f.width,
+                        f.height,
+                        f.radius,
+                        pal.accent,
+                        0.75 * focus_op
+                    ));
+                }
+                out.push_str(&format!(
+                    "<defs><mask id=\"{mask_id}\" maskUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\">\
+                     <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"white\"/>\
+                     {cutouts}</mask></defs>\
+                     <g>\
+                     <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"black\" fill-opacity=\"{}\" mask=\"url(#{mask_id})\"/>\
+                     {outlines}</g>",
                     spot.viewport.x,
                     spot.viewport.y,
                     spot.viewport.width,
                     spot.viewport.height,
-                    0.0,
-                );
-                let mut holes = String::new();
-                let mut outlines = String::new();
-                for f in &spot.focuses {
-                    holes.push_str(&rounded_rect_path(f.x, f.y, f.width, f.height, f.radius));
-                    outlines.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.5\" stroke-opacity=\".75\"/>",
-                        f.x, f.y, f.width, f.height, f.radius, pal.accent
-                    ));
-                }
-                out.push_str(&format!(
-                    "<g opacity=\"{}\">\
-                     <path fill=\"black\" fill-opacity=\".35\" fill-rule=\"evenodd\" d=\"{outer}{holes}\"/>\
-                     {outlines}</g>",
-                    spot.opacity
+                    spot.viewport.x,
+                    spot.viewport.y,
+                    spot.viewport.width,
+                    spot.viewport.height,
+                    spot.viewport.x,
+                    spot.viewport.y,
+                    spot.viewport.width,
+                    spot.viewport.height,
+                    0.35 * veil_op
                 ));
             }
 

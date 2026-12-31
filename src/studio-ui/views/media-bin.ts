@@ -100,6 +100,11 @@ export function mountMediaBin(
 
   function close() {
     request?.abort();
+    for (const video of Array.from(list.querySelectorAll('video'))) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
     list.replaceChildren();
     panel.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');

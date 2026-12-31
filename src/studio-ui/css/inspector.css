@@ -25,7 +25,7 @@ small {
   letter-spacing: 0;
 }
 
-.palette {
+#rates {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -47,7 +47,7 @@ small {
   line-height: 1.35;
 }
 
-:is(.palette, #presets, #anchors) button {
+:is(#presets, .anchor-markers, .anchor-edge-toggle) button {
   border-radius: 0;
   background: var(--control);
   color: var(--label);
@@ -55,33 +55,21 @@ small {
   min-height: 1.75rem;
 }
 
-:is(.palette, #presets, #anchors) button:hover:not(:disabled) {
+:is(#presets, .anchor-markers, .anchor-edge-toggle) button:hover:not(:disabled) {
   color: #fff;
   background: var(--surface-raised);
 }
 
-:is(.palette, #presets, #anchors) button[aria-pressed=true] {
+:is(#presets, .anchor-edge-toggle) button[aria-pressed=true] {
   color: var(--text);
   box-shadow: inset 0 0 0 2px var(--text);
 }
 
-:is(.palette, #presets, #anchors) button:focus-visible { z-index: var(--z-base); }
+:is(#presets, .anchor-markers, .anchor-edge-toggle) button:focus-visible { z-index: var(--z-base); }
 
-.palette button {
-  display: grid;
-  justify-items: center;
-  padding: 0.5rem 0 0.375rem;
-  gap: 0.25rem;
-}
+.anchor-markers button:disabled { color: #888; }
 
-.palette svg {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-
-.palette button:disabled, #anchors button:disabled { color: #888; }
-
-/* Canvas */
+/* Clip presentation */
 .tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -102,8 +90,6 @@ small {
   background: transparent;
   color: var(--text);
 }
-
-.tiles button:disabled:not([aria-pressed=true]) { opacity: 0.55; }
 
 .tiles span {
   display: grid;
@@ -200,13 +186,6 @@ aside #boundary {
   padding-inline: 0.375rem;
 }
 
-#boundary:disabled {
-  color: var(--label);
-  border-color: transparent;
-  background: transparent;
-  padding: 0;
-}
-
 .boundary:has(#pill:not(:checked)) #boundary:not(:focus) { color: var(--muted); }
 aside .row svg { flex: none; }
 
@@ -254,38 +233,46 @@ aside .row svg { flex: none; }
   margin-left: auto;
 }
 
-/* Opening card */
-.opening {
+#rates { margin-bottom: 0.5rem; }
+#rates label {
+  position: relative;
   display: grid;
-  grid-template-columns: 7.25rem minmax(0, 1fr);
-  gap: 0.4375rem 0.75rem;
+  place-items: center;
+  min-height: 1.75rem;
+  background: var(--control);
+  color: var(--label);
+  font-weight: 500;
 }
-
-#show {
-  grid-row: span 2;
-  align-self: center;
+#rates input {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  overflow: hidden;
-  border: 1px solid var(--surface-hover);
+  height: 100%;
+  appearance: none;
+  cursor: pointer;
 }
-
-#show svg {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  pointer-events: none;
+#rates label:hover { background: var(--surface-raised); }
+#rates label:has(:checked) {
+  color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--text);
 }
+#rates input:focus-visible { z-index: var(--z-base); }
 
-#subtitle { grid-column: 1 / -1; }
-#subtitle:disabled { opacity: 0.55; }
-
-#show:disabled {
-  aspect-ratio: 16 / 9;
-  border-style: dashed;
+.metadata, .opening button {
+  justify-content: space-between;
+  min-height: 1.5rem;
   color: var(--muted);
 }
+.metadata span, .opening button span { color: var(--text); }
+#policy { user-select: text; }
+#disclosure-text { margin: 0.25rem 0 0.5rem; overflow-wrap: anywhere; }
 
-#show:not(:disabled):hover { border-color: var(--text); }
+.opening { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; }
+.opening button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 
 .opening label, .timing label, #detail {
   display: flex;
@@ -299,7 +286,6 @@ aside .row svg { flex: none; }
 .opening .seconds { width: min(100%, 5rem); }
 
 /* Selection and timing */
-body[data-tool] #empty, :host([data-tool]) #empty { color: var(--tool); }
 #selection h2 { color: var(--color); }
 #empty {
   margin: 0;
@@ -322,46 +308,39 @@ body[data-tool] #empty, :host([data-tool]) #empty { color: var(--tool); }
   text-align: right;
 }
 
-#target-chips:not([hidden]) {
+#change-target {
+  width: 100%;
   margin-top: 0.5rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3125rem;
-}
-
-.target-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.1875rem 0.4375rem;
-  font-size: var(--text-xs);
-  background: color-mix(in srgb, var(--color) 12%, var(--well));
-  border: 1px solid color-mix(in srgb, var(--color) 35%, var(--line));
-  border-radius: var(--radius-sm);
-  color: var(--text);
-}
-
-.target-chip button {
-  padding: 0 0.125rem;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1;
-}
-
-.target-chip button:hover { color: var(--danger); }
-
-#target-chips .add-target {
-  padding: 0.1875rem 0.4375rem;
-  font-size: var(--text-xs);
-  background: transparent;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-sm);
+  min-height: 1.75rem;
+  background: var(--control);
   color: var(--label);
+  font-weight: 500;
 }
-
-#target-chips .add-target:hover {
-  border-color: var(--color);
+#change-target:hover, #change-target[aria-pressed=true] { background: var(--surface-raised); color: var(--text); }
+#policy-info {
+  anchor-name: --policy-info;
+  width: 1.5rem;
+  height: 1.5rem;
+  color: var(--muted);
+}
+#policy-info:hover { color: var(--text); }
+#policy-help {
+  width: min(17.5rem, 90vw);
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   color: var(--text);
+  line-height: 1.5;
+}
+@supports (position-area: bottom) {
+  #policy-help {
+    position-anchor: --policy-info;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block;
+    margin: 0.25rem 0;
+    justify-self: end;
+  }
 }
 
 #code-picker:not([hidden]) {
@@ -409,13 +388,55 @@ body[data-tool] #empty, :host([data-tool]) #empty { color: var(--tool); }
   box-shadow: inset 0 0 0 1.5px var(--color);
 }
 
-#code-symbols:not(:empty) {
+#code-symbols:not(:empty),
+.symbol-scope {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 0.25rem;
+  min-width: 0;
+}
+
+.symbol-branch {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.symbol-scope {
+  position: relative;
+  align-self: stretch;
+  padding-inline-start: 0.625rem;
+}
+
+.symbol-scope::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.25rem;
+  width: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+  transition: background 0.12s;
+}
+
+.symbol-scope[data-selected-path=true]::before {
+  background: var(--border-mid);
+}
+
+.symbol-scope[data-hover-path=true]::before {
+  background: var(--border-strong);
 }
 
 #code-symbols button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.1875rem 0.4375rem;
   font-size: var(--text-xs);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -423,6 +444,36 @@ body[data-tool] #empty, :host([data-tool]) #empty { color: var(--tool); }
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--label);
+}
+
+#code-symbols button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#code-symbols button svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex: none;
+  color: var(--muted);
+  stroke: none;
+  fill: none;
+}
+
+#code-symbols button[data-ancestor-hover=true] {
+  color: var(--text);
+  border-color: var(--border-mid);
+}
+
+#code-symbols button[data-ancestor-hover=true] svg {
+  color: var(--label);
+}
+
+#code-symbols button:hover svg,
+#code-symbols button[aria-pressed="true"] svg {
+  color: var(--color);
 }
 
 #code-symbols button:hover {
@@ -497,31 +548,64 @@ body[data-tool] #empty, :host([data-tool]) #empty { color: var(--tool); }
 .seconds:hover, aside input:not([type]):enabled:hover { border-color: #505050; }
 
 #anchors:not(:empty) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px;
+  display: grid;
+  gap: 0.375rem;
   margin-top: 0.625rem;
 }
 
-#anchors:not(:empty)::before {
-  content: attr(aria-label);
-  flex-basis: 100%;
-  margin-bottom: 0.25rem;
+.anchor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   color: var(--muted);
+  font-size: var(--text-xs);
 }
 
-#anchors button {
-  flex: 1 0 5rem;
-  padding: 0.3125rem 0.125rem;
+.anchor-edge-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
 }
 
-#anchors small { display: block; }
+.anchor-edge-toggle button {
+  min-height: 1.375rem;
+  padding: 0 0.4375rem;
+  font-size: var(--text-xs);
+}
 
-#anchors button:only-child {
+.anchor-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
+}
+
+.anchor-markers button {
+  flex: 1 0 4.5rem;
+  padding: 0.3125rem 0.375rem;
+}
+
+.anchor-markers button small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+.anchor-markers button[data-aligned=true] {
+  color: var(--text);
+  box-shadow: inset 0 2px 0 var(--mint);
+}
+
+.anchor-markers button[data-aligned=true] small {
+  color: var(--mint);
+}
+
+.anchor-markers button:only-child {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding-inline: 0.5625rem;
 }
 
-#anchors button:disabled small { color: inherit; }
+.anchor-markers button:disabled small { color: inherit; }

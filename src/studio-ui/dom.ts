@@ -13,10 +13,6 @@ export function activeElement(): Element | null {
   return currentRoot.activeElement;
 }
 
-export function toolHost(): HTMLElement {
-  return currentRoot instanceof ShadowRoot ? (currentRoot.host as HTMLElement) : currentRoot.body;
-}
-
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const node = currentRoot.getElementById(id);
   expect(node, `Missing control: ${id}`);

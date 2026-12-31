@@ -3,6 +3,25 @@ import type { DerivedState } from '../state/derive.ts';
 import type { PersistenceController } from '../state/persistence.ts';
 import type { StudioStore } from '../state/store.ts';
 
+const stageActionStorageKey = 'cut-studio.stage-action-labels';
+type StageActionStyle = 'labels' | 'icons';
+
+function readStageActionStyle(): StageActionStyle {
+  try {
+    return window.localStorage.getItem(stageActionStorageKey) === 'icons' ? 'icons' : 'labels';
+  } catch {
+    return 'labels';
+  }
+}
+
+function writeStageActionStyle(style: StageActionStyle): void {
+  try {
+    window.localStorage.setItem(stageActionStorageKey, style);
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+}
+
 export function mountHeader(store: StudioStore, persistence: PersistenceController) {
   const nameEl = element('name');
   const statusEl = element('status');
@@ -12,6 +31,25 @@ export function mountHeader(store: StudioStore, persistence: PersistenceControll
   const undoBtn = element<HTMLButtonElement>('undo');
   const redoBtn = element<HTMLButtonElement>('redo');
   const saveBtn = element<HTMLButtonElement>('save');
+  const targetsEl = element('targets');
+  const actionStyleRadios = Array.from(
+    element('stage-action-style').querySelectorAll<HTMLInputElement>('input[name=stage-actions]'),
+  );
+
+  function applyStageActionStyle(style: StageActionStyle, persist: boolean) {
+    targetsEl.dataset.stageActions = style;
+    for (const radio of actionStyleRadios) {
+      radio.checked = radio.value === style;
+    }
+    if (persist) writeStageActionStyle(style);
+  }
+
+  applyStageActionStyle(readStageActionStyle(), false);
+  for (const radio of actionStyleRadios) {
+    radio.onchange = () => {
+      if (radio.checked) applyStageActionStyle(radio.value === 'icons' ? 'icons' : 'labels', true);
+    };
+  }
 
   nameEl.textContent = store.doc.name;
   saveBtn.textContent = persistence.saveLabel;
@@ -49,6 +87,14 @@ export function mountHeader(store: StudioStore, persistence: PersistenceControll
       overwriteBtn.disabled = store.doc.saveInFlight;
       undoBtn.disabled = !derived.canUndo;
       redoBtn.disabled = !derived.canRedo;
+      const undoText = derived.undoLabel ? `Undo ${derived.undoLabel}` : 'Undo';
+      const redoText = derived.redoLabel ? `Redo ${derived.redoLabel}` : 'Redo';
+      undoBtn.title = `${undoText} (⌘/Ctrl+Z)`;
+      redoBtn.title = `${redoText} (⌘/Ctrl+Shift+Z)`;
+      if (derived.undoLabel) undoBtn.setAttribute('aria-description', derived.undoLabel);
+      else undoBtn.removeAttribute('aria-description');
+      if (derived.redoLabel) redoBtn.setAttribute('aria-description', derived.redoLabel);
+      else redoBtn.removeAttribute('aria-description');
       saveBtn.disabled = store.doc.saveInFlight;
       if (resetBtn) resetBtn.disabled = store.doc.saveInFlight;
     },

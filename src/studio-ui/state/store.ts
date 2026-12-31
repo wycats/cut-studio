@@ -1,12 +1,14 @@
 import { expect } from '../../expect.ts';
 import {
   clipSourceDurationMs,
+  compressionRate,
   intervalAtPlayhead,
   parseCut,
   resizeStillClip,
-  settledOpeningTime,
   sourceToOutput,
+  targetBoxAt,
   validateCut,
+  type AnchorSpan,
   type Clip,
   type CutManifest,
   type Interval,
@@ -25,14 +27,35 @@ import {
   type SaveConflict,
   type SessionState,
 } from './derive.ts';
-import { HistoryStack, type Edge, type HistorySnapshot, type Selection } from './history.ts';
-import { activeTool, idleMode, type DragSource, type Mode, type TargetTool } from './mode.ts';
+import {
+  HistoryStack,
+  type Edge,
+  type HistoryEntry,
+  type HistoryMeta,
+  type HistorySnapshot,
+  type IntervalSelection,
+  type Selection,
+} from './history.ts';
+import { idleMode, type DragSource, type Mode, type TargetTrack } from './mode.ts';
 
 export type StoreListener = (derived: DerivedState, store: StudioStore) => void;
+
+const trackActionNoun: Record<IntervalSelection['track'], string> = {
+  captions: 'caption',
+  spotlights: 'spotlight',
+  punches: 'punch-in',
+  compression: 'speed',
+};
+
+function sortSpotlights(clip: Clip, selected: AnchorSpan): number {
+  clip.spotlights.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  return clip.spotlights.indexOf(selected);
+}
 
 interface ActiveTransaction {
   before: HistorySnapshot;
   kind: 'drag' | 'text';
+  meta?: HistoryMeta;
 }
 
 export class StudioStore {
@@ -61,8 +84,8 @@ export class StudioStore {
       selection: null,
       edge: 'startMs',
       mode: idleMode,
-      openingDuration: project.cut.clips[0]?.chapter?.durationMs ?? 1400,
       errorStatus: '',
+      historyStatus: '',
       trimFeedback: '',
       textDraft: null,
     };
@@ -96,6 +119,8 @@ export class StudioStore {
       {
         canUndo: this.history.canUndo,
         canRedo: this.history.canRedo,
+        undoLabel: this.history.undoLabel,
+        redoLabel: this.history.redoLabel,
         inTransaction: this.transaction !== null,
       },
       this.compositionCache,
@@ -146,12 +171,14 @@ export class StudioStore {
     this.doc.cleanStatus = 'Saved';
     this.doc.conflict = null;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.notify();
   }
 
   setConflict(conflict: SaveConflict | null): void {
     this.doc.conflict = conflict;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.notify();
   }
 
@@ -167,22 +194,23 @@ export class StudioStore {
     this.doc.cleanStatus = statusLabel;
     this.doc.conflict = null;
     this.session.errorStatus = '';
+    this.session.historyStatus = '';
     this.session.mode = idleMode;
     this.session.selection = null;
     this.session.textDraft = null;
     this.transaction = null;
-    this.history.remember(before, this.doc.cut);
+    this.history.remember(before, this.doc.cut, { label: statusLabel, scope: 'sequence' });
 
     const next = this.compute();
     this.session.outputMs = Math.min(this.session.outputMs, next.timeline.durationMs);
     this.notify();
   }
 
-  beginTransaction(source: DragSource): void {
+  beginTransaction(source: DragSource, meta?: HistoryMeta): void {
     if (this.session.textDraft) this.finishText(true);
     if (this.transaction) return;
 
-    this.transaction = { before: this.snapshot(), kind: 'drag' };
+    this.transaction = { before: this.snapshot(), kind: 'drag', ...(meta && { meta }) };
     this.session.mode = { kind: 'dragging', source };
     this.notify();
   }
@@ -190,12 +218,12 @@ export class StudioStore {
   endTransaction(): void {
     if (!this.transaction || this.transaction.kind !== 'drag') return;
 
-    const { before } = this.transaction;
+    const { before, meta } = this.transaction;
     this.transaction = null;
     this.session.mode = idleMode;
     this.session.trimFeedback = '';
     if (this.doc.cut !== before.cut) {
-      this.history.remember(before, this.doc.cut);
+      this.history.remember(before, this.doc.cut, meta);
     }
     this.notify();
   }
@@ -219,12 +247,13 @@ export class StudioStore {
     change: (draft: CutManifest) => void,
     nextSelection: Selection | null,
     preserveMode = false,
+    before = this.snapshot(),
+    meta?: HistoryMeta,
   ): boolean {
-    if (!preserveMode && this.session.mode.kind === 'playing') {
+    if (!preserveMode) {
       this.session.mode = idleMode;
     }
 
-    const before = this.snapshot();
     const draft = structuredClone(this.doc.cut);
     try {
       change(draft);
@@ -234,9 +263,12 @@ export class StudioStore {
       this.doc.cut = parsed;
       this.doc.conflict = null;
       this.session.errorStatus = '';
+      this.session.historyStatus = '';
       this.session.selection = nextSelection;
-      if (!this.transaction) {
-        this.history.remember(before, this.doc.cut);
+      if (this.transaction) {
+        if (meta && !this.transaction.meta) this.transaction.meta = meta;
+      } else {
+        this.history.remember(before, this.doc.cut, meta);
       }
       return true;
     } catch (error) {
@@ -247,22 +279,19 @@ export class StudioStore {
   }
 
   seek(outputMs: number, options: { keepPlaying?: boolean } = {}): void {
-    if (!options.keepPlaying && this.session.mode.kind === 'playing') {
+    if (this.session.mode.kind === 'idle' || this.session.mode.kind === 'retargeting' ||
+      (!options.keepPlaying && this.session.mode.kind === 'playing')) {
       this.session.mode = idleMode;
     }
 
     const previousClipIndex = this.currentDerived.frame.clipIndex;
     const clamped = Math.max(0, Math.min(this.currentDerived.timeline.durationMs, outputMs));
     this.session.outputMs = clamped;
+    this.session.historyStatus = '';
     const nextFrame = this.currentDerived.composition.frameAt(clamped);
 
     if (nextFrame.clipIndex !== previousClipIndex) {
       this.session.selection = null;
-      if (this.session.mode.kind === 'targeting') {
-        this.session.mode = idleMode;
-      }
-      const nextClip = this.doc.cut.clips[nextFrame.clipIndex];
-      this.session.openingDuration = nextClip?.chapter?.durationMs ?? 1400;
     }
 
     this.notify();
@@ -281,28 +310,61 @@ export class StudioStore {
     this.notify();
   }
 
-  setOpeningDuration(durationMs: number): void {
-    this.session.openingDuration = durationMs;
-    this.notify();
+  setOpeningDuration(durationMs: number): boolean {
+    const chapter = this.currentDerived.activeClip.clip.chapter;
+    if (!chapter || !Number.isFinite(durationMs)) return false;
+    const ms = Math.max(34, Math.round(durationMs));
+    if (ms === chapter.durationMs) return true;
+    return this.editClip(clip => {
+      clip.chapter = { ...chapter, durationMs: ms };
+    }, { selection: { track: 'opening' }, label: 'Opening length' });
   }
 
-  setTool(tool: TargetTool | null, append = false): void {
-    if (this.session.textDraft) this.finishText(true);
-    const sameTool = activeTool(this.session.mode) === tool;
-    const sameAppend = this.session.mode.kind === 'targeting' ? Boolean(this.session.mode.append) === append : !append;
-    if (sameTool && sameAppend) return;
+  changeTarget(): void {
+    const { selection } = this.session;
+    if (this.transaction || !selection || (selection.track !== 'spotlights' && selection.track !== 'punches')) return;
+    const { track, index } = selection;
+    const { frame, activeClip } = this.currentDerived;
+    const item = activeClip.clip[track][index];
+    if (!item) return;
+    if (frame.chapter || frame.sourceMs < item.startMs || frame.sourceMs >= item.endMs) this.go(item.startMs);
+    this.setMode({ kind: 'retargeting', track, index });
+  }
 
-    this.session.mode = tool ? { kind: 'targeting', tool, ...(append ? { append: true } : {}) } : idleMode;
-    if (tool && this.currentDerived.frame.chapter) {
-      this.go(0);
-      return;
+  applyTarget(track: TargetTrack, target: string): boolean {
+    const { mode } = this.session;
+    const { activeClip: { clip, take }, frame, canEditSource } = this.currentDerived;
+    if (!canEditSource || (mode.kind !== 'idle' && mode.kind !== 'retargeting')) return false;
+    if (mode.kind === 'retargeting' && mode.track !== track) return false;
+
+    const startMs = Math.floor(frame.sourceMs);
+    const replace = mode.kind === 'retargeting' ? mode.index
+      : track === 'punches' ? intervalAtPlayhead(clip.punches, startMs)?.index : undefined;
+    if (replace !== undefined) {
+      const existing = clip[track][replace];
+      if (!existing || !targetBoxAt(take, target, existing.startMs)) return false;
+      if (mode.kind !== 'retargeting' && Array.isArray(existing.target)) return false;
+      return this.editClip(draft => {
+        const item = draft[track][replace];
+        expect(item, 'Missing target interval');
+        item.target = target;
+      }, { selection: { track, index: replace }, label: `Retarget ${trackActionNoun[track]}` });
     }
 
-    this.notify();
+    const next = track === 'punches' ? clip.punches.find(item => item.startMs > startMs) : undefined;
+    const endMs = Math.min(startMs + 1800, next?.startMs ?? clipSourceDurationMs(clip, take));
+    const selection = { track, index: next ? clip.punches.indexOf(next) : clip[track].length };
+    return this.editClip(draft => {
+      const inserted = { startMs, endMs, target };
+      draft[track].splice(selection.index, 0, inserted);
+      if (track === 'spotlights') selection.index = sortSpotlights(draft, inserted);
+    }, { selection, edge: 'startMs', label: track === 'spotlights' ? 'Spotlight' : 'Punch in' });
   }
 
   select(next: Selection | null, edge: Edge = 'startMs', seekToEdge = true): void {
     if (this.session.textDraft) this.finishText(true);
+    if (this.session.mode.kind === 'retargeting') this.session.mode = idleMode;
+    this.session.historyStatus = '';
     if (!next) {
       this.session.selection = null;
       this.notify();
@@ -310,11 +372,14 @@ export class StudioStore {
     }
 
     const active = this.currentDerived.activeClip;
+    if (next.track === 'opening') {
+      if (!active.clip.chapter) return;
+      this.session.selection = next;
+      this.seek(active.offset);
+      return;
+    }
     if (!active.clip[next.track][next.index]) return;
 
-    if (this.session.mode.kind === 'targeting') {
-      this.session.mode = idleMode;
-    }
     this.session.selection = next;
     this.session.edge = edge;
     if (seekToEdge) {
@@ -328,39 +393,48 @@ export class StudioStore {
 
   editClip(
     change: (clip: Clip) => void,
-    options: { selection?: Selection | null; previewMs?: number; edge?: Edge } = {},
+    options: { selection?: Selection | null; previewMs?: number; edge?: Edge; label?: string } = {},
   ): boolean {
     const clipIndex = this.currentDerived.frame.clipIndex;
     const nextSelection = options.selection !== undefined ? options.selection : this.session.selection;
     const preserveMode = this.transaction !== null;
     if (options.edge) this.session.edge = options.edge;
 
-    const ok = this.commitCut(draft => {
-      const clip = draft.clips[clipIndex];
-      expect(clip, 'Missing edited clip');
-      change(clip);
-    }, nextSelection, preserveMode);
+    const ok = this.commitCut(
+      draft => {
+        const clip = draft.clips[clipIndex];
+        expect(clip, 'Missing edited clip');
+        change(clip);
+      },
+      nextSelection,
+      preserveMode,
+      this.snapshot(),
+      options.label ? { label: options.label, scope: 'clip' } : undefined,
+    );
     if (!ok) return false;
 
     const recomputed = this.compute();
     const part = recomputed.timeline.clips[clipIndex];
     expect(part, 'Missing active clip after edit');
-    const wasChapter = this.currentDerived.frame.chapter !== null;
-    const local = wasChapter && options.previewMs === undefined
-      ? settledOpeningTime(part.clip)
+    const previewOpening = this.currentDerived.frame.chapter !== null || options.selection?.track === 'opening';
+    const local = previewOpening && options.previewMs === undefined
+      ? 0
       : sourceToOutput(part.clip, options.previewMs ?? this.currentDerived.frame.sourceMs);
     this.session.outputMs = Math.max(0, Math.min(recomputed.timeline.durationMs, part.offset + local));
-    if (part.clip.chapter) {
-      this.session.openingDuration = part.clip.chapter.durationMs;
-    }
     this.notify();
     return true;
   }
 
   setInset(percent: number): boolean {
-    const ok = this.commitCut(draft => {
-      draft.inset = percent / 100;
-    }, this.session.selection, this.transaction !== null);
+    const ok = this.commitCut(
+      draft => {
+        draft.inset = percent / 100;
+      },
+      this.session.selection,
+      this.transaction !== null,
+      this.snapshot(),
+      { label: 'Inset', scope: 'cut' },
+    );
     if (!ok) return false;
 
     this.notify();
@@ -376,32 +450,76 @@ export class StudioStore {
       clip => {
         resizeStillClip(clip, durationMs);
       },
-      { previewMs: clampedPreview },
+      { previewMs: clampedPreview, label: 'Still duration' },
     );
   }
 
-  trim(selection: Selection, edge: Edge, ms: number): boolean {
+  trim(selection: IntervalSelection, edge: Edge, ms: number): IntervalSelection | null {
     const item = selectedItem(this.currentDerived.activeClip.clip, selection);
-    if (item[edge] === ms) return true;
+    if (item[edge] === ms) return selection;
 
-    return this.editClip(
+    const resolved = { ...selection };
+    const ok = this.editClip(
       clip => {
-        selectedItem(clip, selection)[edge] = ms;
+        if (selection.track === 'spotlights') {
+          const spotlight = clip.spotlights[selection.index];
+          expect(spotlight, 'Missing selected spotlight');
+          spotlight[edge] = ms;
+          resolved.index = sortSpotlights(clip, spotlight);
+        } else {
+          selectedItem(clip, selection)[edge] = ms;
+        }
       },
-      { selection, edge, previewMs: edge === 'endMs' ? ms - 1 : ms },
+      {
+        selection: resolved,
+        edge,
+        previewMs: edge === 'endMs' ? ms - 1 : ms,
+        label: `Trim ${trackActionNoun[selection.track]}`,
+      },
     );
+    return ok ? resolved : null;
+  }
+
+  move(selection: IntervalSelection, startMs: number): IntervalSelection | null {
+    const item = selectedItem(this.currentDerived.activeClip.clip, selection);
+    if (item.startMs === startMs) return selection;
+
+    const span = item.endMs - item.startMs;
+    const endMs = startMs + span;
+    const resolved = { ...selection };
+    const ok = this.editClip(
+      clip => {
+        if (selection.track === 'spotlights') {
+          const spotlight = clip.spotlights[selection.index];
+          expect(spotlight, 'Missing selected spotlight');
+          spotlight.startMs = startMs;
+          spotlight.endMs = endMs;
+          resolved.index = sortSpotlights(clip, spotlight);
+        } else {
+          const targetItem = selectedItem(clip, selection);
+          targetItem.startMs = startMs;
+          targetItem.endMs = endMs;
+        }
+      },
+      {
+        selection: resolved,
+        edge: 'startMs',
+        previewMs: startMs,
+        label: `Move ${trackActionNoun[selection.track]}`,
+      },
+    );
+    return ok ? resolved : null;
   }
 
   accelerate(span: Interval): boolean {
-    this.setTool(null);
     const items = this.currentDerived.activeClip.clip.compression;
     const index = items.filter(item => item.endMs <= span.startMs).length;
     const next: Selection = { track: 'compression', index };
     const changed = this.editClip(
       clip => {
-        clip.compression.splice(index, 0, { ...span, rate: 4 });
+        clip.compression.splice(index, 0, { ...span, rate: compressionRate });
       },
-      { selection: next, edge: 'startMs' },
+      { selection: next, edge: 'startMs', label: 'Speed' },
     );
     if (changed) {
       this.select(next, 'startMs', true);
@@ -410,28 +528,38 @@ export class StudioStore {
   }
 
   removeSelection(): boolean {
-    if (this.session.textDraft) this.finishText(true);
-    if (!this.session.selection || this.session.mode.kind === 'targeting') return false;
+    const { textDraft, selection } = this.session;
+    if (!selection || this.session.mode.kind === 'retargeting') return false;
+    if (textDraft) {
+      const original = this.doc.cut.clips[textDraft.clipIndex];
+      const newCaption = textDraft.field === 'caption' && textDraft.clip.captions.length !== original?.captions.length;
+      this.finishText(textDraft.field === 'boundary');
+      if (textDraft.previewCut || newCaption) return true;
+    }
 
-    const { track, index } = this.session.selection;
+    if (selection.track === 'opening') {
+      return this.editClip(clip => {
+        delete clip.chapter;
+      }, { selection: null, previewMs: 0, label: 'Delete opening card' });
+    }
+    const { track, index } = selection;
     return this.editClip(clip => {
       clip[track].splice(index, 1);
-    }, { selection: null });
+    }, { selection: null, label: `Delete ${trackActionNoun[track]}` });
   }
 
-  editSequence(change: (clips: Clip[]) => void, activeIndex: number, localMs = 0): boolean {
+  editSequence(change: (clips: Clip[]) => void, activeIndex: number, localMs = 0, label = 'Sequence'): boolean {
     if (this.session.textDraft) this.finishText(true);
 
     const ok = this.commitCut(({ clips }) => {
       change(clips);
-    }, null);
+    }, null, false, this.snapshot(), { label, scope: 'sequence' });
     if (!ok) return false;
 
     this.session.mode = idleMode;
     const recomputed = this.compute();
     const part = recomputed.timeline.clips[activeIndex];
     expect(part, 'Missing sequence clip');
-    this.session.openingDuration = part.clip.chapter?.durationMs ?? 1400;
     this.session.outputMs = Math.max(0, Math.min(recomputed.timeline.durationMs, part.offset + localMs));
     this.notify();
     return true;
@@ -445,7 +573,7 @@ export class StudioStore {
     const localMs = index === active
       ? 0
       : this.currentDerived.frame.outputMs - this.currentDerived.activeClip.offset;
-    return this.editSequence(clips => clips.splice(index, 1), next, localMs);
+    return this.editSequence(clips => clips.splice(index, 1), next, localMs, 'Remove clip');
   }
 
   reorderClip(from: number, to: number): boolean {
@@ -455,7 +583,7 @@ export class StudioStore {
       const [moved] = clips.splice(from, 1);
       expect(moved, 'Missing dragged clip');
       clips.splice(to, 0, moved);
-    }, to);
+    }, to, 0, 'Move clip');
   }
 
   addTakeClip(pin: string, take: Take, clip: Clip, edge?: number): boolean {
@@ -464,11 +592,12 @@ export class StudioStore {
     return this.editSequence(
       clips => clips.splice(index, 0, clip),
       index,
-      settledOpeningTime(clip),
+      0,
+      'Add clip',
     );
   }
 
-  captionAtPlayhead(): { next: Selection; span: Interval | null } {
+  captionAtPlayhead(): { next: IntervalSelection; span: Interval | null } {
     const active = this.currentDerived.activeClip;
     const items = active.clip.captions;
     const sourceMs = this.currentDerived.frame.sourceMs;
@@ -487,7 +616,7 @@ export class StudioStore {
     };
   }
 
-  compressionAtPlayhead(): { next: Selection; span: Interval | null } {
+  compressionAtPlayhead(): { next: IntervalSelection; span: Interval | null } {
     const active = this.currentDerived.activeClip;
     const items = active.clip.compression;
     const sourceMs = this.currentDerived.frame.sourceMs;
@@ -520,8 +649,10 @@ export class StudioStore {
     const before = this.snapshot();
     const clip = structuredClone(active.clip);
     let nextSelection = this.session.selection;
+    let previewCut: CutManifest | undefined;
 
     if (field === 'caption') {
+      if (!this.currentDerived.canEditSource) return false;
       const { next, span } = this.captionAtPlayhead();
       if (span) {
         clip.captions.splice(next.index, 0, { ...span, text: '' });
@@ -531,9 +662,21 @@ export class StudioStore {
       }
       nextSelection = next;
       this.session.edge = 'startMs';
+    } else if (field === 'chapter' || field === 'subtitle') {
+      nextSelection = { track: 'opening' };
+      if (!clip.chapter) {
+        clip.chapter = { title: '', durationMs: 1400 };
+        // The timing composition needs a valid title. Keep it separate from both the blank draft and the document.
+        const clips = [...this.doc.cut.clips];
+        clips[active.clipIndex] = { ...clip, chapter: { ...clip.chapter, title: '…' } };
+        previewCut = { ...this.doc.cut, clips };
+      }
+      this.session.outputMs = active.offset;
     }
 
-    const initialText = this.currentDerived.frame[frameFieldFor(field)] ?? '';
+    const initialText = field === 'chapter' ? clip.chapter?.title ?? ''
+      : field === 'subtitle' ? clip.chapter?.subtitle ?? ''
+      : this.currentDerived.frame[frameFieldFor(field)] ?? '';
     this.transaction = { before, kind: 'text' };
     this.session.selection = nextSelection;
     this.session.mode = { kind: 'editingText', field };
@@ -542,6 +685,7 @@ export class StudioStore {
       clipIndex: active.clipIndex,
       clip,
       text: initialText,
+      ...(previewCut && { previewCut }),
     };
     this.notify();
     return true;
@@ -554,7 +698,7 @@ export class StudioStore {
     const value = rawValue.replaceAll('\n', '').slice(0, fieldMaxLength[draft.field]);
     draft.text = value;
 
-    if (draft.field === 'caption' && this.session.selection) {
+    if (draft.field === 'caption' && this.session.selection?.track === 'captions') {
       const caption = draft.clip.captions[this.session.selection.index];
       if (caption) caption.text = value;
     } else if ((draft.field === 'chapter' || draft.field === 'subtitle') && draft.clip.chapter) {
@@ -580,18 +724,23 @@ export class StudioStore {
     this.session.edge = tx.before.edge;
 
     let committed = false;
-    if (commit && trimmed) {
+    if (commit && (trimmed || draft.field === 'subtitle')) {
+      if (!trimmed && draft.clip.chapter) delete draft.clip.chapter.subtitle;
+      const label = draft.field === 'caption' ? 'Caption'
+        : draft.field === 'boundary' ? 'Boundary'
+          : 'Opening card';
       const ok = this.commitCut(cutDraft => {
         const clip = cutDraft.clips[draft.clipIndex];
         expect(clip, 'Missing edited clip');
         Object.assign(clip, draft.clip);
-      }, nextSelection);
+      }, nextSelection, false, tx.before, { label, scope: 'clip' });
       if (ok) {
         committed = true;
         if (draft.field === 'caption') this.session.edge = 'startMs';
       }
     }
 
+    if (!committed) this.session.outputMs = tx.before.outputMs;
     this.notify();
     return { field: draft.field, committed };
   }
@@ -599,37 +748,46 @@ export class StudioStore {
   undo(): boolean {
     if (this.transaction) return false;
 
-    const state = this.history.undo(this.snapshot());
-    if (!state) return false;
+    const entry = this.history.undo(this.snapshot());
+    if (!entry) return false;
 
-    this.applySnapshot(state);
+    this.applyHistory(entry, 'Undid');
     return true;
   }
 
   redo(): boolean {
     if (this.transaction) return false;
 
-    const state = this.history.redo(this.snapshot());
-    if (!state) return false;
+    const entry = this.history.redo(this.snapshot());
+    if (!entry) return false;
 
-    this.applySnapshot(state);
+    this.applyHistory(entry, 'Redid');
     return true;
   }
 
-  private applySnapshot(state: HistorySnapshot): void {
-    this.doc.cut = state.cut;
+  private applyHistory(entry: HistoryEntry, verb: 'Undid' | 'Redid'): void {
+    const previousClipIndex = this.currentDerived.frame.clipIndex;
+    const { snapshot, label, scope } = entry;
+    this.doc.cut = snapshot.cut;
     this.doc.conflict = null;
     this.session.errorStatus = '';
     this.session.mode = idleMode;
     this.session.textDraft = null;
-    this.session.outputMs = state.outputMs;
-    this.session.selection = state.selection;
-    this.session.edge = state.edge;
-    const recomputed = this.compute();
-    const active = recomputed.timeline.clips[recomputed.frame.clipIndex];
-    if (active) {
-      this.session.openingDuration = active.clip.chapter?.durationMs ?? 1400;
+
+    if (scope === 'cut') {
+      const next = this.compute();
+      this.session.outputMs = Math.min(this.session.outputMs, next.timeline.durationMs);
+      this.session.historyStatus = `${verb} ${label}`;
+    } else {
+      this.session.outputMs = snapshot.outputMs;
+      this.session.selection = snapshot.selection;
+      this.session.edge = snapshot.edge;
+      const nextClipIndex = this.compute().frame.clipIndex;
+      this.session.historyStatus = nextClipIndex !== previousClipIndex
+        ? `${verb} ${label} · Clip ${String(nextClipIndex + 1).padStart(2, '0')}`
+        : '';
     }
+
     this.notify();
   }
 }
