@@ -27,16 +27,15 @@ function trimRange(item: Interval, edge: Edge, { min, max }: TrimLimits) {
     : { lower: item.startMs + 1, upper: max };
 }
 
-export function snapCells(
+function collectSnapStops(
   clip: Clip,
   take: Take,
   selection: IntervalSelection,
-  edge: Edge,
-  limits = editableTrimLimits(clip, take, selection.track, selection.index),
+  lower: number,
+  upper: number,
+  targetStartAt?: (stopAt: number) => number,
 ): SnapStop[] {
   const item = selectedItem(clip, selection);
-  const start = edge === 'startMs';
-  const { lower, upper } = trimRange(item, edge, limits);
   const stops: SnapStop[] = [...takeMarkers(take)];
   if (selection.track === 'spotlights') {
     for (const [index, sibling] of clip.spotlights.entries()) {
@@ -50,10 +49,38 @@ export function snapCells(
   }
   return stops.flatMap(stop => {
     const valid = stop.at >= lower && stop.at <= upper &&
-      (!start || !('target' in item) || Boolean(targetBoxAt(take, item.target, stop.at)));
+      (!targetStartAt || !('target' in item) || Boolean(targetBoxAt(take, item.target, targetStartAt(stop.at))));
     if (valid) return [stop];
     return stop.edge ? [] : [{ ...stop, disabled: true }];
   });
+}
+
+export function snapCells(
+  clip: Clip,
+  take: Take,
+  selection: IntervalSelection,
+  edge: Edge,
+  limits = editableTrimLimits(clip, take, selection.track, selection.index),
+): SnapStop[] {
+  const item = selectedItem(clip, selection);
+  const { lower, upper } = trimRange(item, edge, limits);
+  return collectSnapStops(clip, take, selection, lower, upper, edge === 'startMs' ? at => at : undefined);
+}
+
+export function moveSnapCells(
+  clip: Clip,
+  take: Take,
+  selection: IntervalSelection,
+  edge: Edge,
+  limits = editableTrimLimits(clip, take, selection.track, selection.index),
+): SnapStop[] {
+  const item = selectedItem(clip, selection);
+  const span = item.endMs - item.startMs;
+  const minStart = limits.min;
+  const maxStart = Math.max(minStart, limits.max - span);
+  return edge === 'startMs'
+    ? collectSnapStops(clip, take, selection, minStart, maxStart, at => at)
+    : collectSnapStops(clip, take, selection, minStart + span, maxStart + span, at => at - span);
 }
 
 export function nearestSnapStop(stops: readonly SnapStop[], edge: Edge, proposed: number, threshold: number): SnapStop | undefined {
@@ -254,8 +281,8 @@ export function attachMoveDrag(
         const limits = editableTrimLimits(clip, take, selection.track, selection.index);
         lower = limits.min;
         upper = Math.max(lower, limits.max - span);
-        startStops = snapCells(clip, take, selection, 'startMs', { min: lower, max: limits.max });
-        endStops = snapCells(clip, take, selection, 'endMs', { min: lower, max: limits.max });
+        startStops = moveSnapCells(clip, take, selection, 'startMs', limits);
+        endStops = moveSnapCells(clip, take, selection, 'endMs', limits);
       } catch (error) {
         if (rail.hasPointerCapture(pointerId)) rail.releasePointerCapture(pointerId);
         store.endTransaction();
@@ -271,10 +298,11 @@ export function attachMoveDrag(
     function moveTo(clientX: number, bypass: boolean) {
       const proposed = itemStart + (clientX - startClientX) * unit;
       const threshold = 8 * unit;
-      const snapStart = !bypass && proposed >= lower && proposed <= upper
+      const inRange = proposed >= lower - threshold && proposed <= upper + threshold;
+      const snapStart = !bypass && inRange
         ? nearestSnapStop(startStops, 'startMs', proposed, threshold)
         : undefined;
-      const snapEnd = !bypass && proposed >= lower && proposed <= upper
+      const snapEnd = !bypass && inRange
         ? nearestSnapStop(endStops, 'endMs', proposed + span, threshold)
         : undefined;
 

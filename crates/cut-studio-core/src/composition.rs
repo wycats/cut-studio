@@ -16,8 +16,8 @@ use crate::geometry::{
 use crate::targets::{resolve_target, union_rects};
 use crate::time::{
     ProtectedWindow, clip_output_ticks, clip_source_duration_ms, clip_source_exact_duration_ms,
-    contains_interval, latency_windows, output_to_source, overridden_realtime_reasons,
-    protected_windows, source_to_output,
+    contains_interval, latency_windows, output_to_source_ticks, overridden_realtime_reasons,
+    protected_windows, snap_ticks, source_to_output, source_to_output_ticks,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,28 +428,34 @@ pub enum EvaluationMode {
     Settled,
 }
 
-fn evaluate_resolved(
+fn evaluate_resolved_ticks(
     cut: &CutManifest,
     clips: &[ResolvedClip],
-    duration_ms: f64,
-    output_time_ms: f64,
+    duration_ticks: u64,
+    output_ticks: f64,
     mode: EvaluationMode,
 ) -> Result<TimelineFrameState> {
-    if !output_time_ms.is_finite() || output_time_ms < 0.0 || output_time_ms > duration_ms + 1e-6 {
+    let max_ticks = duration_ticks as f64;
+    if !output_ticks.is_finite()
+        || output_ticks < 0.0
+        || output_ticks > max_ticks + 1e-6 * (TICKS_PER_MS as f64)
+    {
         return Err(CoreError::TimeOutsideCut);
     }
 
-    let clamped_time = output_time_ms.min(duration_ms);
+    let clamped_ticks = snap_ticks(output_ticks).min(max_ticks);
+    let clamped_time = clamped_ticks / (TICKS_PER_MS as f64);
     let active = clips
         .iter()
-        .find(|entry| clamped_time < entry.end)
+        .find(|entry| clamped_ticks < (entry.end_ticks as f64))
         .or_else(|| clips.last())
         .ok_or_else(|| CoreError::InvalidState("Empty cut".to_string()))?;
 
     let clip = &active.clip;
     let take = &active.take;
-    let local_ms = clamped_time - active.offset;
-    let time = output_to_source(clip, local_ms);
+    let local_ticks = clamped_ticks - (active.offset_ticks as f64);
+    let local_ms = local_ticks / (TICKS_PER_MS as f64);
+    let time = output_to_source_ticks(clip, local_ticks);
     let source_ms = time.source_ms;
     let in_chapter = time.chapter.is_some();
 
@@ -463,11 +469,11 @@ fn evaluate_resolved(
         if mode == EvaluationMode::Settled {
             return 1.0;
         }
-        let start = source_to_output(clip, start_ms as f64);
-        let end = source_to_output(clip, end_ms as f64);
+        let start_ticks = source_to_output_ticks(clip, start_ms as f64);
+        let end_ticks = source_to_output_ticks(clip, end_ms as f64);
         envelope(
-            local_ms - start,
-            end - start,
+            (local_ticks - start_ticks) / (TICKS_PER_MS as f64),
+            (end_ticks - start_ticks) / (TICKS_PER_MS as f64),
             enter_ms,
             exit_ms,
             enter_ease,
@@ -660,54 +666,65 @@ fn evaluate_resolved(
 
 impl Composition {
     pub fn frame_at(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
-        evaluate_resolved(
+        evaluate_resolved_ticks(
             &self.cut,
             &self.clips,
-            self.duration_ms,
-            output_time_ms,
+            self.duration_ticks,
+            output_time_ms * (TICKS_PER_MS as f64),
             EvaluationMode::Playback,
         )
     }
 
     pub fn frame_at_settled(&self, output_time_ms: f64) -> Result<TimelineFrameState> {
-        evaluate_resolved(
+        evaluate_resolved_ticks(
             &self.cut,
             &self.clips,
-            self.duration_ms,
-            output_time_ms,
+            self.duration_ticks,
+            output_time_ms * (TICKS_PER_MS as f64),
             EvaluationMode::Settled,
         )
     }
 
     pub fn frame_at_index(&self, index: u64) -> Result<TimelineFrameState> {
-        let ms = ((index * TICKS_PER_FRAME) as f64) / (TICKS_PER_MS as f64);
-        self.frame_at(ms)
+        evaluate_resolved_ticks(
+            &self.cut,
+            &self.clips,
+            self.duration_ticks,
+            (index * TICKS_PER_FRAME) as f64,
+            EvaluationMode::Playback,
+        )
     }
 
     pub fn output_at(&self, clip_index: usize, source_ms: f64) -> Result<f64> {
         let entry = self.clips.get(clip_index).ok_or_else(|| {
             CoreError::InvalidState(format!("Missing clip at index {clip_index}"))
         })?;
-        Ok(entry.offset + source_to_output(&entry.clip, source_ms))
+        Ok(
+            ((entry.offset_ticks as f64) + source_to_output_ticks(&entry.clip, source_ms))
+                / (TICKS_PER_MS as f64),
+        )
     }
 
     pub fn source_at(&self, output_time_ms: f64) -> Result<SourcePosition> {
-        if !output_time_ms.is_finite()
-            || output_time_ms < 0.0
-            || output_time_ms > self.duration_ms + 1e-6
+        let max_ticks = self.duration_ticks as f64;
+        let output_ticks = output_time_ms * (TICKS_PER_MS as f64);
+        if !output_ticks.is_finite()
+            || output_ticks < 0.0
+            || output_ticks > max_ticks + 1e-6 * (TICKS_PER_MS as f64)
         {
             return Err(CoreError::TimeOutsideCut);
         }
 
-        let clamped = output_time_ms.min(self.duration_ms);
+        let clamped_ticks = snap_ticks(output_ticks).min(max_ticks);
         let active = self
             .clips
             .iter()
-            .find(|entry| clamped < entry.end)
+            .find(|entry| clamped_ticks < (entry.end_ticks as f64))
             .or_else(|| self.clips.last())
             .ok_or_else(|| CoreError::InvalidState("Empty cut".to_string()))?;
-        let local_ms = clamped - active.offset;
-        let mapped = output_to_source(&active.clip, local_ms);
+        let local_ticks = clamped_ticks - (active.offset_ticks as f64);
+        let local_ms = local_ticks / (TICKS_PER_MS as f64);
+        let mapped = output_to_source_ticks(&active.clip, local_ticks);
 
         Ok(SourcePosition {
             clip_index: active.clip_index,
@@ -781,12 +798,12 @@ pub fn evaluate_cut_at(
     takes: &Takes,
     output_time_ms: f64,
 ) -> Result<TimelineFrameState> {
-    let (clips, _, duration_ms, _) = resolve_clips(cut, takes)?;
-    evaluate_resolved(
+    let (clips, duration_ticks, _, _) = resolve_clips(cut, takes)?;
+    evaluate_resolved_ticks(
         cut,
         &clips,
-        duration_ms,
-        output_time_ms,
+        duration_ticks,
+        output_time_ms * (TICKS_PER_MS as f64),
         EvaluationMode::Playback,
     )
 }

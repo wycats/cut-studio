@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { initialClip, takeFor } from '../src/core/node.ts';
 import { buildSymbolTree, flattenSymbolTree } from '../src/studio-ui/symbol-tree.ts';
 import { packSpotlights } from '../src/studio-ui/views/rail/spotlights.ts';
-import { nearestSnapStop, snapCells } from '../src/studio-ui/views/rail/trim.ts';
+import { moveSnapCells, nearestSnapStop, snapCells } from '../src/studio-ui/views/rail/trim.ts';
 import { loadSampleProject } from './helpers.ts';
 
 const span = (startMs: number, endMs: number) => ({ startMs, endMs });
@@ -59,6 +59,33 @@ describe('Magnetic trims', () => {
     clip.punches = [clip.spotlights[1]!];
     const camera = snapCells(clip, take, { track: 'punches', index: 0 }, 'startMs');
     expect(camera.filter(stop => !stop.disabled).map(stop => stop.at)).toEqual([1500]);
+  });
+
+  it('builds move snap stops across the full translated range beyond the original interval', async () => {
+    const { takes } = await loadSampleProject();
+    const take = takeFor(takes, 'studio@example');
+    const clip = initialClip('studio@example', take);
+    const boxes = take.bounds[0]!.boxes;
+    take.bounds = [{ tMs: 0, boxes: { project: boxes.project! } }, { tMs: 1000, boxes }];
+    take.events = [];
+    clip.spotlights = [
+      { target: 'review', ...span(1000, 2000) },
+      { target: 'project', ...span(4000, 4500) },
+    ];
+
+    // Moving [1000, 2000] forward past its original endMs can snap its start to 4000 or 4500.
+    const forwardStarts = moveSnapCells(clip, take, { track: 'spotlights', index: 0 }, 'startMs');
+    expect(forwardStarts.filter(stop => stop.edge).map(stop => stop.at)).toEqual([4000, 4500]);
+
+    // Moving [4000, 4500] earlier past its original startMs can snap its end to 1000 or 2000.
+    const backwardEnds = moveSnapCells(clip, take, { track: 'spotlights', index: 1 }, 'endMs');
+    expect(backwardEnds.filter(stop => stop.edge).map(stop => stop.at)).toEqual([1000, 2000]);
+
+    // Moving [4000, 4500] (target: review, only tracked from 1000ms) excludes end snaps
+    // whose translated start (at - 500) would land before 1000ms.
+    clip.spotlights[1] = { target: 'review', ...span(4000, 4500) };
+    const trackedBackwardEnds = moveSnapCells(clip, take, { track: 'spotlights', index: 1 }, 'endMs');
+    expect(trackedBackwardEnds.filter(stop => stop.edge).map(stop => stop.at)).toEqual([2000]);
   });
 });
 

@@ -967,3 +967,33 @@ fn frame_at_settled_renders_active_intervals_at_full_strength_on_boundaries() {
     assert_eq!(after_settled.caption_opacity, 0.0);
     assert!(after_settled.active_spotlights.is_none());
 }
+
+#[test]
+fn speed_boundaries_resolve_on_exact_tick_clock() {
+    let (mut cut, takes) = sample_fixture();
+    let clip = &mut cut.clips[0];
+    clip.chapter = None;
+    // 87ms * 24 ticks/ms + (565 - 87)ms * 4 ticks/ms = 2088 + 1912 = 4000 ticks = frame 5 exactly.
+    clip.compression = vec![CompressionSpan {
+        start_ms: 87,
+        end_ms: 565,
+        rate: 6.0,
+    }];
+    cut.normalize().unwrap();
+
+    let comp = compose(&cut, &takes).unwrap();
+    let f4 = comp.frame_at_index(4).unwrap();
+    assert_eq!(f4.rate, 6.0);
+    assert!(f4.accelerated);
+
+    let f5 = comp.frame_at_index(5).unwrap();
+    assert_eq!(f5.source_ms, 565.0);
+    assert_eq!(f5.rate, 1.0);
+    assert!(!f5.accelerated);
+
+    // Millisecond round-trip at the repeating-decimal frame timestamp (500/3 ms) agrees too.
+    let f5_ms = comp.frame_at(4000.0 / 24.0).unwrap();
+    assert_eq!(f5_ms.source_ms, 565.0);
+    assert_eq!(f5_ms.rate, 1.0);
+    assert!(!f5_ms.accelerated);
+}
