@@ -4,7 +4,11 @@
 
 | Idea | Proposal | Accepted | Available | Recommended | Withdrawn |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0 | 0 | 0 | 4 | 0 |
+| 0 | 1 | 0 | 0 | 4 | 0 |
+
+## Proposals (Stage 1)
+
+- [0005: Capture Semantics, Surface Enrichment, and Live Symbol Scopes](0005-capture-semantics.md)
 
 ## Recommended (Stage 4)
 
